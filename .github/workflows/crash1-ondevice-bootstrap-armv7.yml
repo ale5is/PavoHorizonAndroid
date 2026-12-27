@@ -355,6 +355,7 @@ jobs:
           grep -q 'AndroidGuestEntry' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
           grep -q 'AndroidGuestLoop' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
           grep -q 'AndroidGuestExit' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestMemory' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
           grep -q 'COMPLETE DIAGNOSTICS v2' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
           grep -q 'MAX_RUNTIME_LOG = 8 \* 1024 \* 1024' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
           grep -q 'CRASH1LOG_GZIP_BASE64_V2' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
