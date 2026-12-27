@@ -15,6 +15,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install Ccache for incremental PS1Recomp compilation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ccache
+          mkdir -p "$HOME/.cache/ccache"
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_MAXSIZE=750M"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+          ccache --version
+
+      - name: Restore incremental PS1Recomp object cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: crash1-ccache-${{ runner.os }}-ps1recomp-49c4a516-api22-armv7-${{ github.sha }}
+          restore-keys: |
+            crash1-ccache-${{ runner.os }}-ps1recomp-49c4a516-api22-armv7-
+
       - name: Checkout pinned PS1Recomp source and dependencies
         uses: actions/checkout@v7
         with:
@@ -61,6 +82,8 @@ jobs:
             -DANDROID_PLATFORM=android-22 \
             -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DPS1RECOMP_BUILD_INTERFACE=OFF \
             -DPS1RECOMP_BUILD_TESTS=OFF \
             -DPS1RECOMP_BUILD_RUNTIME=OFF
@@ -93,6 +116,17 @@ jobs:
           test -s build/crash1-ondevice-tools/data/psyq_metadata.toml
           printf 'PS1Recomp source: 49c4a5164149a0b0eeaf1299f7cffa56d5ee1df1\nAndroid ABI: armeabi-v7a\nMinimum API: 22\n' > build/crash1-ondevice-tools/BUILD-INFO.txt
           (cd build/crash1-ondevice-tools && sha256sum ps1Analyzer ps1Recomp data/*.toml > SHA256SUMS.txt)
+
+      - name: Report and save incremental PS1Recomp object cache
+        if: success()
+        run: ccache --show-stats
+
+      - name: Save incremental PS1Recomp object cache
+        if: success()
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: crash1-ccache-${{ runner.os }}-ps1recomp-49c4a516-api22-armv7-${{ github.sha }}
 
       - name: Upload Android 5.1 ARMv7 analyzer and recompiler tools
         uses: actions/upload-artifact@v7
