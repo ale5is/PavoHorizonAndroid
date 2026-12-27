@@ -129,12 +129,12 @@ jobs:
                   continue
 
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                  output.write(f"run_id={run['id']}\\n")
+                  output.write(f"run_id={run['id']}\n")
               print(f"Reusing verified toolchain artifacts from run #{run['run_number']} ({run['id']}).")
               break
           else:
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                  output.write("run_id=\\n")
+                  output.write("run_id=\n")
               print("No compatible prior artifacts; build prerequisites will run.")
           PY
 
