@@ -465,7 +465,12 @@ ordered(callback, [
     "10 => context.renderer.draw_screen_quads(",
     "11 => context.renderer.draw_lines(\n                context.debug_crosshair, context.crosshair_mvp",
     "12 => {",
-], "post-hand outline, screen effects, Frame v1 debug crosshair and HUD callback order")
+    "*context.hud_ready = false;",
+    "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
+    "*context.hud_ready = true;",
+    "13 => {",
+    "context.egl.present()",
+], "post-hand outline, screen effects, debug crosshair, HUD draw and EGL present callback order")
 ordered(native_build, [
     "debug_crosshair: &frame_debug_crosshair,",
     "crosshair_mvp: &crosshair_mvp,",
@@ -491,7 +496,6 @@ ordered(runtime_tail, [
     "22 => \"SeeThrough entity pass\"",
     "23 => \"first-person Hand depth clear/entity pass\"",
     "return Err(format!(\"Native Frame prefix",
-    "self.draw_hud(generation, &frame_hud, framebuffer_size)?;",
-], "Runtime native prefix error handling and remaining HUD pass order")
+], "Runtime native prefix error handling and remaining pass order")
 
 print("GLES2 Frame v1 glowing outline/debug, first-person hand, End sky/flash source, ABI, FFI, shader/blend/depth formulas and Runtime pass-order checks passed.")
