@@ -2545,8 +2545,8 @@ index a5925f0..d0802c2 100644
        static auto next = steady_clock::now();
        const auto now = steady_clock::now();
 +      if (pumpCall <= 5 || (pumpCall % 120000) == 0) {
-+        fmt::print(stderr,
-+                   "[VBlankPumpTrace] call={} waiting={} deltaToNextUs={} vsync={} hwTicks={}\n",
++        fmt::print(stderr, fmt::runtime(
++                   "[VBlankPumpTrace] call={} waiting={} deltaToNextUs={} vsync={} hwTicks={}\n"),
 +                   pumpCall, waiting, duration_cast<microseconds>(next - now).count(),
 +                   ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed),
 +                   g_hwTicks.load(std::memory_order_relaxed));
@@ -2559,8 +2559,8 @@ index a5925f0..d0802c2 100644
        uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(
            1, std::memory_order_release) + 1;
 +      if (newCount <= 5 || (newCount % 600) == 0) {
-+        fmt::print(stderr,
-+                   "[VBlankTickTrace] count={} pumpCall={} waiting={} hwTicks={}\n",
++        fmt::print(stderr, fmt::runtime(
++                   "[VBlankTickTrace] count={} pumpCall={} waiting={} hwTicks={}\n"),
 +                   newCount, pumpCall, waiting,
 +                   g_hwTicks.load(std::memory_order_relaxed));
 +      }
@@ -2586,7 +2586,7 @@ index a5925f0..d0802c2 100644
 +            nonBlack += pixels[sy * ps1::gpu::GPU::VRAM_WIDTH + sx].raw != 0;
 +          }
 +        }
-+        fmt::print(stderr,
++        fmt::print(stderr, fmt::runtime(
 +                   "[AndroidBoot] vsync={} gp0_words={} gpustat=0x{:08X} "
 +                   "display_enabled={} mode_set={} area_set={} area=({}, {}) "
 +                   "nonblack_320x240={} game_wait_limit={} game_wait_elapsed={} "
@@ -2596,7 +2596,7 @@ index a5925f0..d0802c2 100644
 +                   "spu_chcr=0x{:08X} rcnt_addr=0x{:08X} rcnt_step={} "
 +                   "rcnt_word=0x{:08X} gpu_env=0x{:08X} intr_stack=0x{:08X} "
 +                   "spu_busy=0x{:04X} spu_status=0x{:04X} irq_vector=0x{:08X} "
-+                   "cd_dma3_madr=0x{:08X} cd_dma3_bcr=0x{:08X} cd_dma3_chcr=0x{:08X}\n",
++                   "cd_dma3_madr=0x{:08X} cd_dma3_bcr=0x{:08X} cd_dma3_chcr=0x{:08X}\n"),
 +                   newCount, gpu.gp0WordCount(), gpu.readGPUSTAT(),
 +                   gpu.isDisplayEnabled(), gpu.isDisplayModeSet(),
 +                   gpu.isDisplayAreaSet(), displayX, displayY, nonBlack,
@@ -2620,14 +2620,14 @@ index a5925f0..d0802c2 100644
 +                   dma.readRegister(0x1F8010B4u),
 +                   dma.readRegister(0x1F8010B8u));
 +        const auto &callbackState = ps1::psyq::psyq_state();
-+        fmt::print(stderr,
++        fmt::print(stderr, fmt::runtime(
 +                   "[AndroidBootCallbacks] intr0=0x{:08X} intr1=0x{:08X} intr2=0x{:08X} "
 +                   "intr3=0x{:08X} intr4=0x{:08X} intr5=0x{:08X} intr6=0x{:08X} "
 +                   "dma0=0x{:08X} "
 +                   "dma1=0x{:08X} dma2=0x{:08X} dma3=0x{:08X} "
 +                   "dma4=0x{:08X} dma5=0x{:08X} dma6=0x{:08X} dma7=0x{:08X} "
 +                   "wait55898=0x{:08X} state5589C=0x{:02X} state5589D=0x{:02X} "
-+                   "deadline=0x{:08X} elapsed=0x{:08X}\n",
++                   "deadline=0x{:08X} elapsed=0x{:08X}\n"),
 +                   callbackState.intrCallback[0], callbackState.intrCallback[1],
 +                   callbackState.intrCallback[2], callbackState.intrCallback[3],
 +                   callbackState.intrCallback[4], callbackState.intrCallback[5],
