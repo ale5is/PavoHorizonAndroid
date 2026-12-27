@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - port/crash-trilogy-android5-armv7
+      - perf/crash1-actions-incremental
     paths:
       - '.github/workflows/crash1-ondevice-bootstrap-armv7.yml'
       - '.github/workflows/crash1-ondevice-tools-armv7.yml'
