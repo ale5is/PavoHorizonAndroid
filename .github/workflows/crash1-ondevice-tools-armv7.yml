@@ -51,7 +51,7 @@ jobs:
       - name: Apply the audited PS1Recomp Android and Crash 1 patch stack
         run: |
           set -euo pipefail
-          for patch in ps1recomp-crash1-android5-complete.patch; do
+          for patch in ps1recomp-crash1-android5-complete.patch ps1recomp-crash1-guest-trace.patch; do
             git -C build/ps1-recomp apply --unidiff-zero --check \
               "$GITHUB_WORKSPACE/ports/crash-android5/patches/$patch"
             git -C build/ps1-recomp apply --unidiff-zero \
