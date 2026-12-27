@@ -251,11 +251,36 @@ jobs:
           sed -i '/^distributionUrl=/a distributionSha256Sum=e111cb9948407e26351227dabce49822fb88c37ee72f1d1582a69c68af2e702f' "$PROPERTIES"
           grep -Fq 'distributionSha256Sum=e111cb9948407e26351227dabce49822fb88c37ee72f1d1582a69c68af2e702f' "$PROPERTIES"
 
+      - name: Verify pinned SDL Gradle wrapper JAR
+        run: |
+          set -euo pipefail
+          EXPECTED_SHA256=2c23278a62dc9f96ab11bee897d9f53e6479d6419135e4560ce822a6431df5e5
+          WRAPPERS=(
+            build/crash1-android/gradle/wrapper/gradle-wrapper.jar
+            build/ps1-recomp-android/_deps/sdl2-src/android-project/gradle/wrapper/gradle-wrapper.jar
+          )
+          for wrapper in "${WRAPPERS[@]}"; do
+            test -s "$wrapper"
+            actual="$(sha256sum "$wrapper" | cut -d ' ' -f 1)"
+            test "$actual" = "$EXPECTED_SHA256" || {
+              echo "Unexpected Gradle wrapper checksum: $wrapper ($actual)" >&2
+              exit 1
+            }
+          done
+          count="$(find build -type f -name gradle-wrapper.jar | wc -l)"
+          test "$count" -eq "${#WRAPPERS[@]}"
+
+      - name: Validate Gradle wrappers (official plus pinned SDL checksum)
+        uses: gradle/actions/wrapper-validation@v6
+        with:
+          allow-checksums: 2c23278a62dc9f96ab11bee897d9f53e6479d6419135e4560ce822a6431df5e5
+
       - name: Configure Gradle dependency and build cache
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
           cache-read-only: false
+          validate-wrappers: false
 
       - name: Assemble install-first Android 5.1 bootstrap APK
         run: |
