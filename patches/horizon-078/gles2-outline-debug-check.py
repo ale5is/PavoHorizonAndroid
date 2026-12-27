@@ -208,7 +208,6 @@ for draw in (
     "context.renderer.draw_lines(\n                        context.outline_primary",
     "context.renderer.draw_lines(\n                    context.debug_lines,",
     "context.renderer.draw_lines(\n                    context.debug_lines_on_top,",
-    "self.renderer.draw_lines(\n            &frame_debug_crosshair",
 ):
     require(native_build, draw, "runtime GLES2 line draw call")
 
@@ -436,6 +435,8 @@ for marker in (
     "outline_after_terrain: bool,",
     "debug_lines: &'a [[f32; 8]],",
     "debug_lines_on_top: &'a [[f32; 8]],",
+    "debug_crosshair: &'a [[f32; 8]],",
+    "crosshair_mvp: &'a [f32; 16],",
     "framebuffer_size: [u32; 2],",
 ):
     require(native_build, marker, "post-Additive Rust callback context payload")
@@ -456,6 +457,11 @@ for marker in (
 ):
     require(callback, marker, "post-translucent Rust callback implementation")
 require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
+ordered(callback, [
+    "10 => context.renderer.draw_screen_quads(",
+    "11 => context.renderer.draw_lines(\n                context.debug_crosshair, context.crosshair_mvp",
+    "12 => {",
+], "screen effects, Frame v1 debug crosshair and HUD callback order")
 ordered(gfx, [
     "if additive_quads > 0 && !oit_on",
     "if outline_edges > 0 && !frame.outline_after_terrain",

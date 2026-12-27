@@ -203,17 +203,20 @@ int main(int argc, char** argv) {
                  entity_context.bound_to_frame && entity_context.frame_id == frame_id &&
                  entity_context.window_generation == generation,
                  "FrameViewV1 dynamic-light context did not preserve field 44 and frame identity")) return 1;
+    auto* dynamic_light_bytes = const_cast<std::uint8_t*>(
+        static_cast<const std::uint8_t*>(fields[43].payload.data));
+    if (!require(dynamic_light_bytes != nullptr, "Rust fixture must contain field-44 dynamic-light bytes")) return 1;
+    std::array<std::uint8_t, 16> original_dynamic_light_bytes{};
+    std::memcpy(original_dynamic_light_bytes.data(), dynamic_light_bytes, original_dynamic_light_bytes.size());
     const auto validate_dynamic_light_record = [&](const std::array<float, 4>& record) {
-        auto modified_fields = fields;
-        alignas(8) std::array<float, 4> aligned_record = record;
-        modified_fields[43].payload.data = reinterpret_cast<std::uint8_t*>(aligned_record.data());
-        auto modified_descriptor = descriptor;
-        modified_descriptor.fields = modified_fields.data();
-        FrameViewV1 modified_view;
-        if (!modified_view.bind(&modified_descriptor, generation))
-            return FrameEntityDecodeError::InvalidPayload;
+        // FrameViewV1 already scans field 44's finite spans during bind. Mutate
+        // the borrowed bytes only after binding to exercise the native dynamic-
+        // light decoder itself, rather than testing the earlier descriptor gate.
+        std::memcpy(dynamic_light_bytes, record.data(), sizeof(record));
         FrameEntityDecodeContextV1 modified_context{};
-        return prepare_frame_entity_decode_context_v1(modified_view, &modified_context);
+        const auto result = prepare_frame_entity_decode_context_v1(view, &modified_context);
+        std::memcpy(dynamic_light_bytes, original_dynamic_light_bytes.data(), original_dynamic_light_bytes.size());
+        return result;
     };
     const float nonfinite_light = std::numeric_limits<float>::quiet_NaN();
     if (!require(validate_dynamic_light_record({nonfinite_light, 0.0f, 0.0f, 12.0f}) ==
