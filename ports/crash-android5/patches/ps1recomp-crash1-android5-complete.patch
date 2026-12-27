@@ -3868,7 +3868,7 @@ index 0167a3c..eaa6b23 100644
 diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
 --- a/ps1Recomp/src/instruction_emitter.cpp
 +++ b/ps1Recomp/src/instruction_emitter.cpp
-@@ -482,9 +482,13 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
+@@ -485,7 +485,11 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
    // Function signature
    result += fmt::format("void {}(uint8_t* rdram, recomp_context* ctx) {{\n",
                          func.name);
@@ -3883,7 +3883,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 diff --git a/ps1Recomp/src/hle_emitter.cpp b/ps1Recomp/src/hle_emitter.cpp
 --- a/ps1Recomp/src/hle_emitter.cpp
 +++ b/ps1Recomp/src/hle_emitter.cpp
-@@ -13,10 +13,12 @@ std::string emitHleStub(const HleStub &stub) {
+@@ -14,7 +14,10 @@ std::string emitHleStub(const HleStub &stub) {
    return fmt::format(
        "// HLE stub for 0x{:08X} -> psyq_dispatch(\"{}\")\n"
        "void {}(uint8_t* rdram, recomp_context* ctx) {\n"
