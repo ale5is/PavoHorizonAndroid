@@ -1,42 +1,43 @@
 diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
 --- a/ps1Recomp/src/instruction_emitter.cpp
 +++ b/ps1Recomp/src/instruction_emitter.cpp
-@@ -487,0 +488,13 @@
+@@ -487,0 +488,14 @@
 +  const bool pavoTraceTarget = func.address == 0x80013970u || func.address == 0x80013B30u;
 +  const char *pavoTraceName = func.address == 0x80013970u ? "Ns_PageDecompress" : "Ns_PageTranslate";
 +  if (pavoTraceTarget) {
-+    result += "#if defined(__ANDROID__)\n";
-+    result += fmt::format("    static uint32_t pavo_entry_count_{:08X} = 0;\n", func.address);
-+    result += fmt::format("    static uint32_t pavo_loop_count_{:08X} = 0;\n", func.address);
-+    result += fmt::format("    ++pavo_entry_count_{:08X};\n", func.address);
-+    result += fmt::format("    if (pavo_entry_count_{:08X} <= 64u) {{\n", func.address);
-+    result += fmt::format(
-+        "        fmt::print(stderr, \"[AndroidGuestEntry] function={} addr=0x{:08X} n={{}} a0=0x{{:08X}} a1=0x{{:08X}} v0=0x{{:08X}} t0=0x{{:08X}} t1=0x{{:08X}} t2=0x{{:08X}} s0=0x{{:08X}} s1=0x{{:08X}} ra=0x{{:08X}} sp=0x{{:08X}}\\n\", pavo_entry_count_{:08X}, ctx->r[4], ctx->r[5], ctx->r[2], ctx->r[8], ctx->r[9], ctx->r[10], ctx->r[16], ctx->r[17], ctx->r[31], ctx->r[29]);\n",
-+        pavoTraceName, func.address, func.address);
-+    result += "    }\n#endif\n";
++    result += fmt::format(R"CPP(
++#if defined(__ANDROID__)
++    static uint32_t pavo_entry_count_{0:08X} = 0;
++    static uint32_t pavo_loop_count_{0:08X} = 0;
++    ++pavo_entry_count_{0:08X};
++    if (pavo_entry_count_{0:08X} <= 64u) {{
++      fmt::print(stderr, "[AndroidGuestEntry] function={1} addr=0x{0:08X} n={{}} a0=0x{{:08X}} a1=0x{{:08X}} v0=0x{{:08X}} t0=0x{{:08X}} t1=0x{{:08X}} t2=0x{{:08X}} s0=0x{{:08X}} s1=0x{{:08X}} ra=0x{{:08X}} sp=0x{{:08X}}\n", pavo_entry_count_{0:08X}, ctx->r[4], ctx->r[5], ctx->r[2], ctx->r[8], ctx->r[9], ctx->r[10], ctx->r[16], ctx->r[17], ctx->r[31], ctx->r[29]);
++    }}
++#endif
++)CPP", func.address, pavoTraceName);
 +  }
-@@ -610,0 +624,8 @@
+@@ -610,0 +625,9 @@
 +    if (pavoTraceTarget && inst.id == InstrId::JR && inst.rs == 31 &&
 +        raResume.empty()) {
-+      code = fmt::format(
-+          "#if defined(__ANDROID__)\\n"
-+          "if (pavo_entry_count_{:08X} <= 64u) fmt::print(stderr, \\"[AndroidGuestExit] function={} addr=0x{:08X} entries={{}} loops={{}}\\\\n\\", pavo_entry_count_{:08X}, pavo_loop_count_{:08X});\\n"
-+          "#endif\\nreturn;",
-+          func.address, pavoTraceName, func.address, func.address, func.address);
++      code = fmt::format(R"CPP(
++#if defined(__ANDROID__)
++if (pavo_entry_count_{0:08X} <= 64u) fmt::print(stderr, "[AndroidGuestExit] function={1} addr=0x{0:08X} entries={{}} loops={{}}\n", pavo_entry_count_{0:08X}, pavo_loop_count_{0:08X});
++#endif
++return;
++)CPP", func.address, pavoTraceName);
 +    }
-@@ -715,0 +737,17 @@
+@@ -715,0 +739,16 @@
 +      if (pavoTraceTarget &&
 +          ((inst.isBranch() && inst.branchTarget(addr) <= addr) ||
 +           (inst.id == InstrId::J && inst.jumpTarget(addr) <= addr))) {
-+        std::string guestLoopTrace = "#if defined(__ANDROID__)\\n";
-+        guestLoopTrace += fmt::format("    ++pavo_loop_count_{:08X};\\n", func.address);
-+        guestLoopTrace += fmt::format(
-+            "    if (pavo_loop_count_{:08X} <= 8u || (pavo_loop_count_{:08X} % 4096u) == 0u) {{\\n",
-+            func.address, func.address);
-+        guestLoopTrace += fmt::format(
-+            "      fmt::print(stderr, \\"[AndroidGuestLoop] function={} addr=0x{:08X} site=0x{:08X} n={{}} a0=0x{{:08X}} a1=0x{{:08X}} v0=0x{{:08X}} t0=0x{{:08X}} t1=0x{{:08X}} t2=0x{{:08X}} ra=0x{{:08X}} sp=0x{{:08X}}\\\\n\\", pavo_loop_count_{:08X}, ctx->r[4], ctx->r[5], ctx->r[2], ctx->r[8], ctx->r[9], ctx->r[10], ctx->r[31], ctx->r[29]);\\n",
-+            pavoTraceName, func.address, addr, func.address);
-+        guestLoopTrace += "    }\\n#endif\\n";
++        std::string guestLoopTrace = fmt::format(R"CPP(
++#if defined(__ANDROID__)
++    ++pavo_loop_count_{0:08X};
++    if (pavo_loop_count_{0:08X} <= 8u || (pavo_loop_count_{0:08X} % 4096u) == 0u) {{
++      fmt::print(stderr, "[AndroidGuestLoop] function={1} addr=0x{0:08X} site=0x{2:08X} n={{}} a0=0x{{:08X}} a1=0x{{:08X}} v0=0x{{:08X}} t0=0x{{:08X}} t1=0x{{:08X}} t2=0x{{:08X}} ra=0x{{:08X}} sp=0x{{:08X}}\n", pavo_loop_count_{0:08X}, ctx->r[4], ctx->r[5], ctx->r[2], ctx->r[8], ctx->r[9], ctx->r[10], ctx->r[31], ctx->r[29]);
++    }}
++#endif
++)CPP", func.address, pavoTraceName, addr);
 +        if (inst.isBranch())
 +          yieldCode += guestLoopTrace;
 +        else
