@@ -370,6 +370,7 @@ def check_fixture():
             "sky_sunrise_fan,",
             "sky_fog_end,",
             "cloud_fog_end,",
+            "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end),",
         ):
             require(marker in runtime, "native prefix dark-disc context is missing " + marker)
         require("context.renderer.draw_sky_background(" in runtime,

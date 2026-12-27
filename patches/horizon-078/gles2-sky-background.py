@@ -261,7 +261,7 @@ if "fn frame_prefix_dark_disc_barrier(" in rt:
         ("            sunrise_color: [0.0; 4],\n", "            sunrise_color: frame_sky.sunrise_color,\n"),
         ("            sky_sunrise_fan: [[0.0; 4]; 32],\n", "            sky_sunrise_fan,\n"),
         ("            sky_fog_end: 0.0,\n", "            sky_fog_end,\n"),
-        ("            cloud_fog_end: 0.0,\n", "            cloud_fog_end,\n"),
+        ("            cloud_fog_end: 0.0,\n", "            cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end),\n"),
     )
     for old, new in context_defaults:
         rt = once(rt, old, new, "Frame submit prefix dark-disc payload")
