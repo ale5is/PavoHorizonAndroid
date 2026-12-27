@@ -6109,7 +6109,7 @@ impl Runtime {
             sunrise_color: [0.0; 4],
             sky_sunrise_fan: [[0.0; 4]; 32],
             sky_fog_end: 0.0,
-            cloud_fog_end: 0.0,
+            cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end),
             egl,
             surface_attached: *surface_attached,
             frame_context_generation: *frame_context_generation,

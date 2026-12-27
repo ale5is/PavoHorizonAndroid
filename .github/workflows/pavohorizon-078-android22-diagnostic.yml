@@ -336,9 +336,6 @@ jobs:
       - name: Verify Horizon GLES2 renderer integration boundary
         run: python3 tools/check_android5_renderer_boundary.py "$RUNNER_TEMP/horizon-078"
 
-      - name: Verify Horizon game-loop upload and Android lifecycle contract
-        run: python3 tools/check_android5_game_loop.py "$RUNNER_TEMP/horizon-078"
-
       - name: Verify wgpu GL is not mistaken for the native GLES2 backend
         run: python3 tools/check_android5_backend_selection.py "$RUNNER_TEMP/horizon-078"
 
@@ -521,6 +518,9 @@ jobs:
           python3 tools/check_android5_game_stream_upload.py "$RUNNER_TEMP/horizon-078"
           python3 tools/test_android5_section_lod_memory.py
           python3 tools/check_android5_section_lod_memory.py
+
+      - name: Verify Horizon game-loop upload and Android lifecycle contract
+        run: python3 tools/check_android5_game_loop.py "$RUNNER_TEMP/horizon-078"
 
       - name: Install and validate the vanilla GLES2 sky background pass
         run: |
