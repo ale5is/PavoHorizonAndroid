@@ -343,7 +343,7 @@ jobs:
           test -s "$DIAGNOSTICS"
           grep -q 'Crash1Diagnostics.attach(this, mLayout)' "$ACTIVITY"
           grep -q 'ALIGN_PARENT_RIGHT' "$DIAGNOSTICS"
-          grep -q 'CRASH1LOG_GZIP_BASE64_V1' "$DIAGNOSTICS"
+          grep -q 'CRASH1LOG_GZIP_BASE64_V2' "$DIAGNOSTICS"
           grep -q 'GZIPOutputStream' "$DIAGNOSTICS"
           grep -q 'Crash1-runtime.log' "$DIAGNOSTICS"
           grep -q 'RUNTIME-IN-PROGRESS.txt' "$DIAGNOSTICS"
