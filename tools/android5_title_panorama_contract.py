@@ -119,12 +119,25 @@ def title_panorama_blockers(root: Path) -> list[str]:
     game_frame = _method(runtime, "pub(crate) fn render_terrain_and_hud(", "pub(crate) fn update_lightmap(")
     if 'Some("title panorama frames")' in game_frame:
         blockers.append("Frame.title is still rejected instead of using the native panorama pass")
+    preflight = game_frame.find("ensure_title_panorama_current()")
     begin = game_frame.find("self.begin_frame(")
-    panorama = game_frame.find("draw_title_panorama(")
-    hud = game_frame.find("self.draw_hud(")
-    preflight = game_frame.find("ensure_title_panorama_current(")
-    if min(begin, panorama, hud, preflight) < 0 or not preflight < begin < panorama < hud:
-        blockers.append("Game title frames must validate/recover panorama before clear and draw it before HUD")
+    context_binding = game_frame.find("title_panorama_view_proj: title_view_proj.as_ref()")
+    submit = game_frame.find("pavo_gles2_submit_frame_prefix_v1(")
+    if min(preflight, begin, context_binding, submit) < 0 or not preflight < begin < context_binding < submit:
+        blockers.append("Game title panorama must recover before clear and bind its matrix into the synchronous Frame callback")
+    if "self.renderer.draw_title_panorama(" in game_frame:
+        blockers.append("Game title panorama must draw inside the post-clear native callback, not after the Frame prefix")
+    callback = _method(runtime, 'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(', "#[cfg(test)]")
+    event4 = _method(callback, "4 => {", "5 => {")
+    panorama = event4.find("context.renderer.draw_title_panorama(view_proj)?;")
+    terrain = event4.find("Runtime::draw_sections_parts(")
+    screen = callback.find("context.renderer.draw_screen_quads(")
+    crosshair = callback.find("context.debug_crosshair, context.crosshair_mvp")
+    hud = callback.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")
+    present = callback.find("context.egl.present()")
+    if (min(panorama, terrain, screen, crosshair, hud, present) < 0
+            or not panorama < terrain < screen < crosshair < hud < present):
+        blockers.append("Game title panorama callback must draw before terrain, screen effects, crosshair, HUD and EGL present")
 
     set_ui = _method(game, "fn set_ui(&mut self, mut gui: UiResources, root: PathBuf)", "fn about_to_wait(")
     if "renderer.set_title_panorama(bundle.panorama.clone())" not in set_ui:

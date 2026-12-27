@@ -243,8 +243,21 @@ def patch_loading_draw(method: str) -> str:
     return method
 rt = in_method(rt, "    pub(crate) fn draw_pages_at(\n", "    pub(crate) fn present(", patch_loading_draw, "Loading panorama draw path")
 
-# Game title: preflight resource/matrix before clear, then draw panorama before
-# any world pass and the HUD. All non-title Frame families keep their existing order.
+# Game title: preflight resource/matrix before clear, bind it to the native
+# Frame barrier, and draw at event 4 before terrain, screen overlays and HUD.
+rt = once(rt,
+    "    debug_crosshair: &'a [[f32; 8]],\n",
+    "    debug_crosshair: &'a [[f32; 8]],\n    title_panorama_view_proj: Option<&'a [f32; 16]>,\n",
+    "Frame title panorama callback context field")
+rt = once(rt,
+    "            debug_crosshair: &frame_debug_crosshair,\n",
+    "            debug_crosshair: &frame_debug_crosshair,\n            title_panorama_view_proj: title_view_proj.as_ref(),\n",
+    "Frame title panorama callback context binding")
+rt = once(rt,
+    "            4 => {\n                if !context.outline_after_terrain",
+    "            4 => {\n                if let Some(view_proj) = context.title_panorama_view_proj {\n                    context.renderer.draw_title_panorama(view_proj)?;\n                }\n                if !context.outline_after_terrain",
+    "Frame title panorama before terrain callback")
+
 def patch_game_frame(method: str) -> str:
     # Remove only the title-specific rejection and preserve the following
     # fail-closed capability gate, regardless of whether screen-pass has
@@ -261,7 +274,13 @@ def patch_game_frame(method: str) -> str:
     else:
         raise SystemExit("Frame.title fail-closed gate: expected one title prefix or one already-installed capability gate")
     method = once(method, "        let drawable_size = self.egl.resize()?;\n", "        let drawable_size = self.egl.resize()?;\n        let title_view_proj = if frame.title {\n            self.ensure_title_panorama_current()?;\n            Some(title_panorama_view_proj(drawable_size[0], drawable_size[1], frame.yaw, frame.pitch)?)\n        } else { None };\n", "Game title panorama pre-clear validation")
-    method = once(method, "        let framebuffer_size = self.begin_frame(generation, frame_clear)?;\n", "        let framebuffer_size = self.begin_frame(generation, frame_clear)?;\n        if let Some(view_proj) = title_view_proj.as_ref() {\n            self.renderer.draw_title_panorama(view_proj)?;\n        }\n", "Game title panorama draw")
+    legacy_draw = """        if let Some(view_proj) = title_view_proj.as_ref() {
+            self.renderer.draw_title_panorama(view_proj)?;
+        }
+"""
+    if method.count(legacy_draw) > 1:
+        raise SystemExit("Game title panorama contains duplicate post-begin direct draws")
+    method = method.replace(legacy_draw, "", 1)
     return method
 rt = in_method(rt, "    pub(crate) fn render_terrain_and_hud(\n", "    pub(crate) fn update_lightmap(", patch_game_frame, "Game Frame.title panorama path")
 runtime.write_text(rt, encoding="utf-8")
