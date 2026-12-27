@@ -186,12 +186,23 @@ final class Crash1Diagnostics {
         out.append("\n=== ").append(title).append(" ===\n");
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
             long length = input.length();
-            long start = Math.max(0L, length - limit);
-            input.seek(start);
-            byte[] bytes = new byte[(int)(length - start)];
-            input.readFully(bytes);
-            if (start > 0) out.append("[... earlier bytes omitted ...]\n");
-            out.append(new String(bytes, StandardCharsets.UTF_8)).append('\n');
+            if (length <= limit) {
+                byte[] bytes = new byte[(int)length];
+                input.readFully(bytes);
+                out.append(new String(bytes, StandardCharsets.UTF_8)).append('\n');
+            } else {
+                int headSize = limit / 3;
+                int tailSize = limit - headSize;
+                byte[] head = new byte[headSize];
+                input.seek(0L);
+                input.readFully(head);
+                out.append(new String(head, StandardCharsets.UTF_8))
+                    .append("\n[... middle omitted; first and latest log sections retained ...]\n");
+                byte[] tail = new byte[tailSize];
+                input.seek(length - tailSize);
+                input.readFully(tail);
+                out.append(new String(tail, StandardCharsets.UTF_8)).append('\n');
+            }
         } catch (Exception error) {
             out.append("[read failed: ").append(error.toString()).append("]\n");
         }

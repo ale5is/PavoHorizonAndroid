@@ -2589,7 +2589,7 @@ index a5925f0..d0802c2 100644
 +        fmt::print(stderr,
 +                   "[AndroidBoot] vsync={} gp0_words={} gpustat=0x{:08X} "
 +                   "display_enabled={} mode_set={} area_set={} area=({}, {}) "
-+                   "nonblack_320x240={} cpu_v0=0x{:08X} cpu_a0=0x{:08X} "
++                   "nonblack_320x240={} cpu_pc=0x{:08X} cpu_v0=0x{:08X} cpu_a0=0x{:08X} "
 +                   "cpu_sp=0x{:08X} cpu_ra=0x{:08X} cpu_s1=0x{:08X} "
 +                   "game_wait_limit={} game_wait_elapsed={} guest_caller_ra=0x{:08X} "
 +                   "guest_caller2_ra=0x{:08X} guest_s0=0x{:08X} guest_s2=0x{:08X} "
@@ -2603,7 +2603,7 @@ index a5925f0..d0802c2 100644
 +                   newCount, gpu.gp0WordCount(), gpu.readGPUSTAT(),
 +                   gpu.isDisplayEnabled(), gpu.isDisplayModeSet(),
 +                   gpu.isDisplayAreaSet(), displayX, displayY, nonBlack,
-+                   ctx.r[ps1::V0], ctx.r[ps1::A0], ctx.r[ps1::SP],
++                   ctx.pc, ctx.r[ps1::V0], ctx.r[ps1::A0], ctx.r[ps1::SP],
 +                   ctx.r[ps1::RA], ctx.r[ps1::S1],
 +                   memory.read32(0x800571B0u), memory.read32(0x800571B4u),
 +                   memory.read32(ctx.r[ps1::SP] + 52u),
