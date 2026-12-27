@@ -186,7 +186,6 @@ The importer now checks provider-reported file sizes against private free space 
 - Local x86/API22 diagnostic work confirms the SDL/PS1-pad input path and a successful link of the latest private game module, but the title/level transition is still not demonstrated. This private evidence does not validate ARMv7 or the Philips/Mali-450 device.
 - The install-first APK remains a bootstrap product, not a playable Crash 1 package. N. Sanity Beach entry, stable movement in the level, target-device compatibility, audio, saves, memory and frame pacing remain unverified.
 
-
 ## Live LOG overlay for black-screen diagnosis — 2026-12-27
 
 - Added an Android Java diagnostics button at the top-right of the SDL game
@@ -197,10 +196,61 @@ The importer now checks provider-reported file sizes against private free space 
   while open. It also saves a latest snapshot privately and attempts an
   automatic snapshot in Downloads at launch and while the panel is open.
 - `COPIAR COMPRIMIDO` places a UTF-8 report compressed with GZIP and encoded
-  as Base64 on the clipboard. The pasted payload starts with
-  `CRASH1LOG_GZIP_BASE64_V1`; it can be decoded without losing line breaks
-  or log characters. Private BIN/CUE and generated game source are excluded.
-- This is UI/source implementation only until the new Linux Actions package
-  workflow passes. It does not fix the black screen itself; it is intended to
+  as Base64 on the clipboard. The payload starts with
+  `CRASH1LOG_GZIP_BASE64_V2`; private BIN/CUE and generated game source are
+  excluded.
+- Automatic snapshots now retain both `Crash1-diagnostics-latest.txt` and
+  `Crash1-diagnostics-latest.gz.b64`. The bootstrap writes a checkpoint before
+  each on-device build stage and refreshes both files on failure/uncaught
+  exception. If Android closes the app during compilation, the operation marker
+  and incremental logs survive; the next launch rebuilds and exports both
+  formats. The in-game overlay also writes the compressed archive at launch and
+  every 30 seconds while its live panel is open, using a recoverable file swap.
+- This diagnostic UI does not fix the black screen itself; it is intended to
   identify whether runtime initialization, guest progression, or GLES2
   presentation is the last successful stage.
+
+## Crash 1 — generated task-input overlap guard (2026-12-25)
+
+- Added `Crash1GeneratedCodePatcher` to the Android bootstrap. It inserts an Android-only guard into the generated `func_80013D48` translation unit and defers a DMA/decompression task when its output range overlaps a pending compressed input range. The guard is restricted to task types `0x03` and `0x0D`, validates candidate task-table entries and compressed lengths, and caps diagnostic output.
+- The patcher fails closed if the generated source is missing/empty, the target function is absent/duplicated, required runtime includes are missing, a legacy guard is present, staging files already exist, or post-write verification fails. It writes to a temporary file, preserves the original during replacement, verifies the patched file and is idempotent when the versioned marker already exists.
+- `BootstrapActivity` applies the patch after `ps1Recomp` and before hashing/caching the generated source. The `crash1-task-input-overlap-v1` source-patch version is part of the generated-source marker so an older cached translation unit is invalidated.
+- CI workflow now sets up Java 17 and runs the standalone patcher contract tests. Local validation on 2026-12-25: Python test runner **2/2 passed**; Java contract suite passed; a separate Java run also patched a temporary copy of the real private generated C++ fixture and passed. The original 4,014,138-byte private source retained SHA-256 `414631C525BFF7C602238DC2D3064E4EB3EAFF525A93EB16EB73F1ACBD7B753F` before and after the test.
+- The original 4,014,138-byte private generated source retained SHA-256 `414631C525BFF7C602238DC2D3064E4EB3EAFF525A93EB16EB73F1ACBD7B753F` before and after the prior patcher fixture test. Private generated C++ remains outside GitHub.
+- On this continuation, the focused Python contract suite passed **2/2**, including compilation/execution of the standalone Java contract suite; `git diff --check` also passed before branch synchronization.
+- The patcher and tests have now been carried into `perf/crash1-actions-incremental` together with the indirect IRQ callback fix. The merged workflow retains the current ccache/build-only packaging path and adds the patcher test. APK packaging and emulator validation remain pending for this combined source.
+
+## Crash 1 — indirect IRQ callback and recovery archive update (2026-12-27)
+
+- The latest diagnostic log identifies the fatal dispatch as an unmapped guest
+  callback at `0x8001280C`, requested from guest site `0x80013060`. The earlier
+  suspicion about `Ns_PageDecompress` arguments was rejected: the later
+  `A0/A1=0xFFFFFFFF` values are scratch-register clobbers inside its loop.
+- `BootstrapActivity` now invokes the pinned analyzer with
+  `--add-func 8001280C`, verifies that the generated TOML contains the address
+  in a `[[functions]]` entry, and fails closed if it does not. `TOOL_VERSION`
+  is bumped to `...v4-indirect-irq-8001280c`, invalidating older generated
+  code/config caches. This is a targeted callback reachability correction;
+  it does not yet prove the callback body or gameplay progression is correct.
+- The previously local `Crash1GeneratedCodePatcher` is preserved and integrated
+  after `ps1Recomp`, before generated-source hashing. It guards the audited
+  task-input/output overlap in `func_80013D48`; its version is included in the
+  generated-source cache marker. No private game C++ is uploaded.
+- Diagnostic persistence now creates the GZIP+Base64 V2 archive automatically
+  alongside the readable TXT, including before on-device compile stages and
+  after interrupted/failed builds. Contract checks cover the checkpoint,
+  recovery export, V2 prefix, and atomic overlay file replacement.
+- Local validation on this continuation: Crash1-focused Python contracts
+  **5/5 passed**; full repository Python suite **17/17 passed**; `git diff
+  --check` passed. The combined Java/Android app packaging still needs the
+  current GitHub Actions run.
+- A dedicated local AVD `Crash1_API22_ARMv7_Local` was created under
+  `/trabajo/emulators/crash1-api22-armv7-local`, isolated from the Minecraft
+  AVD. It uses the installed Google APIs ARMv7 API22 image, Cortex-A8, 1 GiB
+  RAM, 480x800 and SwiftShader. Local Emulator 28.0.25/QEMU1 now boots it after
+  replacing the broken avdmanager-generated hardware config with the known-good
+  API22 ARMv7 profile. Verified by ADB: `sys.boot_completed=1`, SDK `22`, ABI
+  `armeabi-v7a`, NEON present, and `/data` has 2 GiB total / about 1.6 GiB free.
+  The app has not yet been installed; package/runtime/gameplay testing is next.
+- C: free space after creating the isolated AVD: **39.66 GB**. No user BIN/CUE,
+  saves, Minecraft AVD data, or existing Crash logs were removed or modified.

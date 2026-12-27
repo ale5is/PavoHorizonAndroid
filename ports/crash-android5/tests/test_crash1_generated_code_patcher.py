@@ -1,0 +1,68 @@
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "crash1-sdl2-android" / "app"
+JAVA_HELPER = (
+    APP / "src" / "main" / "java" / "org" / "libsdl" / "app"
+    / "Crash1GeneratedCodePatcher.java"
+)
+JAVA_TEST = (
+    APP / "src" / "test" / "java" / "org" / "libsdl" / "app"
+    / "Crash1GeneratedCodePatcherTest.java"
+)
+BOOTSTRAP = (
+    APP / "src" / "main" / "java" / "org" / "libsdl" / "app"
+    / "BootstrapActivity.java"
+)
+
+
+class Crash1GeneratedCodePatcherTests(unittest.TestCase):
+    def test_java_patcher_contract(self):
+        javac = shutil.which("javac")
+        java = shutil.which("java")
+        if not javac or not java:
+            self.skipTest("JDK javac/java are not available on PATH")
+
+        with tempfile.TemporaryDirectory(prefix="crash1-patcher-test-") as build_dir:
+            compiled = subprocess.run(
+                [javac, "-encoding", "UTF-8", "-d", build_dir,
+                 str(JAVA_HELPER), str(JAVA_TEST)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                compiled.returncode, 0,
+                "javac failed:\n" + compiled.stdout + compiled.stderr,
+            )
+            executed = subprocess.run(
+                [java, "-cp", build_dir, "org.libsdl.app.Crash1GeneratedCodePatcherTest"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                executed.returncode, 0,
+                "Java patcher tests failed:\n" + executed.stdout + executed.stderr,
+            )
+            self.assertIn("Crash1GeneratedCodePatcherTest: PASS", executed.stdout)
+
+    def test_bootstrap_patches_before_hashing_and_versions_the_generated_source(self):
+        source = BOOTSTRAP.read_text(encoding="utf-8")
+        recompile = source.index("int recompExit = runTool(recomp,")
+        patch = source.index("Crash1GeneratedCodePatcher.apply(generatedCpp)")
+        hash_after_patch = source.index("sha256File(generatedCpp)", patch)
+        self.assertLess(recompile, patch)
+        self.assertLess(patch, hash_after_patch)
+        self.assertIn("GENERATED_SOURCE_PATCH_VERSION", source)
+        self.assertIn("writer.write(GENERATED_SOURCE_PATCH_VERSION);", source)
+        self.assertIn('+ GENERATED_SOURCE_PATCH_VERSION + "\\n"', source)
+
+
+if __name__ == "__main__":
+    unittest.main()

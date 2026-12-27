@@ -25,6 +25,7 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -38,6 +39,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -53,6 +55,7 @@ public final class BootstrapActivity extends Activity {
     private static final String BOOT_EXE_NAME = BIN_NAME + ".boot.exe";
     private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v4-indirect-irq-8001280c";
     private static final String RUNTIME_CONFIG_VERSION = "crash1-runtime-config-v4";
+    private static final String GENERATED_SOURCE_PATCH_VERSION = "crash1-task-input-overlap-v1";
     private static final String CLANG_VERSION = "llvmorg-20.1.8-ndk28.2.13676358-armv7-api22-elf-only-v4";
     private static final String MODULE_BUILD_VERSION = "pavo-module-v3-cxx20-o0-fmt-header-only-bsymbolic-functions-runtime-fingerprint";
     private static final Pattern CUE_FILE = Pattern.compile(
@@ -67,6 +70,8 @@ public final class BootstrapActivity extends Activity {
     private boolean pickerActive;
     private String pendingLogText;
     private String pendingLogName;
+    private String pendingCompressedLogText;
+    private String pendingCompressedLogName;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -87,6 +92,8 @@ public final class BootstrapActivity extends Activity {
     private void setOperationState(String stage) throws Exception {
         writeTextAtomically(operationStateFile,
             stage + "\nStarted: " + new java.util.Date().toString() + "\n");
+        saveDiagnosticSnapshot(buildFailureReport("Build checkpoint: " + stage,
+            "The on-device build was active when this automatic checkpoint was written."));
     }
 
     private void clearOperationState() {
@@ -544,11 +551,16 @@ public final class BootstrapActivity extends Activity {
         int recompExit = runTool(recomp, new String[]{gameConfig.getAbsolutePath(), generatedCpp.getAbsolutePath()}, recompLog);
         if (recompExit != 0) return "ps1Recomp failed (exit " + recompExit + "). Log: " + recompLog.getAbsolutePath();
         if (!generatedCpp.isFile() || generatedCpp.length() < 1024) return "The recompiler output is missing or unexpectedly small.";
+        String sourcePatchError = Crash1GeneratedCodePatcher.apply(generatedCpp);
+        if (sourcePatchError != null)
+            return "Could not safely apply the Crash 1 CD/DMA task dependency guard: " + sourcePatchError;
         try (OutputStreamWriter writer = new OutputStreamWriter(
                 new FileOutputStream(new File(staging, "TOOL-VERSION.txt")), StandardCharsets.UTF_8)) {
             writer.write(TOOL_VERSION);
             writer.write("\n");
             writer.write(RUNTIME_CONFIG_VERSION);
+            writer.write("\n");
+            writer.write(GENERATED_SOURCE_PATCH_VERSION);
             writer.write("\n");
             writer.write(sha256File(generatedCpp));
             writer.write("\n");
@@ -784,6 +796,7 @@ public final class BootstrapActivity extends Activity {
         boolean configMatches = false;
         try {
             String expectedGeneratedMarker = TOOL_VERSION + "\n" + RUNTIME_CONFIG_VERSION + "\n"
+                + GENERATED_SOURCE_PATCH_VERSION + "\n"
                 + sha256File(cpp) + "\n"
                 + sha256File(generatedConfig) + "\n";
             toolVersionMatches = marker.isFile() && readText(marker).equals(expectedGeneratedMarker);
@@ -1148,7 +1161,6 @@ public final class BootstrapActivity extends Activity {
             }
             joinProcessOutput(compileOutputReader);
             String log = readTail(compileLog);
-            deleteTree(smokeDirectory);
             return "The packaged ARMv7 Clang smoke compile timed out.\n" + log;
         }
         joinProcessOutput(compileOutputReader);
@@ -1156,7 +1168,6 @@ public final class BootstrapActivity extends Activity {
                 || !executable.setExecutable(true, true) || !executable.canExecute()
                 || !verifyArmElf32(executable)) {
             String log = readTail(compileLog);
-            deleteTree(smokeDirectory);
             return "The packaged ARMv7 Clang could not compile/link a C++ smoke program from app-private storage.\n" + log;
         }
 
@@ -1181,13 +1192,21 @@ public final class BootstrapActivity extends Activity {
         }
         joinProcessOutput(runOutputReader);
         String output = runFinished ? readText(runLog).trim() : "timed out";
+        String finalOutputLine = "";
+        String[] outputLines = output.split("\\r?\\n");
+        for (int i = outputLines.length - 1; i >= 0; i--) {
+            if (!outputLines[i].trim().isEmpty()) {
+                finalOutputLine = outputLines[i].trim();
+                break;
+            }
+        }
         int exit = runFinished ? run.exitValue() : 124;
-        deleteTree(smokeDirectory);
-        if (exit != 0 || !output.equals("PAVO-API22-3")) {
+        if (exit != 0 || !finalOutputLine.equals("PAVO-API22-3")) {
             return "The app-private ARMv7 C++ smoke executable failed to run (exit " + exit + "): " + output;
         }
         writeTextAtomically(new File(compilerDirectory, "COMPILER-SMOKE-OK.txt"),
             CLANG_VERSION + "\n" + runtimeLinkFingerprint());
+        deleteTree(smokeDirectory);
         return null;
     }
 
@@ -1610,18 +1629,26 @@ public final class BootstrapActivity extends Activity {
             Runnable retry, boolean canRetry) {
         String report = buildFailureReport(stage, message);
         String fileName = "Crash1-error-" + System.currentTimeMillis() + ".txt";
+        String compressedName = fileName.substring(0, fileName.length() - 4) + ".gz.b64";
+        String compressedReport = compressedDiagnosticPayload(report);
         File privateReport = new File(getFilesDir(), fileName);
         try {
             writeTextAtomically(privateReport, report);
+            writeTextAtomically(new File(getFilesDir(), compressedName), compressedReport);
         } catch (Exception ignored) { }
+        saveDiagnosticSnapshot(report);
         String savedAt = exportFailureReport(fileName, report);
+        String compressedSavedAt = exportFailureReport(compressedName, compressedReport);
         pendingLogText = report;
         pendingLogName = fileName;
+        pendingCompressedLogText = compressedReport;
+        pendingCompressedLogName = compressedName;
 
         TextView details = new TextView(this);
         details.setText(message + "\n\n" + (savedAt == null
             ? "The report is available to copy. Saving to Downloads may require storage permission on older Android versions."
-            : "Log saved: " + savedAt));
+            : "Log saved: " + savedAt + (compressedSavedAt == null
+                ? "" : "\nCompressed: " + compressedSavedAt)));
         details.setTextIsSelectable(true);
         details.setPadding(24, 16, 24, 16);
         ScrollView scroll = new ScrollView(this);
@@ -1673,6 +1700,27 @@ public final class BootstrapActivity extends Activity {
         return report.toString();
     }
 
+    private void saveDiagnosticSnapshot(String report) {
+        try {
+            writeTextAtomically(new File(getFilesDir(), "Crash1-diagnostics-latest.txt"), report);
+            writeTextAtomically(new File(getFilesDir(), "Crash1-diagnostics-latest.gz.b64"),
+                compressedDiagnosticPayload(report));
+        } catch (Exception ignored) { }
+    }
+
+    private String compressedDiagnosticPayload(String report) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+                gzip.write(report.getBytes(StandardCharsets.UTF_8));
+            }
+            return "CRASH1LOG_GZIP_BASE64_V2\n"
+                + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Exception error) {
+            return "CRASH1LOG_GZIP_BASE64_V2\nENCODING_FAILED: " + error.toString();
+        }
+    }
+
     private void appendLogFile(StringBuilder report, String label, File file) {
         if (!file.isFile()) return;
         report.append("\n").append(label).append("\n");
@@ -1720,8 +1768,11 @@ public final class BootstrapActivity extends Activity {
             return;
         }
         String path = exportFailureReport(pendingLogName, pendingLogText);
+        String compressedPath = pendingCompressedLogText == null || pendingCompressedLogName == null
+            ? null : exportFailureReport(pendingCompressedLogName, pendingCompressedLogText);
         Toast.makeText(this, path == null ? "Could not save the log. Use Copy log instead." :
-            "Error log saved to Downloads", Toast.LENGTH_LONG).show();
+            (compressedPath == null ? "Error log saved to Downloads" :
+                "Text and compressed error logs saved to Downloads"), Toast.LENGTH_LONG).show();
     }
 
     @Override
@@ -1761,9 +1812,16 @@ public final class BootstrapActivity extends Activity {
                 String report = buildFailureReport("Uncaught Java exception on " + thread.getName(),
                     exceptionDetails(error));
                 String name = "Crash1-crash-" + System.currentTimeMillis() + ".txt";
-                try { writeTextAtomically(new File(getFilesDir(), name), report); }
+                String compressedName = name.substring(0, name.length() - 4) + ".gz.b64";
+                String compressedReport = compressedDiagnosticPayload(report);
+                try {
+                    writeTextAtomically(new File(getFilesDir(), name), report);
+                    writeTextAtomically(new File(getFilesDir(), compressedName), compressedReport);
+                }
                 catch (Exception ignored) { }
+                saveDiagnosticSnapshot(report);
                 exportFailureReport(name, report);
+                exportFailureReport(compressedName, compressedReport);
                 if (previous != null) previous.uncaughtException(thread, error);
             }
         });

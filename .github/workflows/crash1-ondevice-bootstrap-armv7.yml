@@ -24,6 +24,7 @@ on:
       - 'ports/crash-android5/tests/android5-module-fixture.c'
       - 'ports/crash-android5/tests/android5-module-loader-smoke.c'
       - 'ports/crash-android5/tests/android_gles2_egl_smoke.c'
+      - 'ports/crash-android5/tests/test_crash1_generated_code_patcher.py'
       - 'ports/crash-android5/scripts/run_android_gles2_smoke.sh'
       - 'ports/crash-android5/scripts/warm_android22_armv7_avd.sh'
   workflow_dispatch:
@@ -162,6 +163,15 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set up Java 17 for Android Gradle and generated-source patcher tests
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Run Crash 1 generated-source and diagnostics contract tests
+        run: python3 -m unittest discover -s ports/crash-android5/tests -p 'test_crash1_*.py' -v
 
       - name: Install Ccache for incremental Android runtime compilation
         run: |

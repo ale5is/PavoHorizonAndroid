@@ -45,6 +45,8 @@ final class Crash1Diagnostics {
     private static final int MAX_RUNTIME_LOG = 8 * 1024 * 1024;
     private static final int MAX_OTHER_LOG = 256 * 1024;
     private static final String REPORT_NAME = "Crash1-diagnostics-latest.txt";
+    private static final String COMPRESSED_REPORT_NAME = "Crash1-diagnostics-latest.gz.b64";
+    private static final long COMPRESSED_SAVE_INTERVAL_MS = 30000L;
 
     private final Crash1Activity activity;
     private final File gameRoot;
@@ -57,6 +59,7 @@ final class Crash1Diagnostics {
     private long previousWallTimeMs = -1L;
     private long lastPerfFrameCount = -1L;
     private long lastPerfUpdateElapsedMs;
+    private long lastCompressedSaveElapsedMs;
     private String lastPerfFps = "--";
     private AlertDialog dialog;
     private boolean destroyed;
@@ -75,6 +78,11 @@ final class Crash1Diagnostics {
             String report = buildReport();
             liveText.setText(report);
             writePrivate(report);
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastCompressedSaveElapsedMs >= COMPRESSED_SAVE_INTERVAL_MS) {
+                writeCompressedPrivate(report);
+                lastCompressedSaveElapsedMs = now;
+            }
             handler.postDelayed(this, 3000L);
         }
     };
@@ -149,6 +157,8 @@ final class Crash1Diagnostics {
 
         String initial = diagnostics.buildReport();
         diagnostics.writePrivate(initial);
+        diagnostics.writeCompressedPrivate(initial);
+        diagnostics.lastCompressedSaveElapsedMs = SystemClock.elapsedRealtime();
         diagnostics.exportDownloads(initial);
         return diagnostics;
     }
@@ -425,13 +435,46 @@ final class Crash1Diagnostics {
 
     private void writePrivate(String report) {
         File target = new File(activity.getFilesDir(), REPORT_NAME);
-        File temporary = new File(activity.getFilesDir(), REPORT_NAME + ".tmp");
-        try (FileOutputStream output = new FileOutputStream(temporary)) {
-            output.write(report.getBytes(StandardCharsets.UTF_8));
-            output.getFD().sync();
-        } catch (Exception ignored) { return; }
-        if (target.exists()) target.delete();
-        if (!temporary.renameTo(target)) temporary.delete();
+        writePrivateAtomically(target, report.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void writeCompressedPrivate(String report) {
+        File target = new File(activity.getFilesDir(), COMPRESSED_REPORT_NAME);
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+                gzip.write(report.getBytes(StandardCharsets.UTF_8));
+            }
+            String payload = "CRASH1LOG_GZIP_BASE64_V2\n"
+                    + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+            writePrivateAtomically(target, payload.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) { }
+    }
+
+    private void writePrivateAtomically(File target, byte[] contents) {
+        File temporary = new File(target.getParentFile(), target.getName() + ".writing");
+        File backup = new File(target.getParentFile(), target.getName() + ".previous");
+        try {
+            if (backup.exists() && !target.exists() && !backup.renameTo(target)) return;
+            if (backup.exists() && target.exists()) backup.delete();
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                output.write(contents);
+                output.getFD().sync();
+            }
+            if (target.exists() && !target.renameTo(backup)) {
+                temporary.delete();
+                return;
+            }
+            if (!temporary.renameTo(target)) {
+                if (backup.exists()) backup.renameTo(target);
+                temporary.delete();
+                return;
+            }
+            if (backup.exists()) backup.delete();
+        } catch (Exception ignored) {
+            if (backup.exists() && !target.exists()) backup.renameTo(target);
+            temporary.delete();
+        }
     }
 
     private String exportDownloads(String report) {
@@ -471,6 +514,7 @@ final class Crash1Diagnostics {
                 gzip.write(report.getBytes(StandardCharsets.UTF_8));
             }
             writePrivate(report);
+            writeCompressedPrivate(report);
             String payload = "CRASH1LOG_GZIP_BASE64_V2\n"
                     + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
             ClipboardManager clipboard = (ClipboardManager)activity.getSystemService(Crash1Activity.CLIPBOARD_SERVICE);
