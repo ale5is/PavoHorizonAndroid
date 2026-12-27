@@ -253,10 +253,20 @@ rt = once(rt,
     "            debug_crosshair: &frame_debug_crosshair,\n",
     "            debug_crosshair: &frame_debug_crosshair,\n            title_panorama_view_proj: title_view_proj.as_ref(),\n",
     "Frame title panorama callback context binding")
-rt = once(rt,
-    "            4 => {\n                if !context.outline_after_terrain",
-    "            4 => {\n                if let Some(view_proj) = context.title_panorama_view_proj {\n                    context.renderer.draw_title_panorama(view_proj)?;\n                }\n                if !context.outline_after_terrain",
-    "Frame title panorama before terrain callback")
+def patch_barrier_callback(method: str) -> str:
+    # Earlier renderer passes may extend event 4, so anchor only on the event
+    # arm itself and keep the panorama as its first post-clear operation.
+    return once(method,
+        "            4 => {\n",
+        "            4 => {\n                if let Some(view_proj) = context.title_panorama_view_proj {\n                    context.renderer.draw_title_panorama(view_proj)?;\n                }\n",
+        "Frame title panorama before terrain callback")
+rt = in_method(
+    rt,
+    'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(',
+    "#[cfg(test)]",
+    patch_barrier_callback,
+    "Frame title panorama callback",
+)
 
 def patch_game_frame(method: str) -> str:
     # Remove only the title-specific rejection and preserve the following
