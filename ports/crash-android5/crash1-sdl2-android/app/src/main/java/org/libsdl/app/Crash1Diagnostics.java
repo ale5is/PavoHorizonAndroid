@@ -1,5 +1,6 @@
 package org.libsdl.app;
 
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -11,12 +12,16 @@ import android.os.Environment;
 import android.os.Debug;
 import android.os.Process;
 import android.os.SystemClock;
+import android.os.StatFs;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.util.DisplayMetrics;
 import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
@@ -26,8 +31,10 @@ import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -35,8 +42,8 @@ import java.util.zip.GZIPOutputStream;
  * so it remains interactive when the game's GLES2 surface is black or broken.
  */
 final class Crash1Diagnostics {
-    private static final int MAX_RUNTIME_LOG = 48 * 1024;
-    private static final int MAX_OTHER_LOG = 8 * 1024;
+    private static final int MAX_RUNTIME_LOG = 8 * 1024 * 1024;
+    private static final int MAX_OTHER_LOG = 256 * 1024;
     private static final String REPORT_NAME = "Crash1-diagnostics-latest.txt";
 
     private final Crash1Activity activity;
@@ -52,7 +59,6 @@ final class Crash1Diagnostics {
     private long lastPerfUpdateElapsedMs;
     private String lastPerfFps = "--";
     private AlertDialog dialog;
-    private long lastDownloadsWrite;
     private boolean destroyed;
 
     private final Runnable perfRefresh = new Runnable() {
@@ -69,10 +75,6 @@ final class Crash1Diagnostics {
             String report = buildReport();
             liveText.setText(report);
             writePrivate(report);
-            long now = System.currentTimeMillis();
-            if (now - lastDownloadsWrite >= 15000L) {
-                if (exportDownloads(report) != null) lastDownloadsWrite = now;
-            }
             handler.postDelayed(this, 1200L);
         }
     };
