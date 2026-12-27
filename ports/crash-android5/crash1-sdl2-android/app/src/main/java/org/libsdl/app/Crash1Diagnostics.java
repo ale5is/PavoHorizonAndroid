@@ -470,7 +470,8 @@ final class Crash1Diagnostics {
             try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
                 gzip.write(report.getBytes(StandardCharsets.UTF_8));
             }
-            String payload = "CRASH1LOG_GZIP_BASE64_V1\n"
+            writePrivate(report);
+            String payload = "CRASH1LOG_GZIP_BASE64_V2\n"
                     + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
             ClipboardManager clipboard = (ClipboardManager)activity.getSystemService(Crash1Activity.CLIPBOARD_SERVICE);
             if (clipboard == null) throw new IllegalStateException("Android clipboard service unavailable");
