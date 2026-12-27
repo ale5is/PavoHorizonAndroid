@@ -2589,7 +2589,7 @@ index a5925f0..d0802c2 100644
 +        fmt::print(stderr,
 +                   "[AndroidBoot] vsync={} gp0_words={} gpustat=0x{:08X} "
 +                   "display_enabled={} mode_set={} area_set={} area=({}, {}) "
-+                   "nonblack_320x240={} cpu_pc=0x{:08X} cpu_v0=0x{:08X} cpu_a0=0x{:08X} "
++                   "nonblack_320x240={} guest_func_entry=0x{:08X} cpu_v0=0x{:08X} cpu_a0=0x{:08X} "
 +                   "cpu_sp=0x{:08X} cpu_ra=0x{:08X} cpu_s1=0x{:08X} "
 +                   "game_wait_limit={} game_wait_elapsed={} guest_caller_ra=0x{:08X} "
 +                   "guest_caller2_ra=0x{:08X} guest_s0=0x{:08X} guest_s2=0x{:08X} "
@@ -3863,3 +3863,59 @@ index 0167a3c..eaa6b23 100644
  }
  
  TEST_F(PsyqLibapiTest, StSetMaskReturnsZero) {
+
+
+diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
+--- a/ps1Recomp/src/instruction_emitter.cpp
++++ b/ps1Recomp/src/instruction_emitter.cpp
+@@ -482,9 +482,13 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
+   // Function signature
+   result += fmt::format("void {}(uint8_t* rdram, recomp_context* ctx) {{\n",
+                         func.name);
++  result += "#if defined(__ANDROID__)\n";
++  result += fmt::format("    ctx->pc = 0x{:08X}u; // last guest function entry\n",
++                        func.address);
++  result += "#endif\n";
+ 
+   uint32_t pc = func.address;
+   size_t numInstr = func.instructions.size();
+
+diff --git a/ps1Recomp/src/hle_emitter.cpp b/ps1Recomp/src/hle_emitter.cpp
+--- a/ps1Recomp/src/hle_emitter.cpp
++++ b/ps1Recomp/src/hle_emitter.cpp
+@@ -13,10 +13,12 @@ std::string emitHleStub(const HleStub &stub) {
+   return fmt::format(
+       "// HLE stub for 0x{:08X} -> psyq_dispatch(\"{}\")\n"
+       "void {}(uint8_t* rdram, recomp_context* ctx) {\n"
++      "#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x{:08X}u; // last guest function entry\n"
++      "#endif\n"
+       "    psyq_dispatch(\"{}\", ctx);\n"
+       "}\n",
+-      stub.address, stub.hleName, stub.funcName, stub.hleName);
++      stub.address, stub.hleName, stub.funcName, stub.address, stub.hleName);
+ }
+
+diff --git a/ps1Test/recompiler/test_instruction_emitter.cpp b/ps1Test/recompiler/test_instruction_emitter.cpp
+--- a/ps1Test/recompiler/test_instruction_emitter.cpp
++++ b/ps1Test/recompiler/test_instruction_emitter.cpp
+@@ -376,6 +376,7 @@ TEST(InstructionEmitter, EmitFunction) {
+   auto code = emitter.emitFunction(func);
+ 
+   // Should contain function signature
++  EXPECT_NE(code.find("ctx->pc = 0x80010000u;"), std::string::npos);
+   EXPECT_NE(code.find("test_func"), std::string::npos);
+   EXPECT_NE(code.find("rdram"), std::string::npos);
+   EXPECT_NE(code.find("recomp_context"), std::string::npos);
+
+diff --git a/ps1Test/recompiler/test_hle_emission.cpp b/ps1Test/recompiler/test_hle_emission.cpp
+--- a/ps1Test/recompiler/test_hle_emission.cpp
++++ b/ps1Test/recompiler/test_hle_emission.cpp
+@@ -40,6 +40,7 @@ TEST(HleEmitter, StubBodyLibapiVSync) {
+   EXPECT_NE(body.find("0x801ABCDE"), std::string::npos);
+   EXPECT_NE(body.find("void func_801ABCDE(uint8_t* rdram, recomp_context* ctx)"),
+             std::string::npos);
++  EXPECT_NE(body.find("ctx->pc = 0x801ABCDEu;"), std::string::npos);
+   EXPECT_NE(body.find("psyq_dispatch(\"libapi_VSync\", ctx);"),
+             std::string::npos);
+ }
