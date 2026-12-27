@@ -38,6 +38,32 @@ The key includes OS/architecture, SDK/NDK/CMake/Build Tools versions, API/ABI, Q
 
 The cache includes the API 22 system image and QEMU2 emulator files. Java 17 is selected on every runner using `actions/setup-java@v4`; on GitHub-hosted Ubuntu this uses the runner tool cache where available.
 
+## Incremental compilation caches (2026-12-27)
+
+The on-device tools, self-hosted Clang/LLD, and Android runtime jobs use
+separate Ccache directories. Each job restores the most recent compatible
+cache and writes a new immutable cache entry keyed by the commit. Ccache
+validates compiler identity and compilation inputs before reusing objects;
+it does not reuse an old final executable or APK without normal verification.
+
+CMake configures C and C++ compiler launchers through Ccache for the host
+TableGen tools, Android Clang/LLD, PS1Recomp analyzer/generator, and Android
+runtime. The Gradle packaging job uses gradle/actions/setup-gradle@v6 with
+cache-provider: basic (the open-source GitHub Actions cache backend) and
+enables Gradle's local build cache. These caches are independent of the
+SDK/AVD cache and published toolchain artifacts. Ccache reports hit/miss
+statistics in each build job for cold-versus-incremental comparisons.
+
+The Clang API22 emulator smoke job is opt-in through the reusable workflow's
+run-smoke boolean input (default false). The install-first bootstrap workflow
+explicitly sets it to false: packaging must not boot an emulator. Compiler
+execution on Android 5.1 remains a separate validation gate.
+
+setup-gradle@v6 defaults to an enhanced caching provider with a proprietary
+component. This workflow explicitly selects basic to retain the fully
+open-source provider. Gradle caching stores dependencies and Gradle build
+state, not APKs or private game inputs.
+
 ## Emulator and snapshots
 
 The AVD is configured as ARM / `armeabi-v7a`, explicitly targets API 22, uses a 1 GiB data partition and guest RAM, 480x800, one virtual CPU, and host GPU acceleration disabled. QEMU2 uses SwiftShader software rendering for the guest GLES2 path; this is not hardware GPU acceleration. The guest CPU model is explicitly set to `cortex-a9`; the smoke job verifies both the API/ABI identity and the guest's NEON feature before running the instruction-level probe.
