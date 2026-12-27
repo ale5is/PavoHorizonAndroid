@@ -323,6 +323,14 @@ jobs:
           Minimum API: 22
           EOF
 
+      - name: Verify Crash 1 indirect IRQ callback is explicitly recompiled
+        run: |
+          set -euo pipefail
+          BOOTSTRAP=ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/BootstrapActivity.java
+          grep -Fq 'ps1recomp-49c4a516-armv7-api22-v4-indirect-irq-8001280c' "$BOOTSTRAP"
+          grep -Fq '"--add-func", "8001280C"' "$BOOTSTRAP"
+          grep -Fq 'hasRecompiledFunction(analyzerToml, "8001280C")' "$BOOTSTRAP"
+
       - name: Verify subprocess output capture remains Android API 22 compatible
         run: |
           set -euo pipefail
