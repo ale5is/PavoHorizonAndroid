@@ -73,6 +73,9 @@ jobs:
           restore-keys: |
             crash1-ccache-${{ runner.os }}-runtime-api22-armv7-
 
+      - name: Reset Ccache statistics for this build
+        run: ccache --zero-stats
+
       - name: Download ARMv7 on-device generator and compiler artifacts
         uses: actions/download-artifact@v8
         with:
