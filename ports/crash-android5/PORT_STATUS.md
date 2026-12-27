@@ -185,3 +185,22 @@ The importer now checks provider-reported file sizes against private free space 
 - Install-first bootstrap workflow [#51750617778](https://github.com/ale5is/pvz-port-c-unity/actions/runs/51750617778) failed before compilation or APK packaging. The shared API22 ARMv7 environment warm-up launched legacy QEMU1, which hung in its main loop for 105 seconds and then segfaulted in `warm_android22_armv7_avd.sh` while testing the host GPU mode. The dependent analyzer/compiler build and APK packaging jobs were skipped. No new bootstrap APK was produced by this run; this is an emulator infrastructure failure, not a source compile failure.
 - Local x86/API22 diagnostic work confirms the SDL/PS1-pad input path and a successful link of the latest private game module, but the title/level transition is still not demonstrated. This private evidence does not validate ARMv7 or the Philips/Mali-450 device.
 - The install-first APK remains a bootstrap product, not a playable Crash 1 package. N. Sanity Beach entry, stable movement in the level, target-device compatibility, audio, saves, memory and frame pacing remain unverified.
+
+
+## Live LOG overlay for black-screen diagnosis — 2026-12-27
+
+- Added an Android Java diagnostics button at the top-right of the SDL game
+  layout. It is drawn above the SDL SurfaceView and touch overlay, so it does
+  not depend on GLES2 or the game's renderer.
+- The panel refreshes the latest native runtime log, active-session marker,
+  build-stage marker, analyzer/recompiler output, and module compiler output
+  while open. It also saves a latest snapshot privately and attempts an
+  automatic snapshot in Downloads at launch and while the panel is open.
+- `COPIAR COMPRIMIDO` places a UTF-8 report compressed with GZIP and encoded
+  as Base64 on the clipboard. The pasted payload starts with
+  `CRASH1LOG_GZIP_BASE64_V1`; it can be decoded without losing line breaks
+  or log characters. Private BIN/CUE and generated game source are excluded.
+- This is UI/source implementation only until the new Linux Actions package
+  workflow passes. It does not fix the black screen itself; it is intended to
+  identify whether runtime initialization, guest progression, or GLES2
+  presentation is the last successful stage.

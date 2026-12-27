@@ -1,0 +1,246 @@
+package org.libsdl.app;
+
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
+import android.content.DialogInterface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.RelativeLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.zip.GZIPOutputStream;
+
+/**
+ * Android-only diagnostics overlay. It is a Java view above SDL's SurfaceView,
+ * so it remains interactive when the game's GLES2 surface is black or broken.
+ */
+final class Crash1Diagnostics {
+    private static final int MAX_RUNTIME_LOG = 48 * 1024;
+    private static final int MAX_OTHER_LOG = 8 * 1024;
+    private static final String REPORT_NAME = "Crash1-diagnostics-latest.txt";
+
+    private final Crash1Activity activity;
+    private final File gameRoot;
+    private final File runtimeLog;
+    private final File runtimeMarker;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final TextView liveText;
+    private AlertDialog dialog;
+    private long lastDownloadsWrite;
+    private boolean destroyed;
+
+    private final Runnable refresh = new Runnable() {
+        @Override public void run() {
+            if (destroyed || dialog == null || !dialog.isShowing()) return;
+            String report = buildReport();
+            liveText.setText(report);
+            writePrivate(report);
+            long now = System.currentTimeMillis();
+            if (now - lastDownloadsWrite >= 15000L) {
+                if (exportDownloads(report)) lastDownloadsWrite = now;
+            }
+            handler.postDelayed(this, 1200L);
+        }
+    };
+
+    static Crash1Diagnostics attach(Crash1Activity activity, RelativeLayout root) {
+        Crash1Diagnostics diagnostics = new Crash1Diagnostics(activity);
+        TextView button = new TextView(activity);
+        button.setText("LOG");
+        button.setTextColor(0xFFFFFFFF);
+        button.setTextSize(12.0f);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(activity, 16), dp(activity, 9), dp(activity, 16), dp(activity, 9));
+        button.setBackgroundColor(0xDD17212B);
+        button.setContentDescription("Open Crash 1 live diagnostic log");
+        button.setFocusable(true);
+        button.setClickable(true);
+        button.setElevation(dp(activity, 8));
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT);
+        params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        params.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        params.setMargins(0, dp(activity, 8), dp(activity, 8), 0);
+        root.addView(button, params);
+        button.bringToFront();
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) { diagnostics.openPanel(); }
+        });
+        String initial = diagnostics.buildReport();
+        diagnostics.writePrivate(initial);
+        diagnostics.exportDownloads(initial);
+        return diagnostics;
+    }
+
+    private Crash1Diagnostics(Crash1Activity activity) {
+        this.activity = activity;
+        this.gameRoot = new File(new File(activity.getFilesDir(), "Pavo"), "Crash1");
+        this.runtimeLog = new File(gameRoot, "Crash1-runtime.log");
+        this.runtimeMarker = new File(gameRoot, "RUNTIME-IN-PROGRESS.txt");
+        this.liveText = new TextView(activity);
+        this.liveText.setTextSize(11.0f);
+        this.liveText.setTextColor(0xFFE8EDF2);
+        this.liveText.setTextIsSelectable(true);
+        this.liveText.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+    }
+
+    private static int dp(Crash1Activity activity, int value) {
+        return (int)(value * activity.getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void openPanel() {
+        if (destroyed) return;
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.addView(liveText);
+        dialog = new AlertDialog.Builder(activity)
+            .setTitle("Crash 1 — diagnóstico en vivo")
+            .setView(scroll)
+            .setPositiveButton("COPIAR COMPRIMIDO", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) { copyCompressed(); }
+            })
+            .setNeutralButton("GUARDAR", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) {
+                    String path = exportDownloads(buildReport());
+                    Toast.makeText(activity, path == null
+                        ? "No se pudo guardar en Descargas; el registro sigue en almacenamiento privado."
+                        : "Registro guardado en Descargas", Toast.LENGTH_LONG).show();
+                }
+            })
+            .setNegativeButton("CERRAR", null)
+            .create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface ignored) {
+                handler.removeCallbacks(refresh);
+                dialog = null;
+            }
+        });
+        dialog.show();
+        refresh.run();
+    }
+
+    private String buildReport() {
+        StringBuilder out = new StringBuilder(16384);
+        out.append("PAVO CRASH 1 — LIVE DIAGNOSTICS\n")
+            .append("Time: ").append(new java.util.Date()).append('\n')
+            .append("Android: ").append(Build.VERSION.RELEASE).append(" / API ").append(Build.VERSION.SDK_INT).append('\n')
+            .append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
+            .append("ABI: ").append(Build.CPU_ABI).append('\n')
+            .append("Package: ").append(activity.getPackageName()).append('\n')
+            .append("Native session: ").append(runtimeMarker.isFile() ? "ACTIVE (marker present)" : "marker absent / session may have ended").append('\n')
+            .append("Game storage: ").append(gameRoot.getAbsolutePath()).append("\n\n");
+        appendFile(out, "NATIVE RUNTIME MARKER", runtimeMarker, MAX_OTHER_LOG);
+        appendFile(out, "NATIVE RUNTIME LOG (live tail)", runtimeLog, MAX_RUNTIME_LOG);
+        appendFile(out, "NATIVE RUNTIME LOG (files root fallback)",
+            new File(activity.getFilesDir(), "Crash1-runtime.log"), MAX_RUNTIME_LOG);
+        appendFile(out, "BUILD STAGE", new File(gameRoot, "BUILD-IN-PROGRESS.txt"), MAX_OTHER_LOG);
+        appendFile(out, "ANALYZER LOG", new File(new File(gameRoot, "generated"), "analyzer.log"), MAX_OTHER_LOG);
+        appendFile(out, "ANALYZER LOG (current attempt)", new File(new File(gameRoot, "generated.importing"), "analyzer.log"), MAX_OTHER_LOG);
+        appendFile(out, "RECOMPILER LOG", new File(new File(gameRoot, "generated"), "recompiler.log"), MAX_OTHER_LOG);
+        appendFile(out, "RECOMPILER LOG (current attempt)", new File(new File(gameRoot, "generated.importing"), "recompiler.log"), MAX_OTHER_LOG);
+        appendFile(out, "MODULE COMPILER LOG", new File(gameRoot, "compiler.log"), MAX_OTHER_LOG);
+        appendFile(out, "COMPILER SMOKE LOG", new File(new File(new File(activity.getFilesDir(), "crash1-compiler"), "smoke"), "compile.log"), MAX_OTHER_LOG);
+        out.append("\nPrivate disc files and generated game source are intentionally excluded.\n");
+        return out.toString();
+    }
+
+    private void appendFile(StringBuilder out, String title, File file, int limit) {
+        if (file == null || !file.isFile()) return;
+        out.append("\n=== ").append(title).append(" ===\n");
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            long length = input.length();
+            long start = Math.max(0L, length - limit);
+            input.seek(start);
+            byte[] bytes = new byte[(int)(length - start)];
+            input.readFully(bytes);
+            if (start > 0) out.append("[... earlier bytes omitted ...]\n");
+            out.append(new String(bytes, StandardCharsets.UTF_8)).append('\n');
+        } catch (Exception error) {
+            out.append("[read failed: ").append(error.toString()).append("]\n");
+        }
+    }
+
+    private void writePrivate(String report) {
+        File target = new File(activity.getFilesDir(), REPORT_NAME);
+        File temporary = new File(activity.getFilesDir(), REPORT_NAME + ".tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary)) {
+            output.write(report.getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+        } catch (Exception ignored) { return; }
+        if (target.exists()) target.delete();
+        if (!temporary.renameTo(target)) temporary.delete();
+    }
+
+    private String exportDownloads(String report) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, REPORT_NAME);
+                values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return null;
+                try (java.io.OutputStream output = activity.getContentResolver().openOutputStream(uri, "w")) {
+                    if (output == null) return null;
+                    output.write(report.getBytes(StandardCharsets.UTF_8));
+                    output.flush();
+                }
+                return "Downloads/" + REPORT_NAME;
+            }
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (!downloads.isDirectory() && !downloads.mkdirs()) return null;
+            File target = new File(downloads, REPORT_NAME);
+            try (FileOutputStream output = new FileOutputStream(target)) {
+                output.write(report.getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            }
+            return target.getAbsolutePath();
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private void copyCompressed() {
+        String report = buildReport();
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+                gzip.write(report.getBytes(StandardCharsets.UTF_8));
+            }
+            String payload = "CRASH1LOG_GZIP_BASE64_V1\n"
+                    + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+            ClipboardManager clipboard = (ClipboardManager)activity.getSystemService(Crash1Activity.CLIPBOARD_SERVICE);
+            if (clipboard == null) throw new IllegalStateException("Android clipboard service unavailable");
+            clipboard.setPrimaryClip(ClipData.newPlainText("Crash 1 compressed diagnostics", payload));
+            Toast.makeText(activity, "Registro comprimido copiado. Pegalo aquí sin modificarlo.", Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            Toast.makeText(activity, "No se pudo copiar: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void destroy() {
+        destroyed = true;
+        handler.removeCallbacks(refresh);
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+        dialog = null;
+    }
+}

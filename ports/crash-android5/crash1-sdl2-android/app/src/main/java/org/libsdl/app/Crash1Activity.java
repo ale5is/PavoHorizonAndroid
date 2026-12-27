@@ -8,6 +8,13 @@ import java.io.File;
 
 /** SDL2 native activity for the ARMv7 Crash 1 runtime. */
 public final class Crash1Activity extends SDLActivity {
+    private Crash1Diagnostics diagnostics;
+    @Override
+    protected void onDestroy() {
+        if (diagnostics != null) diagnostics.destroy();
+        super.onDestroy();
+    }
+
     @Override
     protected String[] getArguments() {
         File config = new File(new File(getFilesDir(), "Pavo/Crash1"), "game.toml");
@@ -26,6 +33,7 @@ public final class Crash1Activity extends SDLActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT);
             mLayout.addView(controls, params);
             controls.bringToFront();
+            diagnostics = Crash1Diagnostics.attach(this, mLayout);
         }
     }
 }
