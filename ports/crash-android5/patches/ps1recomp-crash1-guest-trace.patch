@@ -1,7 +1,7 @@
 diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
 --- a/ps1Recomp/src/instruction_emitter.cpp
 +++ b/ps1Recomp/src/instruction_emitter.cpp
-@@ -487,0 +488,14 @@
+@@ -491,0 +492,14 @@
 +  const bool pavoTraceTarget = func.address == 0x80013970u || func.address == 0x80013B30u;
 +  const char *pavoTraceName = func.address == 0x80013970u ? "Ns_PageDecompress" : "Ns_PageTranslate";
 +  if (pavoTraceTarget) {
@@ -16,7 +16,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +#endif
 +)CPP", func.address, pavoTraceName);
 +  }
-@@ -610,0 +625,9 @@
+@@ -614,0 +629,9 @@
 +    if (pavoTraceTarget && inst.id == InstrId::JR && inst.rs == 31 &&
 +        raResume.empty()) {
 +      code = fmt::format(R"CPP(
@@ -26,7 +26,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +return;
 +)CPP", func.address, pavoTraceName);
 +    }
-@@ -715,0 +739,16 @@
+@@ -719,0 +743,16 @@
 +      if (pavoTraceTarget &&
 +          ((inst.isBranch() && inst.branchTarget(addr) <= addr) ||
 +           (inst.id == InstrId::J && inst.jumpTarget(addr) <= addr))) {
