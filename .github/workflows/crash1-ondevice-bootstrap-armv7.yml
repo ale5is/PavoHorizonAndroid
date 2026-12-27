@@ -65,6 +65,7 @@ jobs:
           ccache --version
 
       - name: Restore incremental Android runtime object cache
+        id: ccache-cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
@@ -141,7 +142,7 @@ jobs:
         run: ccache --show-stats
 
       - name: Save incremental Android runtime object cache
-        if: success()
+        if: success() && steps.ccache-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/ccache
