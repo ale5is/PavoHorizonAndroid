@@ -774,12 +774,14 @@ jobs:
           CARGO_BUILD_JOBS: 2
         run: cargo test -p horizon-client-render --lib android5_
 
-      - name: Run Frame v1 player-camera and distant-terrain fog regressions
+      - name: Run optimized Frame v1 player-camera and distant-terrain fog regressions (fast profile)
         working-directory: ${{ runner.temp }}/horizon-078
         env:
           CARGO_BUILD_JOBS: 2
         run: |
-          python3 "$GITHUB_WORKSPACE/tools/run_android5_native_runtime_tests.py" "$RUNNER_TEMP/horizon-078" --release
+          # Horizon's fast profile keeps opt-level=3 but avoids release LTO/codegen-units=1;
+          # this CPU-only contract test does not need a production LTO link.
+          python3 "$GITHUB_WORKSPACE/tools/run_android5_native_runtime_tests.py" "$RUNNER_TEMP/horizon-078" --profile fast
 
       - name: Run vanilla block-entity and entity-material regressions
         working-directory: ${{ runner.temp }}/horizon-078

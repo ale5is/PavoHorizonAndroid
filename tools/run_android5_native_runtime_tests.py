@@ -108,7 +108,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("upstream_root", type=Path)
     parser.add_argument("--cargo", default="cargo")
-    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--profile", choices=("debug", "fast", "release"), default="debug")
     args = parser.parse_args()
 
     root = args.upstream_root.resolve()
@@ -125,8 +125,10 @@ def main() -> int:
         PACKAGE,
         "--lib",
     ]
-    if args.release:
+    if args.profile == "release":
         command.append("--release")
+    elif args.profile != "debug":
+        command.extend(["--profile", args.profile])
 
     result = subprocess.run(command, cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     print(result.stdout, end="")
