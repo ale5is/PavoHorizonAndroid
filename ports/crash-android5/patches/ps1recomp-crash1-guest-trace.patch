@@ -21,10 +21,10 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +    const uint32_t pavo_src_{0:08X} = ctx->r[4];
 +    const uint32_t pavo_dst_{0:08X} = ctx->r[5];
 +    const bool pavo_src_valid_{0:08X} = ctx->mem != nullptr &&
-+        ((pavo_src_{0:08X} >= 0x80000000u && pavo_src_{0:08X} <= 0x801FFFF4u) ||
++        (pavo_src_{0:08X} <= 0x001FFFF4u || (pavo_src_{0:08X} >= 0x80000000u && pavo_src_{0:08X} <= 0x801FFFF4u) ||
 +         (pavo_src_{0:08X} >= 0xA0000000u && pavo_src_{0:08X} <= 0xA01FFFF4u));
 +    const bool pavo_dst_valid_{0:08X} = ctx->mem != nullptr &&
-+        ((pavo_dst_{0:08X} >= 0x80000000u && pavo_dst_{0:08X} <= 0x801FFFF4u) ||
++        (pavo_dst_{0:08X} <= 0x001FFFF4u || (pavo_dst_{0:08X} >= 0x80000000u && pavo_dst_{0:08X} <= 0x801FFFF4u) ||
 +         (pavo_dst_{0:08X} >= 0xA0000000u && pavo_dst_{0:08X} <= 0xA01FFFF4u));
 +    const uint32_t pavo_src_w0_{0:08X} = pavo_src_valid_{0:08X} ? ctx->mem->read32(pavo_src_{0:08X}) : 0xFFFFFFFFu;
 +    const uint32_t pavo_src_w1_{0:08X} = pavo_src_valid_{0:08X} ? ctx->mem->read32(pavo_src_{0:08X} + 4u) : 0xFFFFFFFFu;
@@ -40,7 +40,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +#if defined(__ANDROID__)
 +    const uint32_t pavo_slot_{0:08X} = ctx->r[4];
 +    const bool pavo_slot_valid_{0:08X} = ctx->mem != nullptr &&
-+        ((pavo_slot_{0:08X} >= 0x80000000u && pavo_slot_{0:08X} <= 0x801FFFD8u) ||
++        (pavo_slot_{0:08X} <= 0x001FFFD8u || (pavo_slot_{0:08X} >= 0x80000000u && pavo_slot_{0:08X} <= 0x801FFFD8u) ||
 +         (pavo_slot_{0:08X} >= 0xA0000000u && pavo_slot_{0:08X} <= 0xA01FFFD8u));
 +    const uint32_t pavo_slot_header_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read32(pavo_slot_{0:08X}) : 0xFFFFFFFFu;
 +    const uint32_t pavo_slot_state_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read16(pavo_slot_{0:08X} + 4u) : 0xFFFFFFFFu;
