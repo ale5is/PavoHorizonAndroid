@@ -1,6 +1,6 @@
 # Reglas obligatorias para continuar el trabajo Android 5 / GLES2
 
-Este archivo es la instrucción persistente de trabajo para esta rama. **Debe leerse completo al inicio de cada nueva continuación antes de inspeccionar, editar o responder sobre el proyecto.** Si una sesión se reanuda en otro chat, el primer paso técnico es volver a leer este archivo desde la rama activa.
+Este archivo contiene las reglas específicas de esta rama. **Además, todo trabajador debe leer primero `/trabajo/REGLAS_GLOBALES_TRABAJO.md`, que rige todos los proyectos y trabajadores de la carpeta `trabajo`.** Ambos documentos deben leerse completos al inicio de cada nueva continuación antes de inspeccionar, editar o responder sobre el proyecto. Si una sesión se reanuda en otro chat, volver a leerlos desde las rutas activas.
 
 ## Reglas de ejecución
 
