@@ -32,7 +32,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +    const uint32_t pavo_dst_w0_{0:08X} = pavo_dst_valid_{0:08X} ? ctx->mem->read32(pavo_dst_{0:08X}) : 0xFFFFFFFFu;
 +    const uint32_t pavo_dst_w1_{0:08X} = pavo_dst_valid_{0:08X} ? ctx->mem->read32(pavo_dst_{0:08X} + 4u) : 0xFFFFFFFFu;
 +    const uint32_t pavo_dst_w2_{0:08X} = pavo_dst_valid_{0:08X} ? ctx->mem->read32(pavo_dst_{0:08X} + 8u) : 0xFFFFFFFFu;
-+    fmt::print(stderr, "[AndroidGuestMemory] function=Ns_PageDecompress src=0x{:08X} dst=0x{:08X} src_header=0x{:08X}/0x{:08X}/0x{:08X} dst_header=0x{:08X}/0x{:08X}/0x{:08X}\n", pavo_src_{0:08X}, pavo_dst_{0:08X}, pavo_src_w0_{0:08X}, pavo_src_w1_{0:08X}, pavo_src_w2_{0:08X}, pavo_dst_w0_{0:08X}, pavo_dst_w1_{0:08X}, pavo_dst_w2_{0:08X});
++    fmt::print(stderr, "[AndroidGuestMemory] function=Ns_PageDecompress src=0x{{:08X}} dst=0x{{:08X}} src_header=0x{{:08X}}/0x{{:08X}}/0x{{:08X}} dst_header=0x{{:08X}}/0x{{:08X}}/0x{{:08X}}\n", pavo_src_{0:08X}, pavo_dst_{0:08X}, pavo_src_w0_{0:08X}, pavo_src_w1_{0:08X}, pavo_src_w2_{0:08X}, pavo_dst_w0_{0:08X}, pavo_dst_w1_{0:08X}, pavo_dst_w2_{0:08X});
 +#endif
 +)CPP", func.address);
 +    } else {
@@ -48,7 +48,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +    const uint32_t pavo_slot_word0e_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read16(pavo_slot_{0:08X} + 14u) : 0xFFFFFFFFu;
 +    const uint32_t pavo_slot_id_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read32(pavo_slot_{0:08X} + 20u) : 0xFFFFFFFFu;
 +    const uint32_t pavo_slot_word1c_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read32(pavo_slot_{0:08X} + 28u) : 0xFFFFFFFFu;
-+    fmt::print(stderr, "[AndroidGuestMemory] function=Ns_PageTranslate slot=0x{:08X} valid={} header=0x{:08X} state=0x{:04X} word0c=0x{:04X} word0e=0x{:04X} id=0x{:08X} word1c=0x{:08X}\n", pavo_slot_{0:08X}, pavo_slot_valid_{0:08X}, pavo_slot_header_{0:08X}, pavo_slot_state_{0:08X}, pavo_slot_word0c_{0:08X}, pavo_slot_word0e_{0:08X}, pavo_slot_id_{0:08X}, pavo_slot_word1c_{0:08X});
++    fmt::print(stderr, "[AndroidGuestMemory] function=Ns_PageTranslate slot=0x{{:08X}} valid={{}} header=0x{{:08X}} state=0x{{:04X}} word0c=0x{{:04X}} word0e=0x{{:04X}} id=0x{{:08X}} word1c=0x{{:08X}}\n", pavo_slot_{0:08X}, pavo_slot_valid_{0:08X}, pavo_slot_header_{0:08X}, pavo_slot_state_{0:08X}, pavo_slot_word0c_{0:08X}, pavo_slot_word0e_{0:08X}, pavo_slot_id_{0:08X}, pavo_slot_word1c_{0:08X});
 +#endif
 +)CPP", func.address);
 +    }
