@@ -215,7 +215,6 @@ require(native_build, "pub(crate) const MAX_GLOWING_OUTLINE_VERTICES: usize = 65
 require(native_build, "decode_frame_v1_entity_outline_vertices_into(", "direct four-vertex Frame v1 field-40 decoder")
 require(native_build, "native_frame_fields.field(40)?, &mut self.glowing_scratch", "Frame v1 field-40 native outline decode")
 require(native_build, "self.renderer.prepare_entity_outline(&self.glowing_scratch, drawable_size, &native_mvp)?;", "pre-clear field-40 outline resource/VBO preparation")
-require(native_build, "self.renderer.draw_entity_outline(&native_mvp)?;", "post-hand field-40 outline composite")
 require(native_build, "!super::gles2_native::entity_quad_metadata_is_valid(frame.hand)", "hand quad metadata preflight")
 require(native_build, "!super::gles2_native::hand_layers_supported(frame.hand)", "unsupported hand material preflight")
 require(native_build, "hand_materials_accept_vanilla_hurt_white_flash_and_glint_overlays", "hand material regression tests")
@@ -435,6 +434,8 @@ for marker in (
     "outline_after_terrain: bool,",
     "debug_lines: &'a [[f32; 8]],",
     "debug_lines_on_top: &'a [[f32; 8]],",
+    "glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],",
+    "mvp: &'a [f32; 16],",
     "debug_crosshair: &'a [[f32; 8]],",
     "crosshair_mvp: &'a [f32; 16],",
     "framebuffer_size: [u32; 2],",
@@ -458,10 +459,18 @@ for marker in (
     require(callback, marker, "post-translucent Rust callback implementation")
 require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
 ordered(callback, [
+    "9 => {",
+    "if !context.glowing_scratch.is_empty()",
+    "context.renderer.draw_entity_outline(context.mvp)?;",
     "10 => context.renderer.draw_screen_quads(",
     "11 => context.renderer.draw_lines(\n                context.debug_crosshair, context.crosshair_mvp",
     "12 => {",
-], "screen effects, Frame v1 debug crosshair and HUD callback order")
+], "post-hand outline, screen effects, Frame v1 debug crosshair and HUD callback order")
+ordered(native_build, [
+    "debug_crosshair: &frame_debug_crosshair,",
+    "crosshair_mvp: &crosshair_mvp,",
+    "frame_hud: &frame_hud,",
+], "Frame v1 crosshair/HUD payload bound into the synchronous callback context")
 ordered(gfx, [
     "if additive_quads > 0 && !oit_on",
     "if outline_edges > 0 && !frame.outline_after_terrain",
@@ -482,9 +491,7 @@ ordered(runtime_tail, [
     "22 => \"SeeThrough entity pass\"",
     "23 => \"first-person Hand depth clear/entity pass\"",
     "return Err(format!(\"Native Frame prefix",
-    "self.renderer.draw_entity_outline(&native_mvp)?;",
-    "&frame_debug_crosshair, &crosshair_mvp",
     "self.draw_hud(generation, &frame_hud, framebuffer_size)?;",
-], "Runtime deferred outline immediately after native prefix and remaining pass order")
+], "Runtime native prefix error handling and remaining HUD pass order")
 
 print("GLES2 Frame v1 glowing outline/debug, first-person hand, End sky/flash source, ABI, FFI, shader/blend/depth formulas and Runtime pass-order checks passed.")

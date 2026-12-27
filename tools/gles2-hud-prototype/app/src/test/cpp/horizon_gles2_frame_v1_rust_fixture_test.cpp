@@ -463,17 +463,32 @@ int main(int argc, char** argv) {
                      FrameEntityDecodeError::InvalidHandMetadata,
                  "hand pass must reject tier and OIT bits")) return 1;
 
-    const auto with_nonfinite_position = [&](std::uint32_t field_id, std::uint32_t layer) {
-        auto bytes = with_layer(field_id, layer);
+    const auto validate_nonfinite_position_field = [&](std::uint32_t field_id, std::uint32_t layer) {
+        alignas(8) std::array<std::uint8_t, 176> aligned_payload = with_layer(field_id, layer);
+        std::array<PavoFrameFieldV1, kFieldCount> modified_fields{};
+        std::memcpy(modified_fields.data(), fields_without_spans.data(),
+                    modified_fields.size() * sizeof(PavoFrameFieldV1));
+        modified_fields[field_id - 1u].payload.data = aligned_payload.data();
+        PavoGles2FrameV1 modified_descriptor = descriptor_without_spans;
+        modified_descriptor.fields = modified_fields.data();
+        FrameViewV1 modified_view;
+        if (!modified_view.bind(&modified_descriptor, generation))
+            return FrameEntityDecodeError::InvalidPayload;
+        FrameEntityDecodeContextV1 modified_context{};
+        const auto context_result = prepare_frame_entity_decode_context_v1(modified_view, &modified_context);
+        if (context_result != FrameEntityDecodeError::Ok) return context_result;
+        // FrameViewV1 rejects non-finite entity positions during bind. Mutate
+        // the already-bound borrowed bytes to exercise the native pre-clear
+        // material dispatcher independently of that earlier finite-span gate.
         const float nonfinite = std::numeric_limits<float>::quiet_NaN();
-        std::memcpy(bytes.data(), &nonfinite, sizeof(nonfinite));
-        return bytes;
+        std::memcpy(aligned_payload.data(), &nonfinite, sizeof(nonfinite));
+        return validate_frame_entity_dispatch_v1(
+            modified_view, &modified_context, 1024u, 1024u, true, true);
     };
     for (const auto& item : std::array<std::pair<std::uint32_t, std::uint32_t>, 5>{
              std::pair{39u, 7u}, std::pair{49u, 2u}, std::pair{50u, 2u},
              std::pair{52u, 0x00040002u}, std::pair{54u, 7u}}) {
-        const auto nonfinite_position = with_nonfinite_position(item.first, item.second);
-        if (!require(validate_modified_field(item.first, nonfinite_position) ==
+        if (!require(validate_nonfinite_position_field(item.first, item.second) ==
                          FrameEntityDecodeError::NonFinite,
                      "native pre-clear entity dispatch must reject non-finite positions in all five vertex fields")) return 1;
     }
