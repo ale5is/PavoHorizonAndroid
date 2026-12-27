@@ -56,7 +56,7 @@ jobs:
           path: |
             out/crash1-clang-armv7-api22.zip
             out/crash1-clang-armv7-api22.zip.sha256
-          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v4
+          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v5-${{ hashFiles('ports/crash-android5/scripts/patch_lld_android_elf_only.py', '.github/workflows/crash1-ondevice-clang-armv7.yml') }}
 
       - name: Checkout pinned LLVM/Clang/LLD source
         if: steps.clang-cache.outputs.cache-hit != 'true'
@@ -333,7 +333,7 @@ jobs:
           path: |
             out/crash1-clang-armv7-api22.zip
             out/crash1-clang-armv7-api22.zip.sha256
-          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v4
+          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v5-${{ hashFiles('ports/crash-android5/scripts/patch_lld_android_elf_only.py', '.github/workflows/crash1-ondevice-clang-armv7.yml') }}
       - name: Report and save incremental LLVM compiler object cache
         if: success()
         run: ccache --show-stats
