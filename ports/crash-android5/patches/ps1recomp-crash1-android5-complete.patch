@@ -3887,12 +3887,12 @@ diff --git a/ps1Recomp/src/hle_emitter.cpp b/ps1Recomp/src/hle_emitter.cpp
  std::string emitHleStub(const HleStub &stub) {
    return fmt::format(
        "// HLE stub for 0x{:08X} -> psyq_dispatch(\"{}\")\n"
-       "void {}(uint8_t* rdram, recomp_context* ctx) {\n"
+       "void {}(uint8_t* rdram, recomp_context* ctx) {{\n"
 +      "#if defined(__ANDROID__)\n"
 +      "    ctx->pc = 0x{:08X}u; // last guest function entry\n"
 +      "#endif\n"
        "    psyq_dispatch(\"{}\", ctx);\n"
-       "}\n",
+       "}}\n",
 -      stub.address, stub.hleName, stub.funcName, stub.hleName);
 +      stub.address, stub.hleName, stub.funcName, stub.address, stub.hleName);
  }
