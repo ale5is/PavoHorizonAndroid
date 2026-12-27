@@ -1,7 +1,7 @@
 diff --git a/ps1Runtime/src/gpu/renderer_android.cpp b/ps1Runtime/src/gpu/renderer_android.cpp
 --- a/ps1Runtime/src/gpu/renderer_android.cpp
 +++ b/ps1Runtime/src/gpu/renderer_android.cpp
-@@ -1,7 +1,8 @@
+@@ -1,6 +1,7 @@
  #include "runtime/gpu/renderer_opengl.h"
  
  #include <algorithm>
