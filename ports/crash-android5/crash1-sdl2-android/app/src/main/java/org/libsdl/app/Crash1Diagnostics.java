@@ -287,19 +287,34 @@ final class Crash1Diagnostics {
     }
 
     private String buildReport() {
-        StringBuilder out = new StringBuilder(16384);
-        out.append("PAVO CRASH 1 — LIVE DIAGNOSTICS\n")
+        StringBuilder out = new StringBuilder(32768);
+        out.append("PAVO CRASH 1 — COMPLETE DIAGNOSTICS v2\n")
             .append("Time: ").append(new java.util.Date()).append('\n')
             .append("Android: ").append(Build.VERSION.RELEASE).append(" / API ").append(Build.VERSION.SDK_INT).append('\n')
             .append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
-            .append("ABI: ").append(Build.CPU_ABI).append('\n')
-            .append("Package: ").append(activity.getPackageName()).append('\n')
+            .append("Hardware: ").append(Build.HARDWARE).append(" / board=").append(Build.BOARD).append('\n')
+            .append("ABI: ").append(Build.CPU_ABI).append('\n');
+        if (Build.VERSION.SDK_INT >= 21) {
+            out.append("Supported ABIs: ");
+            for (String abi : Build.SUPPORTED_ABIS) out.append(abi).append(' ');
+            out.append('\n');
+        }
+        out.append("Package: ").append(activity.getPackageName()).append('\n')
+            .append("PID: ").append(Process.myPid()).append(" / CPU cores: ")
+            .append(Runtime.getRuntime().availableProcessors()).append('\n')
             .append("Native session: ").append(runtimeMarker.isFile() ? "ACTIVE (marker present)" : "marker absent / session may have ended").append('\n')
-            .append("Game storage: ").append(gameRoot.getAbsolutePath()).append("\n\n");
+            .append("Game storage: ").append(gameRoot.getAbsolutePath()).append('\n')
+            .append("Java heap: used=").append((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024))
+            .append(" MiB max=").append(Runtime.getRuntime().maxMemory() / (1024 * 1024)).append(" MiB\n");
+        appendSystemSnapshot(out);
         appendFile(out, "NATIVE RUNTIME MARKER", runtimeMarker, MAX_OTHER_LOG);
-        appendFile(out, "NATIVE RUNTIME LOG (live tail)", runtimeLog, MAX_RUNTIME_LOG);
-        appendFile(out, "NATIVE RUNTIME LOG (files root fallback)",
-            new File(activity.getFilesDir(), "Crash1-runtime.log"), MAX_RUNTIME_LOG);
+        File fallbackRuntimeLog = new File(activity.getFilesDir(), "Crash1-runtime.log");
+        File activeRuntimeLog = runtimeLog.isFile() ? runtimeLog : fallbackRuntimeLog;
+        appendFile(out, "NATIVE RUNTIME LOG (complete; no head/tail omission)", activeRuntimeLog, MAX_RUNTIME_LOG);
+        if (runtimeLog.isFile() && fallbackRuntimeLog.isFile()
+                && !runtimeLog.getAbsolutePath().equals(fallbackRuntimeLog.getAbsolutePath())) {
+            appendFile(out, "NATIVE RUNTIME LOG (alternate location)", fallbackRuntimeLog, MAX_RUNTIME_LOG);
+        }
         appendFile(out, "BUILD STAGE", new File(gameRoot, "BUILD-IN-PROGRESS.txt"), MAX_OTHER_LOG);
         appendFile(out, "ANALYZER LOG", new File(new File(gameRoot, "generated"), "analyzer.log"), MAX_OTHER_LOG);
         appendFile(out, "ANALYZER LOG (current attempt)", new File(new File(gameRoot, "generated.importing"), "analyzer.log"), MAX_OTHER_LOG);
@@ -307,13 +322,82 @@ final class Crash1Diagnostics {
         appendFile(out, "RECOMPILER LOG (current attempt)", new File(new File(gameRoot, "generated.importing"), "recompiler.log"), MAX_OTHER_LOG);
         appendFile(out, "MODULE COMPILER LOG", new File(gameRoot, "compiler.log"), MAX_OTHER_LOG);
         appendFile(out, "COMPILER SMOKE LOG", new File(new File(new File(activity.getFilesDir(), "crash1-compiler"), "smoke"), "compile.log"), MAX_OTHER_LOG);
-        out.append("\nPrivate disc files and generated game source are intentionally excluded.\n");
+        appendFileMetadata(out, "GENERATED GAME CONFIG (metadata only)", new File(gameRoot, "game.toml"));
+        out.append("\nPrivacy: BIN/CUE, disc sectors, extracted executable, generated game C++, BIOS and saves are excluded.\n");
+        out.append("Native log retention: complete up to ").append(MAX_RUNTIME_LOG).append(" bytes; any cap is stated explicitly.\n");
         return out.toString();
     }
 
+    private void appendSystemSnapshot(StringBuilder out) {
+        try {
+            ActivityManager manager = (ActivityManager)activity.getSystemService(Crash1Activity.ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            if (manager != null) manager.getMemoryInfo(info);
+            out.append("System RAM: total=").append(info.totalMem / (1024 * 1024))
+                .append(" MiB available=").append(info.availMem / (1024 * 1024))
+                .append(" MiB low=").append(info.lowMemory).append('\n');
+        } catch (Exception error) {
+            out.append("System RAM: unavailable (").append(error.toString()).append(")\n");
+        }
+        try {
+            StatFs storage = new StatFs(gameRoot.getAbsolutePath());
+            out.append("Game storage: available=").append(storage.getAvailableBytes() / (1024 * 1024))
+                .append(" MiB total=").append(storage.getTotalBytes() / (1024 * 1024)).append(" MiB\n");
+        } catch (Exception error) {
+            out.append("Game storage stats: unavailable (").append(error.toString()).append(")\n");
+        }
+        try {
+            WindowManager manager = (WindowManager)activity.getSystemService(Crash1Activity.WINDOW_SERVICE);
+            Display display = manager == null ? null : manager.getDefaultDisplay();
+            DisplayMetrics metrics = new DisplayMetrics();
+            if (display != null) {
+                display.getRealMetrics(metrics);
+                out.append("Display: ").append(metrics.widthPixels).append('x').append(metrics.heightPixels)
+                    .append(" density=").append(metrics.density).append(" dpi=").append(metrics.densityDpi)
+                    .append(" refresh=").append(display.getRefreshRate()).append(" Hz\n");
+            }
+        } catch (Exception error) {
+            out.append("Display stats: unavailable (").append(error.toString()).append(")\n");
+        }
+    }
+
+    private void appendFileMetadata(StringBuilder out, String title, File file) {
+        if (file == null || !file.isFile()) {
+            out.append("\n=== ").append(title).append(" ===\nnot present\n");
+            return;
+        }
+        out.append("\n=== ").append(title).append(" ===\n")
+            .append("path=").append(file.getAbsolutePath())
+            .append(" bytes=").append(file.length())
+            .append(" modified=").append(file.lastModified()).append('\n');
+    }
+
+    private String sha256(File file) {
+        try (FileInputStream input = new FileInputStream(file)) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+            StringBuilder hex = new StringBuilder(64);
+            for (byte value : digest.digest()) {
+                hex.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+            }
+            return hex.toString();
+        } catch (Exception error) {
+            return "unavailable:" + error.getClass().getSimpleName();
+        }
+    }
+
     private void appendFile(StringBuilder out, String title, File file, int limit) {
-        if (file == null || !file.isFile()) return;
-        out.append("\n=== ").append(title).append(" ===\n");
+        if (file == null || !file.isFile()) {
+            out.append("\n=== ").append(title).append(" ===\nnot present\n");
+            return;
+        }
+        out.append("\n=== ").append(title).append(" ===\n")
+            .append("path=").append(file.getAbsolutePath())
+            .append(" bytes=").append(file.length())
+            .append(" modified=").append(file.lastModified())
+            .append(" sha256=").append(sha256(file)).append('\n');
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
             long length = input.length();
             if (length <= limit) {
@@ -321,13 +405,14 @@ final class Crash1Diagnostics {
                 input.readFully(bytes);
                 out.append(new String(bytes, StandardCharsets.UTF_8)).append('\n');
             } else {
-                int headSize = limit / 3;
+                int headSize = Math.min(64 * 1024, limit / 4);
                 int tailSize = limit - headSize;
                 byte[] head = new byte[headSize];
                 input.seek(0L);
                 input.readFully(head);
                 out.append(new String(head, StandardCharsets.UTF_8))
-                    .append("\n[... middle omitted; first and latest log sections retained ...]\n");
+                    .append("\n[TRUNCATED: omitted ")
+                    .append(length - limit).append(" bytes from the middle; head and tail retained]\n");
                 byte[] tail = new byte[tailSize];
                 input.seek(length - tailSize);
                 input.readFully(tail);
