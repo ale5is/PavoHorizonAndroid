@@ -36,17 +36,124 @@ permissions:
   actions: write
 
 jobs:
+  # Reuse previously built public toolchain artifacts when only the Android
+  # wrapper/app packaging layer changed. Otherwise build both prerequisites.
+  select-artifacts:
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.pick.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Find the newest compatible Linux toolchain artifacts
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
+          GH_CURRENT_RUN: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.parse, urllib.request
+
+          repo = os.environ["GH_REPOSITORY"]
+          branch = os.environ["GH_REF_NAME"]
+          current_sha = os.environ["GH_SHA"]
+          token = os.environ["GH_TOKEN"]
+          base = f"https://api.github.com/repos/{repo}"
+
+          def api(path):
+              req = urllib.request.Request(
+                  base + path,
+                  headers={"Authorization": f"Bearer {token}",
+                           "Accept": "application/vnd.github+json",
+                           "X-GitHub-Api-Version": "2022-11-28"})
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response)
+
+          def package_only_change(path):
+              root = "ports/crash-android5/crash1-sdl2-android/"
+              return (
+                  path == ".github/workflows/crash1-ondevice-bootstrap-armv7.yml"
+                  or path.startswith(root + "app/src/main/java/")
+                  or path.startswith(root + "app/src/main/res/")
+                  or path.startswith(root + "gradle/")
+                  or path in {
+                      root + "app/src/main/AndroidManifest.xml",
+                      root + "app/build.gradle",
+                      root + "build.gradle",
+                      root + "settings.gradle",
+                      root + "gradle.properties",
+                      root + "gradlew",
+                      root + "gradlew.bat",
+                  }
+              )
+
+          query = urllib.parse.urlencode({"branch": branch, "per_page": 50})
+          runs = api("/actions/workflows/crash1-ondevice-bootstrap-armv7.yml/runs?" + query)["workflow_runs"]
+          required_artifacts = {
+              "crash1-ondevice-tools-api22-armv7",
+              "crash1-selfhosted-clang-api22-armv7",
+          }
+          required_jobs = {"build-tools / build-tools", "build-compiler / build-clang"}
+
+          for run in runs:
+              if (run["id"] == int(os.environ["GH_CURRENT_RUN"])
+                  or run["head_branch"] != branch
+                  or run["status"] != "completed"):
+                  continue
+              source_sha = run["head_sha"]
+              try:
+                  subprocess.run(["git", "merge-base", "--is-ancestor",
+                                  source_sha, current_sha], check=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  changed = subprocess.check_output(
+                      ["git", "diff", "--name-only", f"{source_sha}...{current_sha}"],
+                      text=True).splitlines()
+              except subprocess.CalledProcessError:
+                  continue
+              if not changed or not all(package_only_change(p) for p in changed):
+                  continue
+
+              artifacts = api(f"/actions/runs/{run['id']}/artifacts")["artifacts"]
+              available = {a["name"] for a in artifacts if not a["expired"]}
+              if not required_artifacts.issubset(available):
+                  continue
+
+              jobs = api(f"/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+              successful = {j["name"] for j in jobs if j["conclusion"] == "success"}
+              if not required_jobs.issubset(successful):
+                  continue
+
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  output.write(f"run_id={run['id']}\\n")
+              print(f"Reusing verified toolchain artifacts from run #{run['run_number']} ({run['id']}).")
+              break
+          else:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  output.write("run_id=\\n")
+              print("No compatible prior artifacts; build prerequisites will run.")
+          PY
+
   # Build-only: compiler packaging does not boot QEMU1.
   build-tools:
+    needs: select-artifacts
+    if: ${{ needs.select-artifacts.outputs.run_id == '' }}
     uses: ./.github/workflows/crash1-ondevice-tools-armv7.yml
 
   build-compiler:
+    needs: select-artifacts
+    if: ${{ needs.select-artifacts.outputs.run_id == '' }}
     uses: ./.github/workflows/crash1-ondevice-clang-armv7.yml
     with:
       run-smoke: false
 
   package-bootstrap:
-    needs: [build-tools, build-compiler]
+    needs: [select-artifacts, build-tools, build-compiler]
+    if: ${{ always() && needs.select-artifacts.result == 'success' && (needs.select-artifacts.outputs.run_id != '' || (needs.build-tools.result == 'success' && needs.build-compiler.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -77,17 +184,39 @@ jobs:
       - name: Reset Ccache statistics for this build
         run: ccache --zero-stats
 
-      - name: Download ARMv7 on-device generator and compiler artifacts
+      - name: Download ARMv7 on-device generator and compiler artifacts from this run
+        if: ${{ needs.select-artifacts.outputs.run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: crash1-ondevice-tools-api22-armv7
           path: build/artifacts/tools
 
-      - name: Download ARMv7 self-hosted Clang and sysroot
+      - name: Download ARMv7 self-hosted Clang and sysroot from this run
+        if: ${{ needs.select-artifacts.outputs.run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: crash1-selfhosted-clang-api22-armv7
           path: build/artifacts/compiler
+
+      - name: Reuse previously built ARMv7 on-device tools
+        if: ${{ needs.select-artifacts.outputs.run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: crash1-ondevice-tools-api22-armv7
+          path: build/artifacts/tools
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.select-artifacts.outputs.run_id }}
+
+      - name: Reuse previously built ARMv7 Clang and sysroot
+        if: ${{ needs.select-artifacts.outputs.run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: crash1-selfhosted-clang-api22-armv7
+          path: build/artifacts/compiler
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.select-artifacts.outputs.run_id }}
 
       - name: Checkout pinned PS1Recomp runtime
         uses: actions/checkout@v7
