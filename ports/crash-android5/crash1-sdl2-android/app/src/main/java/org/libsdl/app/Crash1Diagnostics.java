@@ -75,7 +75,7 @@ final class Crash1Diagnostics {
             String report = buildReport();
             liveText.setText(report);
             writePrivate(report);
-            handler.postDelayed(this, 1200L);
+            handler.postDelayed(this, 3000L);
         }
     };
 
