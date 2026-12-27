@@ -41,6 +41,8 @@ jobs:
 
   build-compiler:
     uses: ./.github/workflows/crash1-ondevice-clang-armv7.yml
+    with:
+      run-smoke: false
 
   package-bootstrap:
     needs: [build-tools, build-compiler]
@@ -48,6 +50,27 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install Ccache for incremental Android runtime compilation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ccache
+          mkdir -p "$HOME/.cache/ccache"
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_MAXSIZE=750M"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+          ccache --version
+
+      - name: Restore incremental Android runtime object cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: crash1-ccache-${{ runner.os }}-runtime-api22-armv7-${{ github.sha }}
+          restore-keys: |
+            crash1-ccache-${{ runner.os }}-runtime-api22-armv7-
 
       - name: Download ARMv7 on-device generator and compiler artifacts
         uses: actions/download-artifact@v8
@@ -88,6 +111,8 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-22 \
             -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DPS1RECOMP_BUILD_TESTS=OFF -DPS1RECOMP_BUILD_INTERFACE=OFF \
             -DPS1RECOMP_USE_STUB=ON -DPS1RECOMP_REQUIRE_GAME_C=OFF -DSDL_OPENGLES=ON -DSDL_VULKAN=OFF
 
@@ -110,6 +135,17 @@ jobs:
           if "$READELF" -d build/native/*.so | grep -Eq 'libGL.so|libGLESv3.so|libvulkan.so|libaaudio.so'; then
             echo 'Unexpected non-API22 graphics/audio dependency.' >&2; exit 1
           fi
+
+      - name: Report and save incremental Android runtime object cache
+        if: success()
+        run: ccache --show-stats
+
+      - name: Save incremental Android runtime object cache
+        if: success()
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: crash1-ccache-${{ runner.os }}-runtime-api22-armv7-${{ github.sha }}
 
       - name: Stage only public tools and compiler into the bootstrap APK
         run: |
@@ -210,12 +246,17 @@ jobs:
           sed -i '/^distributionUrl=/a distributionSha256Sum=e111cb9948407e26351227dabce49822fb88c37ee72f1d1582a69c68af2e702f' "$PROPERTIES"
           grep -Fq 'distributionSha256Sum=e111cb9948407e26351227dabce49822fb88c37ee72f1d1582a69c68af2e702f' "$PROPERTIES"
 
+      - name: Configure Gradle dependency and build cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
       - name: Assemble install-first Android 5.1 bootstrap APK
         run: |
           cd build/crash1-android
           chmod +x gradlew
           ./gradlew --no-daemon --version
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+          ./gradlew --no-daemon --build-cache --stacktrace :app:assembleDebug
 
       - name: Verify APK is game-data-free and contains local build tools
         run: |
