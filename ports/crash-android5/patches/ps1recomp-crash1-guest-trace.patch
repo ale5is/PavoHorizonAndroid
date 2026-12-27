@@ -1,77 +1,44 @@
-diff --git a/ps1Runtime/src/main_host.cpp b/ps1Runtime/src/main_host.cpp
---- a/ps1Runtime/src/main_host.cpp
-+++ b/ps1Runtime/src/main_host.cpp
-@@ -1608,3 +1608,73 @@
-                    memory.read32(0x80057194u));
-+      if (ctx.pc == 0x80013970u) {
-+        // 0x80013970 is Ns_PageDecompress in the matching SCUS-94900 map.
-+        // Dump its 112 guest instructions once, then sample live registers,
-+        // stack words and the source/destination headers at each boot probe.
-+        static bool pageDecompressCodeDumped = false;
-+        if (!pageDecompressCodeDumped) {
-+          for (uint32_t word = 0; word < 112; ++word) {
-+            if ((word % 8u) == 0)
-+              fmt::print(stderr, "[AndroidGuestCode] 0x{:08X}:", ctx.pc + word * 4u);
-+            fmt::print(stderr, " {:08X}", memory.read32(ctx.pc + word * 4u));
-+            if ((word % 8u) == 7u || word == 111u)
-+              fmt::print(stderr, "\n");
-+          }
-+          pageDecompressCodeDumped = true;
-+        }
-+        const uint32_t sp = ctx.r[ps1::SP];
-+        const auto stackWord = [&](uint32_t offset) -> uint32_t {
-+          return sp >= 0x80000000u && sp <= 0x801FFFC0u
-+                     ? memory.read32(sp + offset) : 0xFFFFFFFFu;
-+        };
-+        const auto ramWord = [&](uint32_t address) -> uint32_t {
-+          return address >= 0x80000000u && address <= 0x801FFFFCu
-+                     ? memory.read32(address) : 0xFFFFFFFFu;
-+        };
-+        fmt::print(stderr,
-+                   "[AndroidGuestTrace] pc=0x{:08X} ra=0x{:08X} sp=0x{:08X} a0=0x{:08X} a1=0x{:08X} v0=0x{:08X} "
-+                   "t0=0x{:08X} t1=0x{:08X} t2=0x{:08X} t3=0x{:08X} t4=0x{:08X} "
-+                   "t5=0x{:08X} t6=0x{:08X} t7=0x{:08X} t8=0x{:08X} t9=0x{:08X} "
-+                   "s0=0x{:08X} s1=0x{:08X} s2=0x{:08X} s3=0x{:08X} "
-+                   "s4=0x{:08X} s5=0x{:08X} s6=0x{:08X} s7=0x{:08X} "
-+                   "stack=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X} "
-+                   "src=0x{:08X}/0x{:08X}/0x{:08X} dst=0x{:08X}/0x{:08X}/0x{:08X}\n",
-+                   ctx.pc, ctx.r[31], sp, ctx.r[4], ctx.r[5], ctx.r[2],
-+                   ctx.r[8], ctx.r[9], ctx.r[10], ctx.r[11], ctx.r[12],
-+                   ctx.r[13], ctx.r[14], ctx.r[15], ctx.r[24], ctx.r[25],
-+                   ctx.r[16], ctx.r[17], ctx.r[18], ctx.r[19],
-+                   ctx.r[20], ctx.r[21], ctx.r[22], ctx.r[23],
-+                   stackWord(0), stackWord(4), stackWord(8), stackWord(12),
-+                   ramWord(ctx.r[4]), ramWord(ctx.r[4] + 4u), ramWord(ctx.r[4] + 8u),
-+                   ramWord(ctx.r[5]), ramWord(ctx.r[5] + 4u), ramWord(ctx.r[5] + 8u));
-+        fmt::print(stderr,
-+                   "[AndroidGuestTraceExtra] v1=0x{:08X} a2=0x{:08X} a3=0x{:08X} "
-+                   "hi=0x{:08X} lo=0x{:08X} gp=0x{:08X} fp=0x{:08X} code_words=112\n",
-+                   ctx.r[3], ctx.r[6], ctx.r[7], ctx.hi, ctx.lo, ctx.r[28], ctx.r[30]);
-+        for (uint32_t offset = 0; offset < 64u; offset += 16u) {
-+          if (sp >= 0x80000000u && sp <= 0x801FFFC0u) {
-+            fmt::print(stderr,
-+                       "[AndroidGuestStack] sp+0x{:02X}=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\n",
-+                       offset, memory.read32(sp + offset), memory.read32(sp + offset + 4u),
-+                       memory.read32(sp + offset + 8u), memory.read32(sp + offset + 12u));
-+          }
-+        }
-+        const uint32_t candidateAddresses[] = {
-+            ctx.r[4], ctx.r[5], ctx.r[6], ctx.r[7],
-+            ctx.r[16], ctx.r[17], ctx.r[18], ctx.r[19]};
-+        const char *candidateNames[] = {"a0", "a1", "a2", "a3", "s0", "s1", "s2", "s3"};
-+        for (uint32_t index = 0; index < 8u; ++index) {
-+          const uint32_t address = candidateAddresses[index];
-+          if (address >= 0x80000000u && address <= 0x801FFFF0u) {
-+            fmt::print(stderr,
-+                       "[AndroidGuestPointers] {}=0x{:08X} words=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\n",
-+                       candidateNames[index], address, memory.read32(address),
-+                       memory.read32(address + 4u), memory.read32(address + 8u),
-+                       memory.read32(address + 12u));
-+          } else {
-+            fmt::print(stderr, "[AndroidGuestPointers] {}=0x{:08X} invalid-or-non-RAM\n",
-+                       candidateNames[index], address);
-+          }
-+        }
+diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
+--- a/ps1Recomp/src/instruction_emitter.cpp
++++ b/ps1Recomp/src/instruction_emitter.cpp
+@@ -487,0 +488,13 @@
++  const bool pavoTraceTarget = func.address == 0x80013970u || func.address == 0x80013B30u;
++  const char *pavoTraceName = func.address == 0x80013970u ? "Ns_PageDecompress" : "Ns_PageTranslate";
++  if (pavoTraceTarget) {
++    result += "#if defined(__ANDROID__)\n";
++    result += fmt::format("    static uint32_t pavo_entry_count_{:08X} = 0;\n", func.address);
++    result += fmt::format("    static uint32_t pavo_loop_count_{:08X} = 0;\n", func.address);
++    result += fmt::format("    ++pavo_entry_count_{:08X};\n", func.address);
++    result += fmt::format("    if (pavo_entry_count_{:08X} <= 64u) {{\n", func.address);
++    result += fmt::format(
++        "        fmt::print(stderr, \"[AndroidGuestEntry] function={} addr=0x{:08X} n={{}} a0=0x{{:08X}} a1=0x{{:08X}} v0=0x{{:08X}} t0=0x{{:08X}} t1=0x{{:08X}} t2=0x{{:08X}} s0=0x{{:08X}} s1=0x{{:08X}} ra=0x{{:08X}} sp=0x{{:08X}}\\n\", pavo_entry_count_{:08X}, ctx->r[4], ctx->r[5], ctx->r[2], ctx->r[8], ctx->r[9], ctx->r[10], ctx->r[16], ctx->r[17], ctx->r[31], ctx->r[29]);\n",
++        pavoTraceName, func.address, func.address);
++    result += "    }\n#endif\n";
++  }
+@@ -610,0 +624,8 @@
++    if (pavoTraceTarget && inst.id == InstrId::JR && inst.rs == 31 &&
++        raResume.empty()) {
++      code = fmt::format(
++          "#if defined(__ANDROID__)\\n"
++          "if (pavo_entry_count_{:08X} <= 64u) fmt::print(stderr, \\"[AndroidGuestExit] function={} addr=0x{:08X} entries={{}} loops={{}}\\\\n\\", pavo_entry_count_{:08X}, pavo_loop_count_{:08X});\\n"
++          "#endif\\nreturn;",
++          func.address, pavoTraceName, func.address, func.address, func.address);
++    }
+@@ -715,0 +737,17 @@
++      if (pavoTraceTarget &&
++          ((inst.isBranch() && inst.branchTarget(addr) <= addr) ||
++           (inst.id == InstrId::J && inst.jumpTarget(addr) <= addr))) {
++        std::string guestLoopTrace = "#if defined(__ANDROID__)\\n";
++        guestLoopTrace += fmt::format("    ++pavo_loop_count_{:08X};\\n", func.address);
++        guestLoopTrace += fmt::format(
++            "    if (pavo_loop_count_{:08X} <= 8u || (pavo_loop_count_{:08X} % 4096u) == 0u) {{\\n",
++            func.address, func.address);
++        guestLoopTrace += fmt::format(
++            "      fmt::print(stderr, \\"[AndroidGuestLoop] function={} addr=0x{:08X} site=0x{:08X} n={{}} a0=0x{{:08X}} a1=0x{{:08X}} v0=0x{{:08X}} t0=0x{{:08X}} t1=0x{{:08X}} t2=0x{{:08X}} ra=0x{{:08X}} sp=0x{{:08X}}\\\\n\\", pavo_loop_count_{:08X}, ctx->r[4], ctx->r[5], ctx->r[2], ctx->r[8], ctx->r[9], ctx->r[10], ctx->r[31], ctx->r[29]);\\n",
++            pavoTraceName, func.address, addr, func.address);
++        guestLoopTrace += "    }\\n#endif\\n";
++        if (inst.isBranch())
++          yieldCode += guestLoopTrace;
++        else
++          code = guestLoopTrace + code;
 +      }
-       }
- #endif
