@@ -50,7 +50,7 @@ require_order(
     (
         "stream_upload::drain(",
         "&mut self.pending_uploads,",
-        "GameRendererBackend::upload_section(renderer, key, mesh, eye_in_section)",
+        "renderer.upload_section(key, mesh, eye_in_section)",
         "self.streaming.free(outcome.free);",
         "self.pending_column_evictions.extend(unloaded.iter().map(|c| (c.x, c.z)));",
     ),
