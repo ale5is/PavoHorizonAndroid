@@ -82,7 +82,6 @@ jobs:
                   path == ".github/workflows/crash1-ondevice-bootstrap-armv7.yml"
                   or path == "ports/crash-android5/PORT_STATUS.md"
                   or path == "ports/crash-android5/patches/ps1recomp-crash1-perf-hud.patch"
-                  or path == "ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch"
                   or path.startswith(root + "app/src/main/java/")
                   or path.startswith(root + "app/src/main/res/")
                   or path.startswith(root + "gradle/")
@@ -353,11 +352,9 @@ jobs:
           grep -q 'Debug.getMemoryInfo' "$DIAGNOSTICS"
           grep -q 'Process.getElapsedCpuTime' "$DIAGNOSTICS"
           grep -q 'PavoPerf.*frames_total' ports/crash-android5/patches/ps1recomp-crash1-perf-hud.patch
-          grep -q 'AndroidGuestTrace' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
-          grep -q 'AndroidGuestCode' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
-          grep -q 'AndroidGuestTraceExtra' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
-          grep -q 'AndroidGuestStack' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
-          grep -q 'AndroidGuestPointers' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestEntry' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestLoop' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestExit' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
           grep -q 'COMPLETE DIAGNOSTICS v2' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
           grep -q 'MAX_RUNTIME_LOG = 8 \* 1024 \* 1024' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
           grep -q 'CRASH1LOG_GZIP_BASE64_V2' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
