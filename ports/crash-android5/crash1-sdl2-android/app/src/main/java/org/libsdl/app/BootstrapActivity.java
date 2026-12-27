@@ -505,8 +505,8 @@ public final class BootstrapActivity extends Activity {
     private boolean hasRecompiledFunction(File config, String address) throws Exception {
         String toml = readText(config);
         Pattern functionEntry = Pattern.compile(
-            "(?ims)^\\\\[\\\\[functions\\\\]\\\\](?:(?!^\\\\[\\\\[).)*?^\\\\s*address\\\\s*=\\\\s*\\\"0x"
-                + Pattern.quote(address) + "\\"\\\\s*$"
+            "(?ims)^\\[\\[functions\\]\\](?:(?!^\\[\\[).)*?^\\s*address\\s*=\\s*\\\"0x"
+                + Pattern.quote(address) + "\\\"\\s*$"
         );
         return functionEntry.matcher(toml).find();
     }
