@@ -567,6 +567,9 @@ jobs:
           CARGO_BUILD_JOBS: 2
         run: |
           python3 "$GITHUB_WORKSPACE/tools/check_android5_field58_border.py" "$RUNNER_TEMP/horizon-078"
+          # Match the host-audit runner setup: its Microsoft apt source can return
+          # 403, and this GLES2 border check needs only Ubuntu archive packages.
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -iname '*microsoft*' -delete
           sudo apt-get update
           sudo apt-get install -y libgles2-mesa-dev glslang-tools
           cargo test -p horizon-android --lib weather_vertex_tests
