@@ -54,6 +54,7 @@ sets cache-read-only: false so the non-default Crash work branch can write its
 own cache, and enables Gradle's local build cache. These caches are independent of the
 SDK/AVD cache and published toolchain artifacts. Ccache reports hit/miss
 statistics in each build job for cold-versus-incremental comparisons.
+The final Clang ZIP cache uses an exact key fingerprinted from the pinned LLVM/NDK versions, the LLD patch script, and the Clang workflow configuration. It intentionally has no prefix fallback: a changed build configuration must rebuild the final compiler archive, while Ccache may safely reuse matching intermediate objects.
 
 The Clang API22 emulator smoke job is opt-in through the reusable workflow's
 run-smoke boolean input (default false). The install-first bootstrap workflow
