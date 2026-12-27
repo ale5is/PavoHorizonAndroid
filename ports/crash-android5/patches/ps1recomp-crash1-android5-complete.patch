@@ -3920,3 +3920,34 @@ diff --git a/ps1Test/recompiler/test_hle_emission.cpp b/ps1Test/recompiler/test_
    EXPECT_NE(body.find("psyq_dispatch(\"libapi_VSync\", ctx);"),
              std::string::npos);
  }
+
+
+diff --git a/ps1Test/pipeline/test_cli.cpp b/ps1Test/pipeline/test_cli.cpp
+--- a/ps1Test/pipeline/test_cli.cpp
++++ b/ps1Test/pipeline/test_cli.cpp
+@@ -554,6 +554,14 @@ TEST_F(RecompCli, HleFunctionsDispatchByNameAndHonourHleFlag) {
+   auto cpp = output();
+   // Listed function: HLE body replaces translation under its own name.
+-  EXPECT_TRUE(has(cpp, def("leaf") + "\n    psyq_dispatch(\"libgpu_PutDispEnv\", ctx);"));
++  EXPECT_TRUE(has(cpp, def("leaf") +
++      "\n#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x80010020u; // last guest function entry\n"
++      "#endif\n"
++      "    psyq_dispatch(\"libgpu_PutDispEnv\", ctx);"));
+   // Unlisted HLE address: body emitted under func_<addr> and dispatch-mapped.
+-  EXPECT_TRUE(has(cpp, def("func_80030000") + "\n    psyq_dispatch(\"libetc_VSync\", ctx);"));
++  EXPECT_TRUE(has(cpp, def("func_80030000") +
++      "\n#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x80030000u; // last guest function entry\n"
++      "#endif\n"
++      "    psyq_dispatch(\"libetc_VSync\", ctx);"));
+   EXPECT_TRUE(has(cpp, "recomp_func_table[0x80030000] = func_80030000;"));
+@@ -733,3 +741,7 @@ TEST_F(RecompCli, HleFunctionListedOutsideTextKeepsItsConfiguredName) {
+   ASSERT_EQ(r.code, 0) << r.out;
+-  EXPECT_TRUE(has(output(), def("ghost") + "\n    psyq_dispatch(\"libgpu_DrawSync\", ctx);"));
++  EXPECT_TRUE(has(output(), def("ghost") +
++      "\n#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x80200000u; // last guest function entry\n"
++      "#endif\n"
++      "    psyq_dispatch(\"libgpu_DrawSync\", ctx);"));
+ }
