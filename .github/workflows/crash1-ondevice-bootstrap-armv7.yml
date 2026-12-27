@@ -355,6 +355,12 @@ jobs:
           grep -q 'PavoPerf.*frames_total' ports/crash-android5/patches/ps1recomp-crash1-perf-hud.patch
           grep -q 'AndroidGuestTrace' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
           grep -q 'AndroidGuestCode' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestTraceExtra' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestStack' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'AndroidGuestPointers' ports/crash-android5/patches/ps1recomp-crash1-guest-trace.patch
+          grep -q 'COMPLETE DIAGNOSTICS v2' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
+          grep -q 'MAX_RUNTIME_LOG = 8 \* 1024 \* 1024' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
+          grep -q 'CRASH1LOG_GZIP_BASE64_V2' ports/crash-android5/crash1-sdl2-android/app/src/main/java/org/libsdl/app/Crash1Diagnostics.java
 
       - name: Verify copyable Downloads error reports are present
         run: |
