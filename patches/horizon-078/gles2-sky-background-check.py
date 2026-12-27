@@ -155,6 +155,117 @@ def make_fixture(root):
 '''
     (root / "crates/horizon-client/src/android/gles2_egl.rs").write_text(runtime, encoding="utf-8")
 
+
+def make_prefix_fixture(root):
+    make_fixture(root)
+    runtime_path = root / "crates/horizon-client/src/android/gles2_egl.rs"
+    runtime = runtime_path.read_text(encoding="utf-8")
+    runtime = runtime.replace(
+        "        let framebuffer_size = self.begin_frame(generation, frame_clear)?;\n",
+        "        let mut barrier_context = OpaqueTerrainBarrierContext {\n"
+        "            draw_dark_disc: false,\n"
+        "            sky_inverse_view: [0.0; 16],\n"
+        "            aspect: 1.0,\n"
+        "            tan_half_fov: 1.0,\n"
+        "            sky_color: [0.0; 3],\n"
+        "            sunrise_color: [0.0; 4],\n"
+        "            sky_sunrise_fan: [[0.0; 4]; 32],\n"
+        "            sky_fog_end: 0.0,\n"
+        "            cloud_fog_end: 0.0,\n"
+        "        };\n"
+        "        let framebuffer_size = self.begin_frame(generation, frame_clear)?;\n",
+        1,
+    )
+    runtime = runtime.replace(
+        "        if !frame_underwater && !frame_sky_blocked\n"
+        "            && native_frame_fields.field(52)?.element_count > 0\n"
+        "        {\n"
+        "            self.renderer.draw_frame_entity_pass_v1(\n"
+        "                &native_frame_fields, NativeFrameEntityPassV1::Celestial, &native_mvp,\n"
+        "            )?;\n"
+        "        }\n",
+        "        let draw_celestial = !frame_underwater && !frame_sky_blocked && native_frame_fields.field(52)?.element_count > 0;\n",
+        1,
+    )
+    runtime = runtime.replace(
+        "        // Match Horizon's entity ordering around the opaque and translucent terrain passes.\n",
+        "        pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?;\n"
+        "        // Match Horizon's entity ordering around the opaque and translucent terrain passes.\n",
+        1,
+    )
+    runtime += '''
+struct OpaqueTerrainBarrierContext {
+    draw_dark_disc: bool,
+    sky_inverse_view: [f32; 16],
+    aspect: f32,
+    tan_half_fov: f32,
+    sky_color: [f32; 3],
+    sunrise_color: [f32; 4],
+    sky_sunrise_fan: [[f32; 4]; 32],
+    sky_fog_end: f32,
+    cloud_fog_end: f32,
+    renderer: Backend,
+}
+fn frame_prefix_dark_disc_barrier(context: &mut OpaqueTerrainBarrierContext) -> Result<(), String> {
+    if context.draw_dark_disc {
+        context.renderer.draw_sky_background(&context.sky_inverse_view, context.aspect,
+            context.tan_half_fov, &context.sky_color, &context.sunrise_color,
+            &context.sky_sunrise_fan, context.sky_fog_end, context.cloud_fog_end, true)?;
+    }
+    Ok(())
+}
+'''
+    runtime_path.write_text(runtime, encoding="utf-8")
+
+
+def interleave_title_panorama(root):
+    """Simulate the real title-panorama patcher inserting between sky anchors."""
+    native_path = root / "crates/horizon-android/gles2_native.rs"
+    native = native_path.read_text(encoding="utf-8")
+    native = native.replace(
+        "    fn pavo_gles2_draw_sections(\n",
+        "    fn pavo_gles2_initialize_title_panorama(handle: *mut c_void) -> i32;\n"
+        "    fn pavo_gles2_draw_title_panorama(handle: *mut c_void) -> i32;\n"
+        "    fn pavo_gles2_draw_sections(\n",
+        1,
+    )
+    native = native.replace(
+        "    pub(crate) fn draw_sections(\n",
+        "    pub(crate) fn ensure_title_panorama_initialized(&mut self) -> Result<(), String> { Ok(()) }\n"
+        "    pub(crate) fn draw_title_panorama(&mut self) -> Result<(), String> { Ok(()) }\n"
+        "    pub(crate) fn draw_sections(\n",
+        1,
+    )
+    native_path.write_text(native, encoding="utf-8")
+
+    header_path = root / "crates/horizon-android/gles2-native/horizon_gles2_bridge.h"
+    header = header_path.read_text(encoding="utf-8")
+    header = header.replace(
+        "int pavo_gles2_draw_sections(\n",
+        "int pavo_gles2_initialize_title_panorama(PavoGles2Handle* handle);\n"
+        "int pavo_gles2_draw_title_panorama(PavoGles2Handle* handle);\n"
+        "int pavo_gles2_draw_sections(\n",
+        1,
+    )
+    header_path.write_text(header, encoding="utf-8")
+
+    bridge_path = root / "crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp"
+    bridge = bridge_path.read_text(encoding="utf-8")
+    bridge = bridge.replace(
+        'extern "C" int pavo_gles2_draw_sections(\n',
+        'extern "C" int pavo_gles2_initialize_title_panorama(PavoGles2Handle* handle) { return handle ? 1 : 0; }\n'
+        'extern "C" int pavo_gles2_draw_title_panorama(PavoGles2Handle* handle) { return handle ? 1 : 0; }\n'
+        'extern "C" int pavo_gles2_draw_sections(\n',
+        1,
+    )
+    bridge_path.write_text(bridge, encoding="utf-8")
+
+    runtime_path = root / "crates/horizon-client/src/android/gles2_egl.rs"
+    runtime = runtime_path.read_text(encoding="utf-8")
+    runtime = runtime.replace("impl Runtime {\n", "fn title_panorama_view_proj() {}\nimpl Runtime {\n", 1)
+    runtime_path.write_text(runtime, encoding="utf-8")
+
+
 def check_fixture():
     with tempfile.TemporaryDirectory(prefix="gles2-sky-fixture-") as temp:
         fixture = Path(temp)
@@ -162,8 +273,9 @@ def check_fixture():
         command = [sys.executable, str(HERE / "gles2-sky-background.py"), str(fixture)]
         first = subprocess.run(command, capture_output=True, text=True)
         require(first.returncode == 0, "patcher rejected complete fixture: " + first.stderr)
+        interleave_title_panorama(fixture)
         second = subprocess.run(command, capture_output=True, text=True)
-        require(second.returncode == 0, "patcher is not idempotent: " + second.stderr)
+        require(second.returncode == 0, "patcher is not idempotent after title-panorama interleaving: " + second.stderr)
         runtime = (fixture / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
         native = (fixture / "crates/horizon-android/gles2_native.rs").read_text(encoding="utf-8")
         bridge = (fixture / "crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
@@ -237,6 +349,36 @@ def check_fixture():
                 "vanilla sky renderer invocation must draw exactly one pass")
         require(title_draw_body.count("glDrawArrays(") == 1,
                 "title panorama renderer invocation must draw exactly one pass")
+
+    with tempfile.TemporaryDirectory(prefix="gles2-sky-prefix-fixture-") as temp:
+        fixture = Path(temp)
+        make_prefix_fixture(fixture)
+        command = [sys.executable, str(HERE / "gles2-sky-background.py"), str(fixture)]
+        first = subprocess.run(command, capture_output=True, text=True)
+        require(first.returncode == 0, "sky patcher rejected native-prefix fixture: " + first.stderr)
+        interleave_title_panorama(fixture)
+        second = subprocess.run(command, capture_output=True, text=True)
+        require(second.returncode == 0, "sky patcher is not idempotent for native-prefix fixture after title interleaving: " + second.stderr)
+        runtime = (fixture / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
+        for marker in (
+            "draw_dark_disc,",
+            "sky_inverse_view,",
+            "aspect,",
+            "tan_half_fov: frame_view.tan_half_fov,",
+            "sky_color: frame_sky.sky_color,",
+            "sunrise_color: frame_sky.sunrise_color,",
+            "sky_sunrise_fan,",
+            "sky_fog_end,",
+            "cloud_fog_end,",
+        ):
+            require(marker in runtime, "native prefix dark-disc context is missing " + marker)
+        require("context.renderer.draw_sky_background(" in runtime,
+                "native DARK_DISC callback must issue the dark-disc pass")
+        require("&sky_sunrise_fan, sky_fog_end, cloud_fog_end, true)?;" not in runtime,
+                "native-prefix dark-disc must not draw after the prefix transaction")
+        require(runtime.index("self.renderer.draw_sky_background(") <
+                runtime.index("pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?"),
+                "vanilla sky background must remain before the native prefix")
 
 def main():
     parser = argparse.ArgumentParser()

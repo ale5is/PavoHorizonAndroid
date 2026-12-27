@@ -23,6 +23,7 @@ def once(source: str, old: str, new: str, label: str) -> str:
 
 native_source = native.read_text(encoding="utf-8")
 runtime_source = runtime.read_text(encoding="utf-8")
+frame_patcher = Path(__file__).with_name("gles2-native-build.py").read_text(encoding="utf-8")
 
 consumer = r'''
 fn frame_v1_hud_read_u32(bytes: &[u8], offset: usize) -> Result<u32, String> {
@@ -265,12 +266,18 @@ if hud_patch_upload not in runtime_source:
             f"found {[runtime_source.count(anchor) for anchor in anchors]}"
         )
     runtime_source = runtime_source.replace(found[0], hud_patch_upload, 1)
-runtime_source = once(
-    runtime_source,
-    "        self.draw_hud(generation, hud, framebuffer_size)?;\n",
-    "        self.draw_hud(generation, &frame_hud, framebuffer_size)?;\n",
-    "Frame v1 HUD draw submission",
-)
+if "self.draw_hud(generation, &frame_hud, framebuffer_size)?;" in runtime_source:
+    raise SystemExit("Frame v1 HUD must be drawn inside the native ordered Frame body, not after its transaction")
+for marker in (
+    "frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>",
+    "frame_hud: &frame_hud",
+    "12 => {\n                *context.hud_ready = false;",
+    "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
+    "13 => {\n                if !context.surface_attached {",
+    "context.egl.present()",
+):
+    if marker not in frame_patcher:
+        raise SystemExit("Native ordered Frame body is missing the HUD/present stage: " + marker)
 
 for marker in (
     "pub(crate) fn validate_frame_v1_hud_payload(",
@@ -281,7 +288,6 @@ for marker in (
     "self.renderer.upload_hud_patches(&frame_hud)?;",
     "frame_hud.patches.clear();",
     "let mut frame_hud = horizon_client_render::gles2_hud::rebind_frame_v1(frame_hud_batch, frame_hud)?;",
-    "self.draw_hud(generation, &frame_hud, framebuffer_size)?;",
     "frame_v1_hud_nested(bytes, 0, 36)?",
     "frame_v1_hud_nested(bytes, 28, 28)?",
     "frame_v1_hud_nested(bytes, 20, 24)?",
@@ -292,4 +298,4 @@ for marker in (
 
 native.write_text(native_source, encoding="utf-8")
 runtime.write_text(runtime_source, encoding="utf-8")
-print("Installed Frame v1 field-35 validation against the live GLES2 HUD vertex, run and patch stream.")
+print("Installed Frame v1 field-35 validation and shared-atlas uploads; the native ordered Frame body now owns HUD draw and present.")

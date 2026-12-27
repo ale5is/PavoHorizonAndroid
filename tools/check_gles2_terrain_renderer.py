@@ -15,10 +15,14 @@ cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
 native_host = (root / "native_hud.cpp").read_text(encoding="utf-8")
 bridge_header = (root / "horizon_gles2_bridge.h").read_text(encoding="utf-8")
 bridge_source = (root / "horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
+frame_header = (root / "horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
+prefix_header = (root / "gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
 hud_header = (root / "gles2_hud_renderer.h").read_text(encoding="utf-8")
 hud_source = (root / "gles2_hud_renderer.cpp").read_text(encoding="utf-8")
 hud_runs = (root / "gles2_hud_runs.h").read_text(encoding="utf-8")
 repo_root = Path(__file__).resolve().parents[1]
+frame_test = (repo_root / "tools/gles2-hud-prototype/app/src/test/cpp/horizon_gles2_frame_v1_test.cpp").read_text(encoding="utf-8")
+frame_rust_fixture_test = (repo_root / "tools/gles2-hud-prototype/app/src/test/cpp/horizon_gles2_frame_v1_rust_fixture_test.cpp").read_text(encoding="utf-8")
 hud_adapter = (repo_root / "patches/horizon-078/gles2-hud-adapter.py").read_text(encoding="utf-8")
 android_build_patch = (repo_root / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
 terrain_adapter_patch = (repo_root / "patches/horizon-078/gles2-terrain-adapter.py").read_text(encoding="utf-8")
@@ -152,10 +156,16 @@ for label, candidate, markers in [
         "pub glint_armor_rgba: &'a [u8],",
         "glint_armor_rgba: &atlas.glint_armor.0,",
     )),
-    ("Rust Frame v1 entity-wire decoding", android_build_patch + frame_abi_patch, (
-        "decode_frame_v1_entity_vertices(native_frame_fields.field(39)?, 39)",
-        "decode_frame_v1_entity_vertices(native_frame_fields.field(49)?, 49)",
-        "decode_frame_v1_entity_vertices(native_frame_fields.field(50)?, 50)",
+    ("Native Frame v1 borrowed entity-wire decoding", android_build_patch + frame_abi_patch + frame_header + frame_test + bridge_header + bridge_source, (
+        "class FrameViewV1",
+        "validate_frame_entity_dispatch_v1(",
+        "decode_frame_entity_quad_v1(\n    const FrameViewV1& view",
+        "entity_field_id == 39u || entity_field_id == 49u",
+        "entity_field_id == 50u || entity_field_id == 52u || entity_field_id == 54u",
+        "entity_stride != 44u",
+        "entity_field_id == 39u ? overlay_filter : nullptr",
+        "pavo_gles2_frame_v1_read_fields",
+        "pavo_gles2_draw_frame_entity_pass_v1",
         "decode_frame_v1_dynamic_lights(native_frame_fields.field(44)?)",
         "horizon_client_render::gles2_frame_v1::decode_entity_vertices(bytes, field.element_count)",
         "horizon_client_render::gles2_frame_v1::decode_dynamic_lights(bytes, field.element_count)",
@@ -201,10 +211,22 @@ for label, candidate, markers in [
         "frame_v1_scalar_decoders_validate_finite_values_and_canonical_bool32",
         "frame_v1_optional_f32x4_decoder_preserves_absent_and_present_values",
     )),
-    ("Rust entity armor-glint routing", android_build_patch, (
+    ("Native entity armor-glint routing", android_build_patch + bridge_source + frame_header, (
         "if !overlay_filter.is_empty() && !overlay_filter.contains(&((quad[0].layer & 0xffff) as u16))",
         "copy_entity_vertices_filtered_into(&source, &[], &mut output, &[0, 7, 8, 9, 10, 36, 6])",
-        "&frame_entities, &frame_dynamic_lights, &mut self.entity_scratch, &[0, 1, 5, 6, 7, 8, 9, 10, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 36]",
+        "static constexpr std::uint16_t kDefaultOverlays[]",
+        "case PAVO_FRAME_ENTITY_PASS_DEFAULT:",
+        "case PAVO_FRAME_ENTITY_PASS_TEXT:",
+        "case PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_ITEM:",
+        "case PAVO_FRAME_ENTITY_PASS_ADDITIVE:",
+        "entity_field_id = 49u;",
+        "case PAVO_FRAME_ENTITY_PASS_SEE_THROUGH:",
+        "entity_field_id = 50u;",
+        "case PAVO_FRAME_ENTITY_PASS_CELESTIAL:",
+        "entity_field_id = 52u;",
+        "case PAVO_FRAME_ENTITY_PASS_HAND:",
+        "entity_field_id = 54u;",
+        "entity_field.data, entity_field.payload_bytes, quad, quad_context",
         "entity_converter_filters_supported_material_runs_without_reordering_quads",
         "[0u32, 35, 14, 13, 15, 7, 8, 9, 10, 32, 33, 36, 0, 6]",
         "assert_eq!(output[18].opaque_layer, 9.0);",
@@ -215,18 +237,22 @@ for label, candidate, markers in [
         "assert!(!dynamic_lights_are_finite(&invalid));",
         "frame_glint_alpha, frame_glint_ticks",
     )),
-    ("Frame v1 entity payload finite preflight", android_build_patch, (
-        "pub(crate) fn entity_vertices_are_finite(",
-        "vertex.pos.iter().chain(vertex.uv.iter()).chain(vertex.glint_uv.iter())",
-        "Frame v1 {pass} contain non-finite position, UV, or glint data before GLES2 frame clear",
-        "pub(crate) fn dynamic_lights_are_finite(source: &[[f32; 4]]) -> bool",
-    "Frame v1 dynamic lights must contain at most 16 finite positions with integer levels 1..=15 before GLES2 frame work",
-        "vertex.pos.iter().all(|value| value.is_finite())",
-        '("entities", frame_entities.as_slice()),',
-        '("additive entities", frame_additive.as_slice()),',
-        '("see-through entities", frame_see_through.as_slice()),',
-        '("celestial entities", frame_celestial.as_slice()),',
-        '("first-person hand", frame_hand.as_slice()),',
+    ("Native Frame v1 entity payload finite preflight", frame_header + frame_rust_fixture_test + android_build_patch + frame_abi_patch, (
+        "validate_frame_entity_batch_v1(",
+        "constexpr std::uint32_t kVanillaEntityFields[] = {39u, 49u, 50u, 52u, 54u};",
+        "const float position_x = frame_entity_read_f32_le(record, 0u);",
+        "const float position_y = frame_entity_read_f32_le(record, 4u);",
+        "const float position_z = frame_entity_read_f32_le(record, 8u);",
+        "!std::isfinite(position_x) || !std::isfinite(position_y)",
+        "!std::isfinite(position_z) || !std::isfinite(u) || !std::isfinite(v)",
+        "std::numeric_limits<float>::quiet_NaN()",
+        "native pre-clear entity dispatch must reject non-finite positions in all five vertex fields",
+        "light_stride != 16u || light_count > 16u",
+        "!std::isfinite(record[0]) || !std::isfinite(record[1]) ||",
+        "record[3] < 1.0f || record[3] > 15.0f || std::floor(record[3]) != record[3]",
+        "native Frame preflight must reject non-finite field-44 light positions before clear",
+        "native Frame preflight must reject non-integer field-44 light levels before clear",
+        "native Frame preflight must reject more than 16 field-44 lights before clear",
         "end_portal_contract_requires_two_valid_atlas_sprites_and_position_only_quads",
         "non_finite_position[2].pos[1] = f32::NAN;",
         "assert!(!end_portal_layers_supported(&non_finite_position));",
@@ -271,7 +297,7 @@ for label, candidate, markers in [
         "self.renderer.abandon();",
         "self.renderer = super::gles2_native::Backend::new()?;",
     )),
-    ("Rust entity material-pass ABI and filtered conversion", android_build_patch, (
+    ("Native Frame v1 entity material-pass ABI and CPU reference conversion", android_build_patch + bridge_header + bridge_source + frame_header, (
         "glint_alpha: f32, glint_ticks: f32, additive: i32, see_through: i32, polygon_offset: i32, water_mask: i32, entity_shadow: i32, translucent_item: i32, nether_lighting: i32,",
         "polygon_offset: bool,",
         "water_mask: bool,",
@@ -280,23 +306,24 @@ for label, candidate, markers in [
         "i32::from(water_mask)",
         "i32::from(entity_shadow)",
         "i32::from(translucent_item)",
+        "pub(crate) fn draw_frame_entity_pass_v1(",
+        "pavo_gles2_draw_frame_entity_pass_v1",
+        "CrumblingOpaque = 3,",
         "pub(crate) fn copy_entity_vertices_filtered_into(",
         "pub(crate) fn energy_swirl_layers_supported(",
-        "let packed_uv_metadata = crumbling || energy_swirl || beacon;",
-        "if energy_swirl && overlay_filter.is_empty()",
+        "const bool packed_uv_metadata = beacon || end_portal || crumbling || energy_swirl;",
         "energy_swirl_contract_preserves_packed_sprite_origin_and_size",
-        "if has_energy_swirl && !self.renderer.supports_energy_swirl(",
-        "&frame_entities, &[], &mut self.entity_scratch, &[34]",
-        "EnergySwirlLayer is a separate unlit ONE/ONE pass",
+        "case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:",
+        "case PAVO_FRAME_ENTITY_PASS_ADDITIVE:",
         "fn entity_converter_filters_supported_material_runs_without_reordering_quads()",
         "fn entity_converter_preserves_armor_glint_uv_when_filtered()",
         "overlay_filter: &[u16]",
         "!overlay_filter.is_empty() && !overlay_filter.contains(&((quad[0].layer & 0xffff) as u16))",
         "&[0, 7, 8, 9, 10, 36, 6]",
-        "end_portal_layers_supported(&frame_entities)",
+        "end_portal_layers_supported(frame.entities)",
         "end_portal_sprites_supported(",
         "shader_game_time_supported(frame_shader_game_time)",
-        "frame_end_portal_sprites, frame_shader_game_time",
+        "frame_end_portal_sprites.as_ptr(), frame_shader_game_time",
         "&[35]",
         "&[13]",
         "&[14]",
@@ -309,9 +336,17 @@ for label, candidate, markers in [
         "frame.glint_armor_rgba",
         "self.renderer.ensure_hud_initialized(&frame_hud)?;",
     )),
+    ("Native Frame v1 prefix lightning/swirl/additive pass order", prefix_header, (
+        "Lightning = 12u,", "EnergySwirl = 13u,", "Additive = 14u,",
+        "if (!draw_pass(12u)) return fail(FrameSubmitPrefixStageV1::Lightning);",
+        "if (!draw_pass(6u)) return fail(FrameSubmitPrefixStageV1::EnergySwirl);",
+        "if (!draw_pass(9u)) return fail(FrameSubmitPrefixStageV1::Additive);",
+    )),
     ("Rust Game backend frame fade ABI", game_backend_patch, (
-        "frame_section_distance, chunk_fade_ms, true, false",
-        "frame_section_distance, chunk_fade_ms, false, true",
+        "context.max_section_distance,",
+        "context.chunk_fade_ms,",
+        "true, false,",
+        "false, true,",
     )),
 ]:
     missing_markers = [item for item in markers if item not in candidate]
@@ -323,23 +358,19 @@ if frame_start < 0 or frame_end < 0:
     raise SystemExit("FAIL: cannot isolate generated GLES2 Frame v1 transaction for pre-clear validation")
 frame_source = android_build_patch[frame_start:frame_end]
 preclear_contract = (
-    "energy_swirl_layers_supported(\n            frame.entities, frame_hud.atlas_width, frame_hud.atlas_height,\n        )",
-    "let frame_entities = super::gles2_native::decode_frame_v1_entity_vertices(native_frame_fields.field(39)?, 39)?;",
-    "if has_energy_swirl && !self.renderer.supports_energy_swirl(",
-    "end_portal_layers_supported(&frame_entities)",
-    "let frame_hand = super::gles2_native::decode_frame_v1_entity_vertices(native_frame_fields.field(54)?, 54)?;",
-    "if !super::gles2_native::entity_vertices_are_finite(vertices)",
-    "let frame_dynamic_lights = super::gles2_native::decode_frame_v1_dynamic_lights(native_frame_fields.field(44)?)?;",
-    "if !super::gles2_native::dynamic_lights_are_valid(&frame_dynamic_lights)",
+    "let native_frame_fields = self.renderer.validate_frame_v1(packet.descriptor(), generation)?;",
+    "decode_frame_v1_atlas_rects::<8>(native_frame_fields.field(61)?, 61)?",
+    "decode_frame_v1_f32(native_frame_fields.field(60)?, 60)?",
+    "self.renderer.prepare_frame_crumbling_atlas_v1(&native_frame_fields)?;",
     "self.begin_frame(generation, frame_clear)?",
 )
 preclear_offsets = [frame_source.find(marker) for marker in preclear_contract]
 if any(offset < 0 for offset in preclear_offsets) or preclear_offsets != sorted(preclear_offsets):
     raise SystemExit("FAIL: portal, entity payload and dynamic-light count/level checks must all run before GLES2 begin_frame clears the back buffer")
 print("PASS: portal/entity/dynamic-light validation is ordered before GLES2 frame clear")
-lightning_pass_at = frame_source.find("if !self.lightning_scratch.is_empty()")
-energy_swirl_pass_at = frame_source.find("// EnergySwirlLayer is a separate unlit ONE/ONE pass")
-additive_pass_at = frame_source.find("// Ordinary additive entities follow the vanilla energy-swirl pass.")
+lightning_pass_at = prefix_header.find("draw_pass(12u)")
+energy_swirl_pass_at = prefix_header.find("draw_pass(6u)")
+additive_pass_at = prefix_header.find("draw_pass(9u)")
 if min(lightning_pass_at, energy_swirl_pass_at, additive_pass_at) < 0 or not lightning_pass_at < energy_swirl_pass_at < additive_pass_at:
     raise SystemExit("FAIL: GLES2 entity pass order must match WGPU lightning -> EnergySwirlLayer -> additive")
 print("PASS: WGPU lightning/EnergySwirlLayer/additive entity order is preserved")
@@ -1211,13 +1242,20 @@ if terrain_adapter_patch.count("drop(append);") != 2:
 if ".and_then(|count| count.checked_add(2))" not in android_build_patch:
     raise SystemExit("FAIL: Rust staging budget must include the two-word terrain partition header")
 frame_distance = "let frame_section_distance = gles2_fog_culled_section_distance("
-solid_frame_draw = "self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, true, false)?;"
-translucent_frame_draw = "self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, false, true)?;"
 frame_distance_at = android_build_patch.find(frame_distance)
-solid_frame_draw_at = android_build_patch.find(solid_frame_draw)
-translucent_frame_draw_at = android_build_patch.find(translucent_frame_draw)
-if not (0 <= frame_distance_at < solid_frame_draw_at < translucent_frame_draw_at):
-    raise SystemExit("FAIL: Rust frame path must calculate one fog/detail-cull distance and pass it to solid then translucent draws")
+barrier_distance_at = android_build_patch.find("max_section_distance: frame_section_distance,", frame_distance_at)
+submit_call_at = android_build_patch.find("let submit_code = unsafe {", frame_distance_at)
+native_prefix_at = android_build_patch.find("pavo_gles2_submit_frame_prefix_v1(", submit_call_at)
+opaque_barrier_at = android_build_patch.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
+barrier_body = android_build_patch[opaque_barrier_at:android_build_patch.find("\n#[cfg(test)]", opaque_barrier_at)]
+solid_frame_draw = re.search(r"context\.max_section_distance,\s*context\.chunk_fade_ms,\s*true,\s*false,", barrier_body)
+translucent_frame_draw = re.search(r"context\.max_section_distance,\s*context\.chunk_fade_ms,\s*false,\s*true,", barrier_body)
+outline_debug_terrain = barrier_body.find("4 => {")
+if not (0 <= frame_distance_at < barrier_distance_at < submit_call_at < native_prefix_at and
+        0 <= opaque_barrier_at and solid_frame_draw and translucent_frame_draw and
+        outline_debug_terrain >= 0 and solid_frame_draw.start() < outline_debug_terrain < translucent_frame_draw.start() and
+        "barrier(4u)" in prefix_header and "draw_pass(7u)" in prefix_header):
+    raise SystemExit("FAIL: Rust frame path must calculate one fog/detail-cull distance and preserve solid-before-translucent terrain callbacks")
 for item in [
     "first_count_pairs[0] != UINT32_MAX",
     "const bool allow_partition = first_count_pairs[1] == 1u",

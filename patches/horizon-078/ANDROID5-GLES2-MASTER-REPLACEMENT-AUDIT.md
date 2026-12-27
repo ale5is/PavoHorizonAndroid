@@ -3359,23 +3359,23 @@ normal Overworld/Nether/End frames, common entities or the HUD.
 
 | Feature | First-playable scope | Current source/renderer status | Required closure evidence |
 |---|---|---|---|
-| Solid terrain | Required | Native terrain path and Game-side Frame upload/dispatch are generated; the final Loading→Game Runtime handoff remains deferred | Camera movement, chunk boundaries, all six face directions, distance/fog and resize fixtures |
+| Solid terrain | Required | Native terrain path and Game-side Frame upload/dispatch are connected; the Loading-owned EGL Runtime is prepared and transferred exactly once into `Game.native_backend`. Visual/device parity remains unverified | Camera movement, chunk boundaries, all six face directions, distance/fog and resize fixtures |
 | Cutout terrain (leaves/plants) | Required | Opaque/cutout shader semantics, LOD cutout partition and native pass dispatch are connected; full visual/device parity remains unverified | Alpha threshold, mip/gutter, foliage and transparent-texel fixture |
 | Translucent terrain (water/glass/ice) | Required | Native alpha-blend/depth-write pass and global back-to-front ordering are connected for near sections and far LOD tiles; full material/device parity remains unverified | Water/glass overlap, depth-write, sort order and adjacent chunk fixture |
-| Overworld sky/sunrise/fog | Required | Basic native sky/background and fog-state path exists; full day/night, sunrise and fog parity remains incomplete | Day/night, sunrise, sky blocked, fog start/end, far depth and camera-height fixtures |
-| Nether and End transitions | Required | Dimension flags/sky/portal passes not complete | Enter/exit each dimension, sky/fog, portal sprite, respawn and context-loss fixtures |
+| Overworld sky/sunrise/fog | Required | Native daytime sky/sun/moon, night stars/dark disc and fog-state paths are connected; sunrise and full day/night/fog parity remain incomplete | Day/night, sunrise, sky blocked, fog start/end, far depth and camera-height fixtures |
+| Nether and End transitions | Required | Dimension flags, Nether lighting inputs and End sky/flash data reach the native path; complete dimension transitions, End portal sprite animation and respawn parity remain incomplete | Enter/exit each dimension, sky/fog, portal sprite, respawn and context-loss fixtures |
 | Ordinary entities/mobs/players | Required | Common native entity material subset and 44-byte source-to-60-byte CPU converter are connected; full ten-group parity is incomplete | All ten material groups, animation, lighting, culling, overlay, alpha and ordering fixtures |
 | Items, dropped items and first-person hand | Required | Constrained Frame v1 hand pass now draws supported vanilla entity/item-glint overlays with field-55 FOV, bob/view and reversed-Z depth clear; dropped-item and remaining hand/material parity incomplete | Item atlas UV, every hand/arm material, depth, glint phase, alpha and visual reference fixtures |
-| Block entities | Required | CPU metadata inventoried; renderer-owned extraction/draw path incomplete | Chest/sign/furnace and resource-pack texture ownership fixture |
+| Block entities | Required | `Gles2GameBackend` delegates visible-block-entity iteration/revision to the EGL Runtime; `Game::render` feeds standard `BlockEntityRenderer` geometry into the shared entity Frame stream. Texture/material parity is unverified | Chest/sign/furnace and resource-pack texture ownership fixture |
 | Particles | Required | `ParticleEngine` appends camera-facing vertices as `PARTICLES` spans and destroy cracks as `DESTROY`; GLES2 draws particles after translucent terrain and before deferred outlines/clouds/weather. Full particle material parity is still unverified | Sprite sets, alpha/additive/translucent ordering, light/fog, bounded stream and context-loss fixtures |
 | Vanilla rain/snow | Required | Frame v1 fields 42/43 are consumed by the connected GLES2 weather pass; no device/visual validation yet | Rain/snow, exact animation, alpha/depth/fog/light and context-loss fixtures |
 | Clouds and lightning | Required | Compact clouds and bounded SDR lightning pass connected; HDR mark/OIT remain unsupported | Cloud time/color, lightning geometry, f64 camera origin and dimension fixture |
-| HUD crosshair/hotbar/health/armor/food/experience | Required | HUD prototype/adapter covers a subset; complete in-game batch parity unproven | GUI scale, hotbar texture, overlays, scissor, blend and resize screenshots |
+| HUD crosshair/hotbar/health/armor/food/experience | Required | Frame v1 adapter transfers ordered HUD vertices, blend/scissor runs, glyph patches and animated atlas updates to GLES2; complete in-game visual parity and touch-action coverage remain unverified | GUI scale, hotbar texture, overlays, scissor, blend and resize screenshots |
 | Text/chat/tooltips/inventory/screens | Required | Font patch and HUD batch contracts inventoried; full native UI screen coverage incomplete | Unicode glyph patch, chat profile, tooltip, inventory, modal and input fixture |
 | Resource packs (local/server) | Required | Atlas conversion exists; lifecycle/replacement is incomplete; pre-enabled server-pack texture regression remains a known case | Vanilla/no-pack, pre-enabled, post-join enable, replacement, disconnect, dimension and context-loss matrix |
-| Pause/resume/window resize/context loss | Required | EGL owner and generation model exist; Game/Launcher single-owner handoff incomplete | Pause/resume loops, surface replacement, context loss and full resource replay |
-| Launcher/loading screens | Required | Launcher/loading UI patchers create partial GLES2 seams | Cold start, loading progress, failure/retry and Runtime transfer fixture |
-| World border | Required when encountered | Source state/vertex contract documented; native border pass incomplete | Distance, alpha, mip/filter, depth bias and world-border transition fixture |
+| Pause/resume/window resize/context loss | Required | EGL owner/generation model and exactly-once Loading→Game Runtime transfer are connected; context-loss recovery and full resource replay remain incomplete | Pause/resume loops, surface replacement, context loss and full resource replay |
+| Launcher/loading screens | Required | Launcher/loading UI patchers create partial GLES2 seams; Loading-owned Runtime transfer into Game is connected, while full launcher UI and failure/retry coverage remain incomplete | Cold start, loading progress, failure/retry and Runtime transfer fixture |
+| World border | Required when encountered | Native GLES2 world-border draw pass is connected; device/visual parity and transition behavior remain unverified | Distance, alpha, mip/filter, depth bias and world-border transition fixture |
 | Shader packs / arbitrary GLSL or WGSL pack stages | Excluded initially | Explicitly unsupported | Typed rejection before clear; no silent fallback |
 | HDR / OIT / TAA / frame generation / arbitrary post chain | Excluded initially | Explicitly unsupported | Typed capability rejection and no optional target allocation |
 | Water reflection / shadow-map shader-pack passes | Excluded initially | Explicitly unsupported | Typed rejection before allocation |
@@ -5766,8 +5766,11 @@ is not equivalent.
 - use the real Game `HudBatch` and `HudAtlas`, not only Loading's HUD;
 - preserve glyph patch rectangles, RGBA bytes, clipping, blend/scissor runs,
   GUI scale, safe area, portal fill and text shader fallback;
-- resolve `inline_profiles` on the CPU before Frame encoding (currently
-  rejected); never drop them from the packet;
+- resolve `inline_profiles` on the CPU before Frame encoding; the live
+  `Game::hud` path calls `resolve_inline_profiles` before returning the batch,
+  and the GLES2 HUD adapter treats the remaining list as CPU-only metadata
+  while preserving the generated vertices/glyph patches. Its regression
+  fixture verifies that a nonempty profile list is accepted by `rebind_frame_v1`;
 - drive sprite animation from Horizon's `Frame::ticks` and exact
   `SpriteAnimation::blend(tick)` output; commit previous animation state
   only after the texture upload succeeds;
@@ -5873,10 +5876,13 @@ patchers and fixtures. A specification, ABI reader or source checker is not
 the implementation.
 
 **Gameplay migration status:** not complete. The native C++ renderer and
-shader checks pass, but the Rust Horizon cdylib ARMv7/API-22 link, full
-Frame submit/pass graph, single-owner Game integration and physical device
-acceptance have not passed. Keep the Loading → Game guard. Do not build or
-publish a playable APK as part of this audit.
+shader checks pass. The Rust Horizon cdylib now links for ARMv7/API-22 and a
+public Android 5 APK passes manifest, native-library, signature, release-content
+and Android lint checks. The source-level single-owner Loading → Game handoff
+also passes. Gameplay is still not complete: the full Frame submit/pass graph,
+all vanilla material/resource/input behavior and physical Philips QM152E /
+Mali-450 acceptance have not passed. Keep the Loading → Game readiness guard
+closed; the verified APK is a build artifact, not a playable-game claim.
 
 
 

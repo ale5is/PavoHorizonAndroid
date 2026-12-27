@@ -21,8 +21,7 @@ with tempfile.TemporaryDirectory(prefix="pavo-frame-v1-hud-") as temporary:
     )
     runtime.write_text(
         "        let native_frame_fields = self.renderer.validate_frame_v1(packet.descriptor(), generation)?;\n"
-        "        self.renderer.ensure_hud_initialized(hud)?;\n"
-        "        self.draw_hud(generation, hud, framebuffer_size)?;\n",
+        "        self.renderer.ensure_hud_initialized(hud)?;\n",
         encoding="utf-8",
     )
 
@@ -51,7 +50,10 @@ with tempfile.TemporaryDirectory(prefix="pavo-frame-v1-hud-") as temporary:
     assert "self.renderer.ensure_hud_initialized(&frame_hud)?;" in first_runtime
     assert "self.renderer.upload_hud_patches(&frame_hud)?;" in first_runtime
     assert "frame_hud.patches.clear();" in first_runtime
-    assert "self.draw_hud(generation, &frame_hud, framebuffer_size)?;" in first_runtime
+    assert "self.draw_hud(generation, &frame_hud, framebuffer_size)?;" not in first_runtime
+    native_frame_patcher = (repo / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
+    assert "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;" in native_frame_patcher
+    assert "context.egl.present()" in native_frame_patcher
     assert "frame.hud.blur_at" not in first_runtime
     assert "frame_hud_batch.blur_at != 0" in first_runtime
     adapter = (repo / "patches/horizon-078/gles2-hud-adapter.py").read_text(encoding="utf-8")
@@ -65,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="pavo-frame-v1-hud-") as temporary:
     assert first_runtime.count("validate_frame_v1_hud_payload(hud_field, &frame_hud)?;") == 1
     assert "validate_frame_v1_hud_payload(hud_field, hud)?;" not in first_runtime
     assert first_runtime.index("decode_frame_v1_hud_batch(hud_field)?;") < first_runtime.index("rebind_frame_v1(frame_hud_batch, frame_hud)?;") < first_runtime.index("validate_frame_v1_hud_payload(hud_field, &frame_hud)?;")
-    assert first_runtime.index("self.renderer.ensure_hud_initialized(&frame_hud)?;") < first_runtime.index("self.renderer.upload_hud_patches(&frame_hud)?;") < first_runtime.index("frame_hud.patches.clear();") < first_runtime.index("self.draw_hud(generation, &frame_hud, framebuffer_size)?;")
+    assert first_runtime.index("self.renderer.ensure_hud_initialized(&frame_hud)?;") < first_runtime.index("self.renderer.upload_hud_patches(&frame_hud)?;") < first_runtime.index("frame_hud.patches.clear();")
 
     apply()
     assert native.read_text(encoding="utf-8") == first_native

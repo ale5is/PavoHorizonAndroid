@@ -35,6 +35,24 @@ typedef struct PavoGles2FrameFieldViewV1 {
     const std::uint8_t* data; // Borrowed from the Frame packet; valid only while it remains alive.
 } PavoGles2FrameFieldViewV1;
 
+typedef std::int32_t (*PavoGles2FrameBarrierCallbackV1)(void* user_data, std::uint32_t event_id);
+
+enum PavoGles2FrameBarrierEventV1 : std::uint32_t {
+    PAVO_FRAME_BARRIER_OPAQUE_TERRAIN = 1u,
+    PAVO_FRAME_BARRIER_NIGHT_STARS = 2u,
+    PAVO_FRAME_BARRIER_DARK_DISC = 3u,
+    PAVO_FRAME_BARRIER_POST_ADDITIVE_TERRAIN = 4u,
+    PAVO_FRAME_BARRIER_DEFERRED_OUTLINE = 5u,
+    PAVO_FRAME_BARRIER_CLOUDS = 6u,
+    PAVO_FRAME_BARRIER_WEATHER = 7u,
+    PAVO_FRAME_BARRIER_WORLD_BORDER = 8u,
+    PAVO_FRAME_BARRIER_POST_HAND_OUTLINE = 9u,
+    PAVO_FRAME_BARRIER_SCREEN_EFFECTS = 10u,
+    PAVO_FRAME_BARRIER_CROSSHAIR = 11u,
+    PAVO_FRAME_BARRIER_HUD = 12u,
+    PAVO_FRAME_BARRIER_PRESENT = 13u,
+};
+
 enum PavoGles2FrameEntityPassV1 : std::uint32_t {
     PAVO_FRAME_ENTITY_PASS_DEFAULT = 0u,
     PAVO_FRAME_ENTITY_PASS_TEXT = 1u,
@@ -81,6 +99,45 @@ int pavo_gles2_draw_frame_entity_pass_v1(
     float glint_alpha, float glint_ticks, int nether_lighting,
     const float end_portal_sprites[8], float shader_game_time,
     const float crumbling_sprite_size[2]);
+// Consumes field 48 directly from the borrowed Frame table. Bolt geometry is
+// generated into the existing bounded native scratch and drawn synchronously.
+int pavo_gles2_draw_frame_lightning_v1(
+    PavoGles2Handle* handle,
+    const PavoGles2FrameFieldViewV1* fields,
+    std::uint32_t field_count,
+    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
+    std::uint64_t frame_id,
+    std::uint32_t window_generation,
+    const double frame_camera[3],
+    const float mvp[16], const float camera_position[3],
+    const float fog_color[4], const float fog_range[4],
+    float glint_alpha, float glint_ticks, int nether_lighting);
+// Partial synchronous Frame v1 prefix only: Celestial -> Rust NIGHT_STARS,
+// DARK_DISC and OPAQUE_TERRAIN barriers -> Default/Text/TranslucentItem/
+// CrumblingOpaque/Shadow/WaterMask -> Lightning/EnergySwirl/Additive ->
+// Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
+// deferred outline barrier -> CrumblingTranslucent -> cloud/weather/border
+// barriers -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
+// field-54 draw using hand_mvp) -> glowing outline -> screen effects ->
+// crosshair -> HUD -> EGL present. All callbacks are synchronous.
+// The callback is invoked synchronously on the EGL owner thread and is never
+// retained. Hand may clear depth only; color clear/frame prelude stay outside.
+int pavo_gles2_submit_frame_prefix_v1(
+    PavoGles2Handle* handle,
+    const PavoGles2FrameFieldViewV1* fields,
+    std::uint32_t field_count,
+    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
+    std::uint64_t frame_id,
+    std::uint32_t window_generation,
+    int draw_celestial,
+    const double frame_camera[3],
+    const float mvp[16], const float hand_mvp[16], const float camera_position[3],
+    const float fog_color[4], const float fog_range[4],
+    float glint_alpha, float glint_ticks, int nether_lighting,
+    const float end_portal_sprites[8], float shader_game_time,
+    const float crumbling_sprite_size[2],
+    PavoGles2FrameBarrierCallbackV1 callback, void* user_data,
+    std::uint32_t* failed_stage);
 int pavo_gles2_prepare_frame_crumbling_atlas_v1(
     PavoGles2Handle* handle,
     const PavoGles2FrameFieldViewV1* fields,
@@ -182,7 +239,6 @@ int pavo_gles2_draw_crumbling_batch(
 int pavo_gles2_prepare_crumbling_atlas(
     PavoGles2Handle* handle, const PavoGles2EntityVertex* vertices, std::size_t vertex_count,
     const float sprite_size[2]);
-int pavo_gles2_clear_depth_for_hand(PavoGles2Handle* handle);
 // Weather samples the real shared HudAtlas uploaded by pavo_gles2_hud_initialize,
 // plus the terrain renderer's existing 16x16 lightmap.
 int pavo_gles2_prepare_weather(PavoGles2Handle* handle,

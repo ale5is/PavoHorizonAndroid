@@ -108,21 +108,26 @@ def main() -> None:
         assert native_text.count("mod frame_v1_screen_quad_decoder_tests {") == 1
         assert "!frame.screen.is_empty()" not in runtime_text
         assert "frame.menu_blur.is_some_and(|radius| radius > 0.0)" in runtime_text
+        assert "frame.menu_blur_cache" in runtime_text
         assert "frame.menu_blur.is_some()" not in runtime_text
         assert "Some(\"post-processing or menu blur\")" in runtime_text
         assert "decode_frame_v1_screen_quads(native_frame_fields.field(56)?)?;" in runtime_text
         assert runtime_text.index("ensure_hud_initialized(&frame_hud)") < runtime_text.index(
             "ensure_screen_quads_supported"
         ) < runtime_text.index("self.begin_frame(generation, frame_clear)")
-        assert runtime_text.index("draw_screen_quads(&frame_screen_quads") < runtime_text.index(
-            "gfx.rs opens a separate depth-cleared"
-        )
+        assert "self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;" not in runtime_text
+        assert "frame_screen_quads" in runtime_text
+        # The native ordered Frame-body patcher consumes this decoded slice at
+        # barrier event 10, after Hand and before the crosshair/HUD/present tail.
         # Android's stationary-overlay path uses Some(0.0) even with blur
         # disabled. Only a positive radius requests the unsupported blur pass.
         rejects_menu_blur = lambda radius: radius is not None and radius > 0.0
+        rejects_menu_blur_frame = lambda radius, cached: rejects_menu_blur(radius) or cached
         assert not rejects_menu_blur(None)
         assert not rejects_menu_blur(0.0)
         assert rejects_menu_blur(4.0)
+        assert rejects_menu_blur_frame(0.0, True), "cached menu blur must remain unsupported even at zero radius"
+        assert not rejects_menu_blur_frame(0.0, False), "zero-radius stationary overlay without cache remains supported"
 
     # Partial-state regression: a previously generated decoder with no tests
     # must gain only the test module, never a second decoder definition.
@@ -160,6 +165,7 @@ def main() -> None:
         upgraded = runtime.read_bytes()
         upgraded_text = runtime.read_text(encoding="utf-8")
         assert "frame.menu_blur.is_some_and(|radius| radius > 0.0)" in upgraded_text
+        assert "frame.menu_blur_cache" in upgraded_text
         assert "frame.menu_blur.is_some()" not in upgraded_text
         second = subprocess.run(command, capture_output=True, text=True, check=False)
         assert second.returncode == 0, second.stderr

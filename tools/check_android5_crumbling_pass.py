@@ -14,6 +14,7 @@ HEADER = (NATIVE / "gles2_terrain_renderer.h").read_text(encoding="utf-8")
 BRIDGE = (NATIVE / "horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
 BRIDGE_HEADER = (NATIVE / "horizon_gles2_bridge.h").read_text(encoding="utf-8")
 FRAME_HEADER = (NATIVE / "horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
+PREFIX_HEADER = (NATIVE / "gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
 WGSL = (UPSTREAM / "crates/horizon-client-render/src/entity.wgsl").read_text(encoding="utf-8")
 BREAKING = (UPSTREAM / "crates/horizon-client-render/src/breaking.rs").read_text(encoding="utf-8")
 GFX = (UPSTREAM / "crates/horizon-client-render/src/gfx.rs").read_text(encoding="utf-8")
@@ -47,8 +48,9 @@ require(GFX, "slope_scale: 1.0,", "vanilla crumbling slope depth bias")
 
 # Frame v1 field 62 and entity field 39 remain the only inputs; no ABI extension.
 require(BUILD, "decode_frame_v1_atlas_rects::<4>(native_frame_fields.field(62)?, 62)", "Frame field 62 decode")
-require(BUILD, "NativeFrameEntityPassV1::CrumblingOpaque", "opaque crumbling native material pass")
-require(BUILD, "NativeFrameEntityPassV1::CrumblingTranslucent", "translucent crumbling native material pass")
+require(BUILD, "pub(crate) enum NativeFrameEntityPassV1", "native Frame v1 entity material pass enum")
+require(BUILD, "CrumblingOpaque = 3,", "opaque crumbling native material pass ID")
+require(BUILD, "CrumblingTranslucent = 8,", "translucent crumbling native material pass ID")
 require(BUILD, "pub(crate) fn crumbling_sprite_supported", "field 62 sprite rectangle validation")
 require(BUILD, "pub(crate) fn crumbling_layers_supported", "per-quad stage-origin validation")
 require(FRAME_HEADER, "const bool crumbling = overlay == 11u || overlay == 12u;", "native destroy-stage overlay classification")
@@ -191,23 +193,87 @@ ordered(BUILD, (
     "let framebuffer_size = self.begin_frame(generation, frame_clear)?;",
 ), "HUD atlas initialization, crumbling sprite pre-copy and frame clear")
 
-# Vanilla ordering is intentionally split across the opaque and translucent phases.
-ordered(BUILD, (
-    "NativeFrameEntityPassV1::Default",
-    "NativeFrameEntityPassV1::Text",
-    "NativeFrameEntityPassV1::TranslucentItem",
-    "NativeFrameEntityPassV1::CrumblingOpaque",
-    "NativeFrameEntityPassV1::Shadow",
-    "NativeFrameEntityPassV1::WaterMask",
-), "opaque crumbling before shadow and water-mask batches")
-ordered(BUILD, (
-    "self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, false, true)?;",
-    "NativeFrameEntityPassV1::TranslucentParticle",
-    "if frame_outline_after_terrain && !outline_primary.is_empty()",
-    "NativeFrameEntityPassV1::CrumblingTranslucent",
-    "if let Some((uniform, white_uv)) = cloud_draw",
-    "if !self.weather_scratch.is_empty()",
-), "translucent crumbling after translucent terrain/outlines and before weather")
+# The opaque stage is now submitted synchronously by the native prefix helper:
+# draw pass 3 is CrumblingOpaque, between TranslucentItem and Shadow.
+ordered(PREFIX_HEADER, (
+    "if (!draw_pass(2u)) return fail(FrameSubmitPrefixStageV1::TranslucentItem);",
+    "if (!draw_pass(3u)) return fail(FrameSubmitPrefixStageV1::CrumblingOpaque);",
+    "if (!draw_pass(4u)) return fail(FrameSubmitPrefixStageV1::Shadow);",
+    "if (!draw_pass(5u)) return fail(FrameSubmitPrefixStageV1::WaterMask);",
+    "if (!draw_pass(9u)) return fail(FrameSubmitPrefixStageV1::Additive);",
+    "if (!barrier(4u)) return fail(FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier);",
+    "if (!draw_pass(7u)) return fail(FrameSubmitPrefixStageV1::TranslucentParticle);",
+    "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
+    "if (!draw_pass(8u)) return fail(FrameSubmitPrefixStageV1::CrumblingTranslucent);",
+    "if (!barrier(6u)) return fail(FrameSubmitPrefixStageV1::CloudsBarrier);",
+    "if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);",
+    "if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);",
+    "if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);",
+), "opaque crumbling prefix stage order")
+require(PREFIX_HEADER, "CrumblingOpaque = 9u", "native prefix failure-stage identity")
+require(PREFIX_HEADER, "PostAdditiveTerrainBarrier = 15u", "post-Additive Rust barrier failure-stage identity")
+require(PREFIX_HEADER, "TranslucentParticle = 16u", "native translucent-particle failure-stage identity")
+for marker in (
+    "DeferredOutlineBarrier = 17u", "CrumblingTranslucent = 18u", "CloudsBarrier = 19u",
+    "WeatherBarrier = 20u", "BorderBarrier = 21u", "SeeThrough = 22u",
+):
+    require(PREFIX_HEADER, marker, "post-translucent Frame prefix stage identity")
+require(BUILD, "pavo_gles2_submit_frame_prefix_v1(", "Runtime submits opaque crumbling through the native prefix")
+require(BUILD, "9 => \"CrumblingOpaque entity pass\"", "opaque crumbling prefix failure reporting")
+require(BUILD, "15 => \"post-Additive early-outline/debug/translucent-terrain Rust barrier\"", "post-Additive barrier failure reporting")
+require(BUILD, "16 => \"TranslucentParticle entity pass\"", "translucent-particle failure reporting")
+callback_start = BUILD.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
+callback_end = BUILD.find("#[cfg(test)]", callback_start)
+if callback_start < 0 or callback_end < 0:
+    raise SystemExit("FAIL: synchronous post-Additive Rust callback is missing")
+callback = BUILD[callback_start:callback_end]
+post_additive_start = callback.find("4 => {")
+post_additive_end = callback.find("_ => Err", post_additive_start)
+if post_additive_start < 0 or post_additive_end < 0:
+    raise SystemExit("FAIL: post-Additive callback arm is missing")
+post_additive = callback[post_additive_start:post_additive_end]
+ordered(post_additive, (
+    "4 => {",
+    "if !context.outline_after_terrain && !context.outline_primary.is_empty()",
+    "context.debug_lines,",
+    "context.debug_lines_on_top,",
+    "Runtime::draw_sections_parts(",
+    "false,\n                    true,",
+), "early outline/debug/translucent terrain callback order")
+runtime_start = BUILD.find("let submit_code = unsafe {")
+runtime_tail = BUILD[runtime_start:]
+ordered(callback, ("5 => {", "6 => {", "7 => {", "8 => {"), "deferred outline/cloud/weather/border callback order")
+for marker in (
+    "context.outline_after_terrain && !context.outline_primary.is_empty()",
+    "cloud_vbo.draw_if_ready(", "context.renderer.draw_weather(",
+    "context.renderer.draw_border(",
+):
+    require(callback, marker, "post-translucent Rust callback implementation")
+require(BUILD, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
+ordered(runtime_tail, (
+    "if submit_code != 1 {", "17 => \"deferred outline Rust barrier\"",
+    "18 => \"CrumblingTranslucent entity pass\"", "19 => \"clouds Rust barrier\"",
+    "20 => \"weather Rust barrier\"", "21 => \"world-border Rust barrier\"",
+    "22 => \"SeeThrough entity pass\"", "23 => \"first-person Hand depth clear/entity pass\"",
+), "post-translucent native prefix failure reporting")
+prefix_test = (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp").read_text(encoding="utf-8")
+for marker in (
+    "304u,       // synchronous post-Additive early-outline/debug/translucent-terrain callback",
+    "207u,       // native TranslucentParticle after the callback",
+    "FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier",
+    "FrameSubmitPrefixStageV1::TranslucentParticle",
+    "FrameSubmitPrefixStageV1::DeferredOutlineBarrier",
+    "FrameSubmitPrefixStageV1::CrumblingTranslucent",
+    "FrameSubmitPrefixStageV1::CloudsBarrier",
+    "FrameSubmitPrefixStageV1::WeatherBarrier",
+    "FrameSubmitPrefixStageV1::BorderBarrier",
+    "FrameSubmitPrefixStageV1::SeeThrough",
+    "FrameSubmitPrefixStageV1::Hand",
+    "213u,       // native Hand depth clear and field-54 draw",
+    "test_empty_and_mixed_hand_clear_draw_order()",
+    "test_hand_depth_clear_uses_full_surface_and_restores_state_after_errors()",
+):
+    require(prefix_test, marker, "native prefix ordering/fail-stop regression")
 
 if "matches!(vertex.layer & 0xffff, 9..=12)" in BUILD:
     raise SystemExit("FAIL: preflight still rejects the newly implemented crumbling overlays")

@@ -77,6 +77,24 @@ with tempfile.TemporaryDirectory(prefix="android5-lod-cutout-") as temporary:
     native_cpp = native_cpp.replace(final_retiring_state, previous_retiring_state, 1)
     native_cpp_path.write_text(native_cpp, encoding="utf-8")
 
+    # The active Game adapter splits opaque terrain drawing into a separate
+    # callback, so Runtime::draw_sections no longer owns the old retiring-LOD
+    # byte-accounting block. Recreate the pre-cutout state by removing only the
+    # fading-section expiry call; the patcher must restore it at the owner-thread
+    # context-current boundary before any terrain draw work.
+    runtime_path = fixture / relative[0]
+    runtime = runtime_path.read_text(encoding="utf-8")
+    draw_start = runtime.find("    pub(crate) fn draw_sections(")
+    draw_end = runtime.find("\n    pub(crate) fn draw_hud(", draw_start)
+    expiry_call = "        self.expire_fading_sections()?;\n"
+    if draw_start < 0 or draw_end < 0:
+        raise SystemExit("Runtime fixture must expose the Game-owned draw_sections method")
+    draw_body = runtime[draw_start:draw_end]
+    if draw_body.count(expiry_call) != 1:
+        raise SystemExit("Runtime fixture must contain one existing fading-section expiry call")
+    runtime = runtime[:draw_start] + draw_body.replace(expiry_call, "", 1) + runtime[draw_end:]
+    runtime_path.write_text(runtime, encoding="utf-8")
+
     for _ in range(2):
         if _ == 0:
             subprocess.run([sys.executable, str(patcher), str(fixture)], check=True)
@@ -85,6 +103,17 @@ with tempfile.TemporaryDirectory(prefix="android5-lod-cutout-") as temporary:
             if final_near_fade not in patched_native_cpp or final_retiring_state not in patched_native_cpp:
                 raise SystemExit("LOD patcher did not restore near-section fade-in and retirement reset")
             runtime = (fixture / relative[0]).read_text(encoding="utf-8")
+            draw_start = runtime.find("    pub(crate) fn draw_sections(")
+            draw_end = runtime.find("\n    pub(crate) fn draw_hud(", draw_start)
+            if draw_start < 0 or draw_end < 0:
+                raise SystemExit("Could not isolate Runtime::draw_sections after cutout migration")
+            draw_body = runtime[draw_start:draw_end]
+            if draw_body.count("self.expire_fading_sections()?;") != 1:
+                raise SystemExit("Cutout migration must expire fading sections exactly once in Runtime::draw_sections")
+            if draw_body.index("self.ensure_context_current()?;") > draw_body.index("self.expire_fading_sections()?;"):
+                raise SystemExit("Fading-section expiry must run after EGL context validation")
+            if draw_body.index("self.expire_fading_sections()?;") > draw_body.index("Self::draw_sections_parts("):
+                raise SystemExit("Fading-section expiry must run before the shared native terrain draw parts")
             remove_start = runtime.find("    pub(crate) fn remove_column(")
             clear_start = runtime.find("    pub(crate) fn clear_sections(", remove_start)
             if remove_start < 0 or clear_start <= remove_start:

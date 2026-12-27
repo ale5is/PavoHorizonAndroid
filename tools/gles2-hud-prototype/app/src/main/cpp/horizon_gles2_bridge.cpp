@@ -4,6 +4,8 @@
 #include "gles2_hud_renderer.h"
 #include "gles2-line-renderer.h"
 #include "gles2_weather_renderer.h"
+#include "gles2_frame_submit_prefix.h"
+#include "gles2_frame_v1_lightning.h"
 
 #include <GLES2/gl2.h>
 #include <algorithm>
@@ -96,6 +98,35 @@ extern "C" int pavo_gles2_frame_v1_read_fields(
         if (error_field_id) *error_field_id = validation.field_id;
         set_error(handle, "Frame v1 descriptor validation failed");
         return static_cast<int>(validation.error);
+    }
+
+    // Field 48's bolt cap and camera-relative float range are native pre-clear
+    // constraints. Validate the borrowed nested arena while the Frame is bound;
+    // the draw path repeats the identity check before consuming the same bytes.
+    const std::uint8_t* lightning_arena = nullptr;
+    std::uint32_t lightning_arena_bytes = 0u;
+    std::array<double, 3> frame_camera{};
+    FrameV1LightningView lightning_view{};
+    const bool lightning_field_read =
+        view.read_composite(FrameFieldId::Lightning, kFrameV1LightningValueType,
+                            &lightning_arena, &lightning_arena_bytes) &&
+        view.read_scalar_typed(FrameFieldId::Camera, 12u, &frame_camera);
+    const auto lightning_decode = lightning_field_read
+        ? read_frame_v1_lightning(lightning_arena, lightning_arena_bytes, &lightning_view)
+        : FrameV1LightningError::InvalidArena;
+    const auto lightning_camera = lightning_decode == FrameV1LightningError::None
+        ? validate_frame_v1_lightning_camera(lightning_view, frame_camera.data())
+        : lightning_decode;
+    if (lightning_camera != FrameV1LightningError::None) {
+        if (error_field_id) *error_field_id = 48u;
+        if (lightning_camera == FrameV1LightningError::CameraRange ||
+            lightning_camera == FrameV1LightningError::NonFinite ||
+            lightning_camera == FrameV1LightningError::InvalidUv) {
+            set_error(handle, "Frame v1 lightning field 48 contains non-finite, invalid-UV, or out-of-range camera data");
+            return static_cast<int>(FrameError::NonFinite);
+        }
+        set_error(handle, "Frame v1 lightning field 48 has an invalid nested arena or exceeds the 32-bolt limit");
+        return static_cast<int>(FrameError::InvalidCount);
     }
 
     // Reuse the exact FrameView binding above: scanning the potentially large
@@ -371,6 +402,253 @@ extern "C" int pavo_gles2_draw_frame_entity_pass_v1(
     }
     if (!flush()) {
         set_error(handle, handle->renderer.last_error());
+        return 0;
+    }
+    handle->error.clear();
+    return 1;
+}
+
+extern "C" int pavo_gles2_draw_frame_lightning_v1(
+    PavoGles2Handle* handle,
+    const PavoGles2FrameFieldViewV1* fields,
+    std::uint32_t field_count,
+    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
+    std::uint64_t frame_id,
+    std::uint32_t window_generation,
+    const double frame_camera[3],
+    const float mvp[16], const float camera_position[3],
+    const float fog_color[4], const float fog_range[4],
+    float glint_alpha, float glint_ticks, int nether_lighting) {
+    using namespace pavo::gles2::abi_v1;
+    if (!handle) return 0;
+    if (!handle->initialized || !fields || field_count != kFieldCount || !descriptor ||
+        !frame_camera || !mvp || !camera_position || !fog_color || !fog_range) {
+        handle->frame_entity_context_cache.invalidate();
+        set_error(handle, "Frame v1 lightning requires an initialized renderer, borrowed 71-field table and finite frame uniforms");
+        return 0;
+    }
+    if (!handle->frame_entity_context_cache.get(
+            descriptor, frame_id, window_generation, fields, field_count)) {
+        handle->frame_entity_context_cache.invalidate();
+        set_error(handle, "Frame v1 lightning does not match the successful descriptor/frame/generation preflight");
+        return 0;
+    }
+    const auto fail_frame_lightning = [handle](const char* message) {
+        handle->frame_entity_context_cache.invalidate();
+        set_error(handle, message);
+        return 0;
+    };
+
+    const auto& field = fields[kFrameV1LightningFieldId - 1u];
+    if (field.field_id != kFrameV1LightningFieldId ||
+        field.value_type != kFrameV1LightningValueType ||
+        field.element_type != kFrameV1LightningValueType ||
+        field.element_stride != kFrameV1LightningElementStride || field.element_count != 1u ||
+        field.payload_bytes < 16u || field.payload_bytes > kMaxFieldBytes || !field.data) {
+        return fail_frame_lightning("Frame v1 lightning received a malformed borrowed field-48 descriptor");
+    }
+    FrameV1LightningView lightning{};
+    const auto decoded = read_frame_v1_lightning(field.data, field.payload_bytes, &lightning);
+    if (decoded != FrameV1LightningError::None) {
+        return fail_frame_lightning("Frame v1 lightning field 48 failed native nested-span, UV or 32-bolt validation");
+    }
+    const auto camera_check = validate_frame_v1_lightning_camera(lightning, frame_camera);
+    if (camera_check != FrameV1LightningError::None) {
+        return fail_frame_lightning("Frame v1 lightning camera-relative coordinates exceed the finite GLES2 range");
+    }
+    if (lightning.bolt_count == 0u) {
+        handle->error.clear();
+        return 1;
+    }
+
+    const auto atlas_width = handle->hud_renderer.shared_entity_atlas_width();
+    const auto atlas_height = handle->hud_renderer.shared_entity_atlas_height();
+    const auto atlas_texture = handle->hud_renderer.shared_entity_atlas_texture();
+    const auto item_glint = handle->hud_renderer.glint_texture();
+    const auto armor_glint = handle->hud_renderer.glint_armor_texture();
+    if (!atlas_texture || atlas_width <= 0 || atlas_height <= 0 || !item_glint || !armor_glint) {
+        return fail_frame_lightning("Frame v1 lightning requires the initialized shared entity atlas and glint textures");
+    }
+
+    // Twelve bolts fit in the existing 16,380-vertex reusable scratch. Batch
+    // them without allocating a second stream; 13 bolts would exceed capacity.
+    constexpr std::size_t kLightningBatchCapacity =
+        PavoGles2Handle::kFrameEntityScratchVertices;
+    static_assert(kLightningBatchCapacity / kFrameV1LightningVerticesPerBolt == 12u);
+    static_assert(kLightningBatchCapacity % 6u == 0u);
+    std::size_t staged_vertices = 0u;
+    const auto flush = [&]() {
+        if (staged_vertices == 0u) return true;
+        const bool drawn = handle->renderer.draw_entity_batch(
+            handle->frame_entity_scratch.data(), staged_vertices,
+            mvp, camera_position, fog_color, fog_range,
+            atlas_texture, atlas_width, atlas_height, item_glint, armor_glint,
+            glint_alpha, glint_ticks,
+            true, false, false, false, false, false, nether_lighting != 0,
+            false, false, false, nullptr, nullptr, 0.0f);
+        staged_vertices = 0u;
+        return drawn;
+    };
+    for (std::uint32_t bolt = 0u; bolt < lightning.bolt_count; ++bolt) {
+        if (staged_vertices + kFrameV1LightningVerticesPerBolt > kLightningBatchCapacity) {
+            if (!flush()) return fail_frame_lightning(handle->renderer.last_error());
+        }
+        std::size_t vertex_count = 0u;
+        const auto generated = build_frame_v1_lightning_bolt(
+            lightning, bolt, frame_camera,
+            handle->frame_entity_scratch.data() + staged_vertices,
+            kLightningBatchCapacity - staged_vertices, &vertex_count);
+        if (generated != FrameV1LightningError::None ||
+            vertex_count != kFrameV1LightningVerticesPerBolt) {
+            return fail_frame_lightning("Frame v1 lightning native seeded geometry generation failed");
+        }
+        staged_vertices += vertex_count;
+    }
+    if (!flush()) return fail_frame_lightning(handle->renderer.last_error());
+    handle->error.clear();
+    return 1;
+}
+
+extern "C" int pavo_gles2_submit_frame_prefix_v1(
+    PavoGles2Handle* handle,
+    const PavoGles2FrameFieldViewV1* fields,
+    std::uint32_t field_count,
+    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
+    std::uint64_t frame_id,
+    std::uint32_t window_generation,
+    int draw_celestial,
+    const double frame_camera[3],
+    const float mvp[16], const float hand_mvp[16], const float camera_position[3],
+    const float fog_color[4], const float fog_range[4],
+    float glint_alpha, float glint_ticks, int nether_lighting,
+    const float end_portal_sprites[8], float shader_game_time,
+    const float crumbling_sprite_size[2],
+    PavoGles2FrameBarrierCallbackV1 callback, void* user_data,
+    std::uint32_t* failed_stage) {
+    using namespace pavo::gles2::abi_v1;
+    if (failed_stage) *failed_stage = static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::None);
+    if (!handle || !handle->initialized || !fields || field_count != kFieldCount || !descriptor ||
+        !frame_camera || !mvp || !hand_mvp || !camera_position || !fog_color || !fog_range || !end_portal_sprites ||
+        !crumbling_sprite_size || !callback) {
+        if (handle) handle->frame_entity_context_cache.invalidate();
+        set_error(handle, "Frame v1 prefix requires an initialized renderer, validated field table, uniforms and synchronous barrier callback");
+        if (failed_stage) *failed_stage = static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CacheIdentity);
+        return 0;
+    }
+    if (!hand_mvp_is_valid_v1(hand_mvp)) {
+        handle->frame_entity_context_cache.invalidate();
+        set_error(handle, "Frame v1 hand projection matrix contains a non-finite value");
+        if (failed_stage) *failed_stage = static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Hand);
+        return 0;
+    }
+
+    const bool completed = execute_frame_submit_prefix_v1(
+        [&]() {
+            return handle->frame_entity_context_cache.get(
+                descriptor, frame_id, window_generation, fields, field_count) != nullptr;
+        },
+        [&](std::uint32_t pass_id) {
+            if (pass_id == PAVO_FRAME_ENTITY_PASS_CELESTIAL && draw_celestial == 0) return true;
+            if (pass_id == 12u) {
+                return pavo_gles2_draw_frame_lightning_v1(
+                    handle, fields, field_count, descriptor, frame_id, window_generation,
+                    frame_camera, mvp, camera_position, fog_color, fog_range,
+                    glint_alpha, glint_ticks, nether_lighting) == 1;
+            }
+            if (pass_id == 13u) {
+                const auto& hand_field = fields[53u];
+                if (hand_field.field_id != 54u || hand_field.element_stride != 44u ||
+                    hand_field.element_count % 4u != 0u ||
+                    hand_field.payload_bytes != static_cast<std::uint64_t>(hand_field.element_count) * 44u ||
+                    (hand_field.payload_bytes != 0u && !hand_field.data)) {
+                    set_error(handle, "Frame v1 native Hand pass received malformed field 54 metadata");
+                    return false;
+                }
+                // Match WGPU's render3dHud pass: an empty hand has no pass and
+                // therefore does not clear depth. A populated hand clears the
+                // full surface before its GEQUAL/depth-write entity draw. The
+                // cached context carries field-44 dynamic lights, and this draw
+                // receives the same frame fog uniforms as the world entities.
+                return execute_hand_pass_v1(
+                    hand_field.element_count,
+                    [&]() {
+                        if (handle->renderer.clear_depth_for_hand()) return true;
+                        set_error(handle, handle->renderer.last_error());
+                        return false;
+                    },
+                    [&](std::uint32_t hand_quad_count) {
+                        if (hand_quad_count != hand_field.element_count / 4u) return false;
+                        return pavo_gles2_draw_frame_entity_pass_v1(
+                            handle, fields, field_count, descriptor, frame_id, window_generation,
+                            PAVO_FRAME_ENTITY_PASS_HAND, hand_mvp, camera_position, fog_color, fog_range,
+                            glint_alpha, glint_ticks, nether_lighting, end_portal_sprites,
+                            shader_game_time, crumbling_sprite_size) == 1;
+                    });
+            }
+            return pavo_gles2_draw_frame_entity_pass_v1(
+                handle, fields, field_count, descriptor, frame_id, window_generation,
+                pass_id, mvp, camera_position, fog_color, fog_range,
+                glint_alpha, glint_ticks, nether_lighting, end_portal_sprites,
+                shader_game_time, crumbling_sprite_size) == 1;
+        },
+        [&](std::uint32_t event_id) {
+            // The callback is borrowed only for this call. No callback pointer,
+            // user data or Frame pointer is stored on PavoGles2Handle.
+            return callback(user_data, event_id) == 0;
+        },
+        failed_stage);
+
+    if (!completed) {
+        const auto stage = failed_stage ? *failed_stage : 0u;
+        // A prefix failure leaves the back buffer partially written. Invalidate
+        // the frame token as well as the decoded context so no later pass can
+        // accidentally continue this frame using the same cached identity.
+        handle->frame_entity_context_cache.invalidate();
+        if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CacheIdentity)) {
+            set_error(handle, "Frame v1 prefix cache identity mismatch; no entity pass was submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::NightStarsBarrier)) {
+            set_error(handle, "Frame v1 prefix NIGHT_STARS Rust barrier failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::DarkDiscBarrier)) {
+            set_error(handle, "Frame v1 prefix DARK_DISC Rust barrier failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::OpaqueTerrainBarrier)) {
+            set_error(handle, "Frame v1 prefix OPAQUE_TERRAIN Rust barrier failed; later entity passes were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Lightning)) {
+            set_error(handle, "Frame v1 prefix native Lightning field 48 failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::EnergySwirl)) {
+            set_error(handle, "Frame v1 prefix native EnergySwirl pass failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Additive)) {
+            set_error(handle, "Frame v1 prefix native Additive pass failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier)) {
+            set_error(handle, "Frame v1 prefix post-Additive Rust outline/debug/translucent-terrain barrier failed; TranslucentParticle and later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::TranslucentParticle)) {
+            set_error(handle, "Frame v1 prefix native TranslucentParticle pass failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::DeferredOutlineBarrier)) {
+            set_error(handle, "Frame v1 prefix deferred-outline Rust barrier failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrumblingTranslucent)) {
+            set_error(handle, "Frame v1 prefix native CrumblingTranslucent pass failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CloudsBarrier)) {
+            set_error(handle, "Frame v1 prefix clouds Rust barrier failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::WeatherBarrier)) {
+            set_error(handle, "Frame v1 prefix weather Rust barrier failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::BorderBarrier)) {
+            set_error(handle, "Frame v1 prefix world-border Rust barrier failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::SeeThrough)) {
+            set_error(handle, "Frame v1 prefix native SeeThrough pass failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Hand)) {
+            set_error(handle, "Frame v1 prefix native Hand depth clear or field-54 draw failed; later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::PostHandOutlineBarrier)) {
+            set_error(handle, "Frame v1 post-Hand glowing-outline Rust barrier failed; screen effects and later stages were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::ScreenEffectsBarrier)) {
+            set_error(handle, "Frame v1 screen-effects Rust barrier failed; crosshair, HUD and present were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrosshairBarrier)) {
+            set_error(handle, "Frame v1 debug-crosshair Rust barrier failed; HUD and present were not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::HudBarrier)) {
+            set_error(handle, "Frame v1 HUD Rust barrier failed; present was not submitted");
+        } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::PresentBarrier)) {
+            set_error(handle, "Frame v1 EGL present Rust barrier failed; the back buffer was not committed");
+        } else {
+            set_error(handle, "Frame v1 prefix entity pass failed; later stages were not submitted");
+        }
         return 0;
     }
     handle->error.clear();
@@ -992,19 +1270,6 @@ extern "C" int pavo_gles2_prepare_crumbling_atlas(
             handle->hud_renderer.shared_entity_atlas_texture(),
             handle->hud_renderer.shared_entity_atlas_width(),
             handle->hud_renderer.shared_entity_atlas_height(), width, height, vertices, vertex_count)) {
-        set_error(handle, handle->renderer.last_error());
-        return 0;
-    }
-    handle->error.clear();
-    return 1;
-}
-
-extern "C" int pavo_gles2_clear_depth_for_hand(PavoGles2Handle* handle) {
-    if (!handle || !handle->initialized) {
-        set_error(handle, "First-person hand depth clear requires an initialized GLES2 renderer");
-        return 0;
-    }
-    if (!handle->renderer.clear_depth_for_hand()) {
         set_error(handle, handle->renderer.last_error());
         return 0;
     }

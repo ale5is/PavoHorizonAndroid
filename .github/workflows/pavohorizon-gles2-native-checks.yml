@@ -40,6 +40,16 @@ jobs:
           test -x "$sdkmanager"
           "$sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$ANDROID_NDK_VERSION"
 
+      - name: Syntax-check Frame prefix, Hand depth clear and regression for ARMv7 API 22
+        run: |
+          set -euo pipefail
+          toolchain="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64"
+          clangxx="$toolchain/bin/clang++"
+          common=(--target=armv7a-linux-androideabi22 --sysroot="$toolchain/sysroot" -std=c++17 -Wall -Wextra -Werror -pedantic -fsyntax-only -I tools/gles2-hud-prototype/app/src/main/cpp)
+          "$clangxx" "${common[@]}" tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp
+          "$clangxx" "${common[@]}" tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp
+          "$clangxx" "${common[@]}" tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp
+
       - name: Verify Frame v1 ABI metadata against wire schema
         run: python3 tools/check_android5_frame_v1_abi.py
 
@@ -64,6 +74,15 @@ jobs:
             tools/gles2-hud-prototype/app/src/test/cpp/gles2_lightning_batch_test.cpp \
             -o "$RUNNER_TEMP/gles2_lightning_batch_test"
           "$RUNNER_TEMP/gles2_lightning_batch_test"
+
+      - name: Test native Frame v1 field-48 decode and seeded geometry
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I tools/gles2-hud-prototype/app/src/main/cpp \
+            tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_lightning_test.cpp \
+            -o "$RUNNER_TEMP/gles2_frame_v1_lightning_test"
+          "$RUNNER_TEMP/gles2_frame_v1_lightning_test"
 
       - name: Test the native End portal projection, atlas and time contract
         run: |
@@ -129,6 +148,15 @@ jobs:
             tools/gles2-hud-prototype/app/src/test/cpp/horizon_gles2_frame_v1_test.cpp \
             -o "$RUNNER_TEMP/horizon_gles2_frame_v1_test"
           "$RUNNER_TEMP/horizon_gles2_frame_v1_test"
+
+      - name: Test native Frame prefix ordering, Hand clear-state restore and fail-stop
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I tools/gles2-hud-prototype/app/src/main/cpp \
+            tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp \
+            -o "$RUNNER_TEMP/gles2_frame_submit_prefix_test"
+          "$RUNNER_TEMP/gles2_frame_submit_prefix_test"
 
       - name: Test native armor-glint scroll phases
         run: |

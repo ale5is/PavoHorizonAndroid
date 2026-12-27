@@ -145,13 +145,16 @@ native_rs.write_text(native_rs_text, encoding="utf-8")
 rt = runtime.read_text(encoding="utf-8")
 rt = once(rt, "    weather_scratch: Vec<super::gles2_native::Gles2WeatherVertex>,\n", "    weather_scratch: Vec<super::gles2_native::Gles2WeatherVertex>,\n    /// Pinned vanilla star mesh retained on the CPU for EGL context recreation.\n    star_vertices: Vec<[f32; 3]>,\n", "Runtime star CPU cache")
 if "star_vertices: horizon_client_render::gfx::gles2_star_triangles()," not in rt:
-	star_init = "cached_assets: None, glowing_scratch: Vec::new(), lightning_scratch: Vec::new(), weather_scratch: Vec::new(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n"
-	star_init_with_cache = "cached_assets: None, glowing_scratch: Vec::new(), lightning_scratch: Vec::new(), weather_scratch: Vec::new(),\n            star_vertices: horizon_client_render::gfx::gles2_star_triangles(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n"
+	star_init = "cached_assets: None, glowing_scratch: Vec::new(), weather_scratch: Vec::new(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n"
+	star_init_with_cache = "cached_assets: None, glowing_scratch: Vec::new(), weather_scratch: Vec::new(),\n            star_vertices: horizon_client_render::gfx::gles2_star_triangles(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n"
 	if star_init in rt:
 		rt = once(rt, star_init, star_init_with_cache, "Runtime star mesh initialization")
 	else:
-		rt = once(rt, "cached_assets: None, entity_scratch: Vec::new(), glowing_scratch: Vec::new(), lightning_scratch: Vec::new(), weather_scratch: Vec::new(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n", "cached_assets: None, entity_scratch: Vec::new(), glowing_scratch: Vec::new(), lightning_scratch: Vec::new(), weather_scratch: Vec::new(),\n            star_vertices: horizon_client_render::gfx::gles2_star_triangles(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n", "Runtime star mesh initialization")
-rt = once(rt, "        let frame_celestial = super::gles2_native::decode_frame_v1_entity_vertices(native_frame_fields.field(52)?, 52)?;\n", "        let frame_celestial = super::gles2_native::decode_frame_v1_entity_vertices(native_frame_fields.field(52)?, 52)?;\n        let decoded_stars = super::gles2_native::decode_frame_v1_stars(native_frame_fields.field(53)?)?;\n        let frame_stars = if let Some((rotation, brightness)) = decoded_stars {\n            let clip_from_sky = (glam::Mat4::from_cols_array(&native_mvp) * glam::Mat4::from_cols_array(&rotation)).to_cols_array();\n            if !clip_from_sky.iter().all(|value| value.is_finite()) {\n                return Err(\"Frame v1 stars projection produced a non-finite matrix\".to_owned());\n            }\n            Some((clip_from_sky, brightness))\n        } else { None };\n", "Frame v1 stars decode and view-projection composition")
+		rt = once(rt, "cached_assets: None, entity_scratch: Vec::new(), glowing_scratch: Vec::new(), weather_scratch: Vec::new(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n", "cached_assets: None, entity_scratch: Vec::new(), glowing_scratch: Vec::new(), weather_scratch: Vec::new(),\n            star_vertices: horizon_client_render::gfx::gles2_star_triangles(),\n            cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),\n            cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),\n            cloud_texture: (0, 0, Vec::new()),\n            end_sky_cache: None,\n", "Runtime star mesh initialization")
+stars_decode = "        let decoded_stars = super::gles2_native::decode_frame_v1_stars(native_frame_fields.field(53)?)?;\n        let frame_stars = if frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky {\n            if let Some((rotation, brightness)) = decoded_stars {\n                let clip_from_sky = (glam::Mat4::from_cols_array(&native_mvp) * glam::Mat4::from_cols_array(&rotation)).to_cols_array();\n                if !clip_from_sky.iter().all(|value| value.is_finite()) {\n                    return Err(\"Frame v1 stars projection produced a non-finite matrix\".to_owned());\n                }\n                Some((clip_from_sky, brightness))\n            } else { None }\n        } else { None };\n"
+frame_underwater_anchor = "        let frame_underwater = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(17)?, 17)?;\n"
+if "let decoded_stars = super::gles2_native::decode_frame_v1_stars" not in rt:
+    rt = once(rt, frame_underwater_anchor, frame_underwater_anchor + stars_decode, "Frame v1 stars decode and view-projection composition")
 sky_visibility = (
     "        let frame_sky_blocked = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)?;\n",
     "        let frame_skybox = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)?;\n",
@@ -162,15 +165,18 @@ if visibility_counts == (0, 0):
     rt = once(rt, end_sky, end_sky + "".join(sky_visibility), "Frame v1 sky visibility decoders")
 elif visibility_counts != (1, 1):
     raise SystemExit(f"Frame v1 sky visibility decoders: expected one each, found {visibility_counts}")
-rt = once(rt, "        self.renderer.prepare_weather(&self.weather_scratch)?;\n", "        self.renderer.prepare_weather(&self.weather_scratch)?;\n        if frame_stars.is_some() && frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky {\n            self.renderer.prepare_stars(&self.star_vertices)?;\n        }\n", "pre-clear stars VBO preparation")
-dark_disc_anchor = "        // Horizon draws the dark disc after celestial bodies and night stars.\n"
-stars_draw = """        if let Some((matrix, brightness)) = frame_stars {
-            if frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky {
-                self.renderer.draw_stars(&matrix, brightness)?;
-            }
+rt = once(rt, "        self.renderer.prepare_weather(&self.weather_scratch)?;\n", "        self.renderer.prepare_weather(&self.weather_scratch)?;\n        if frame_stars.is_some() {\n            self.renderer.prepare_stars(&self.star_vertices)?;\n        }\n", "pre-clear stars VBO preparation")
+if "fn frame_prefix_night_stars_barrier(" in rt:
+    rt = once(rt, "            frame_stars: None,\n", "            frame_stars,\n", "Frame submit prefix stars payload")
+    if "context.renderer.draw_stars(&matrix, brightness)?;" not in rt:
+        raise SystemExit("Frame submit prefix NIGHT_STARS callback hook is missing")
+else:
+    dark_disc_anchor = "        // Horizon draws the dark disc after celestial bodies and night stars.\n"
+    stars_draw = """        if let Some((matrix, brightness)) = frame_stars {
+            self.renderer.draw_stars(&matrix, brightness)?;
         }
 """
-rt = once(rt, dark_disc_anchor, stars_draw + dark_disc_anchor, "stars draw before dark disc")
+    rt = once(rt, dark_disc_anchor, stars_draw + dark_disc_anchor, "stars draw before dark disc")
 runtime.write_text(rt, encoding="utf-8")
 
 print("Installed Frame v1 vanilla night-stars pass; it draws after celestial bodies and before the dark disc.")

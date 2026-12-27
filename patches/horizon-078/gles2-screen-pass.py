@@ -279,6 +279,7 @@ gate_old_screen_pass = '''        } else if !frame.post_effects.effects.is_empty
 '''
 gate_new = '''        } else if !frame.post_effects.effects.is_empty()
             || frame.menu_blur.is_some_and(|radius| radius > 0.0)
+            || frame.menu_blur_cache
         {
             Some("post-processing or menu blur")
 '''
@@ -317,32 +318,23 @@ runtime_source = once(
     "Frame v1 screen precision preflight",
 )
 
-screen_draw = '''        // gfx.rs Screen effects: preserve clip-space positions and sample the
-        // same HudAtlas after the hand, before the debug crosshair and HUD.
-        self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;
-'''
-runtime_source = once(
-    runtime_source,
-    "        // gfx.rs opens a separate depth-cleared, depth-disabled pass for the\n",
-    screen_draw + "        // gfx.rs opens a separate depth-cleared, depth-disabled pass for the\n",
-    "Frame v1 screen pass ordering",
-)
-
 for marker in (
     "decode_frame_v1_screen_quads(native_frame_fields.field(56)?)?;",
     "pavo_gles2_draw_screen_quads(",
     "pavo_gles2_supports_screen_quads(",
     "ensure_screen_quads_supported(",
     "if !frame_screen_quads.is_empty()",
-    "self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;",
     "frame.menu_blur.is_some_and(|radius| radius > 0.0)",
+    "frame.menu_blur_cache",
     "Some(\"post-processing or menu blur\")",
 ):
     if marker not in native_source + runtime_source:
         raise SystemExit("Frame v1 screen pass postcondition missing: " + marker)
 if "!frame.screen.is_empty()" in runtime_source:
     raise SystemExit("Frame v1 field 56 is still rejected by the GLES2 pass gate")
+if "self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;" in runtime_source:
+    raise SystemExit("Frame v1 screen pass must be submitted by the native ordered Frame body, not after it")
 
 runtime.write_text(runtime_source, encoding="utf-8")
 native.write_text(native_source, encoding="utf-8")
-print("Installed the Frame v1 field-56 decoder and clip-space GLES2 screen pass between hand and crosshair.")
+print("Installed the Frame v1 field-56 decoder and pre-clear atlas precision gate for the native ordered screen-effects stage.")

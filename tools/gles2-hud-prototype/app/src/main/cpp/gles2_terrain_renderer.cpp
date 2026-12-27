@@ -5,6 +5,7 @@
 #include "gles2_section_visibility.h"
 #include "gles2_lightning_batch_contract.h"
 #include "gles2_terrain_partition.h"
+#include "gles2_frame_submit_prefix.h"
 
 #include <algorithm>
 #include <cmath>
@@ -3179,21 +3180,20 @@ bool Gles2TerrainRenderer::clear_depth_for_hand() {
 
     // WGPU's hand pass clears depth to 0 (reversed-Z) with no scissor. Keep
     // colour untouched and restore every state changed by this clear.
-    glDisable(GL_SCISSOR_TEST);
-    glDepthMask(GL_TRUE);
-    glClearDepthf(0.0f);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    const GLenum clear_error = glGetError();
-
-    glClearDepthf(previous_depth_clear);
-    glDepthMask(previous_depth_mask);
-    if (previous_scissor) glEnable(GL_SCISSOR_TEST);
-    else glDisable(GL_SCISSOR_TEST);
-    const GLenum restore_error = glGetError();
-    if (clear_error != GL_NO_ERROR || restore_error != GL_NO_ERROR) {
+    const bool cleared = pavo::gles2::abi_v1::execute_hand_depth_clear_v1(
+        previous_scissor == GL_TRUE, previous_depth_mask == GL_TRUE, previous_depth_clear,
+        []() { glDisable(GL_SCISSOR_TEST); },
+        [](bool enabled) { glDepthMask(enabled ? GL_TRUE : GL_FALSE); },
+        [](GLfloat value) { glClearDepthf(value); },
+        []() { glClear(GL_DEPTH_BUFFER_BIT); },
+        []() { return glGetError() == GL_NO_ERROR; },
+        [](bool enabled) {
+            if (enabled) glEnable(GL_SCISSOR_TEST);
+            else glDisable(GL_SCISSOR_TEST);
+        });
+    if (!cleared) {
         std::snprintf(error_, sizeof(error_),
-                      "GLES2 first-person depth clear failed (clear 0x%x, restore 0x%x)",
-                      clear_error, restore_error);
+                      "GLES2 first-person depth clear or state restoration failed");
         return false;
     }
     error_[0] = '\0';

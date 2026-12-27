@@ -559,7 +559,7 @@
       "id": "resource-and-context-recovery",
       "scope": "baseline",
       "state": "partial",
-      "blocker": "CPU HUD/terrain conversion and bounded atlas/lightmap/mesh recovery exist, but complete world/GUI atlas, font/glyph, animation, glint, portal, block/entity texture and resource-pack replacement are not all connected to the live owner.",
+      "blocker": "The HUD adapter preserves ordered vertices/blend runs, glyph patches and animated atlas rectangles; EGL Runtime generation-aware suspend/resume and bounded atlas/lightmap/mesh replay exist. Complete world/GUI atlas, font/glyph, glint, portal, block/entity texture and resource-pack replacement/context-loss coverage are not all connected or verified on hardware.",
       "evidence": [
         "patches/horizon-078/ANDROID5-GLES2-BACKEND-CONTRACT.md",
         "patches/horizon-078/ANDROID5-GAME-FRAME-MIGRATION.md",
@@ -570,20 +570,22 @@
     {
       "id": "android-api22-package",
       "scope": "baseline",
-      "state": "partial",
-      "blocker": "The diagnostic patch lowers minSdk to 22 and permits GLES2 installation, but the final package must require GLES2 and the full ARMv7 Rust cdylib/application link has not been verified in this checkout.",
+      "state": "resolved",
+      "blocker": "The API-22 ARMv7 package/build contract is verified. Physical Philips QM152E installation and gameplay remain external acceptance and are tracked separately from package construction.",
       "evidence": [
         "tools/android5_patch.py",
-        "upstream/horizon-078/packaging/android/build.gradle",
-        "upstream/horizon-078/packaging/android/AndroidManifest.xml"
+        "patches/horizon-078/android5-packaging.py",
+        "tools/test_android5_packaging_patcher.py",
+        "tools/check_android_release.py",
+        "ANDROID5_MIGRATION_STATUS.md"
       ],
-      "acceptance": "Final APK manifest reports minSdk 22, armeabi-v7a only, GLES 2.0 required=true, correct native libraries and no API-23+ unguarded calls; full Rust cdylib and APK link pass when explicitly authorized."
+      "acceptance": "Verified public release APK reports minSdk 22, armeabi-v7a only and GLES 2.0 required=true; contains libhorizon_android.so and libc++_shared.so; ARMv7/API-22 Rust cdylib and APK link pass; Android lint reports zero errors and no NewApi issue; APK signature and public-content audit pass. Physical device acceptance remains a separate gate."
     },
     {
       "id": "android-dependency-closure",
       "scope": "baseline",
       "state": "partial",
-      "blocker": "The pinned upstream manifests include WGPU Vulkan/Metal defaults and WGPU GL is GLES3-capable, not the GLES2 backend. The platform split patcher is part of the diagnostic pipeline, but final ARMv7 dependency/link closure is not established.",
+      "blocker": "The Android dependency split excludes Vulkan, Metal and Direct3D; WGPU GLES remains a compile capability, while the Game runtime gate requires the native GLES2 backend and forbids WGPU fallback. ARMv7/API-22 cdylib and APK linking now pass; complete Frame consumption and real Mali-450 execution remain open.",
       "evidence": [
         "patches/horizon-078/platform-dependency-split.py",
         "tools/check_android5_platform_dependencies.py",
@@ -595,7 +597,7 @@
       "id": "android-input-hud-routing",
       "scope": "baseline",
       "state": "partial",
-      "blocker": "Touch, controller, keyboard and IME source exists, but the complete Game HUD/input route must remain connected after renderer ownership and HUD submission move to GLES2.",
+      "blocker": "Game touch begin/move/end/cancel, touch UI ownership, controller, keyboard and IME routes remain in the Game input path; the Frame v1 HUD adapter now carries ordered HUD vertices, blend/scissor runs, glyph patches and animated atlas updates to GLES2, and the API-22 input source check passes. End-to-end multi-finger ownership, D-pad/gamepad reconnect, key-up/down, IME/focus-loss and visible HUD action behavior still need live Philips testing.",
       "evidence": [
         "upstream/horizon-078/crates/horizon-client-render/src/touch.rs",
         "upstream/horizon-078/crates/horizon-client/src/game/android_input.rs",
@@ -607,7 +609,7 @@
       "id": "android-audio-output",
       "scope": "feature-parity",
       "state": "partial",
-      "blocker": "The ordered patcher chain now generates and connects the OpenSL ES Rust/C++ mixer backend, target-gates CPAL to non-Android and enables the Android audio feature. ARMv7/API-22 compilation, native linking and physical playback are still unverified.",
+      "blocker": "The ordered patcher chain generates and connects the OpenSL ES Rust/C++ mixer backend, target-gates CPAL to non-Android and enables the Android audio feature. ARMv7/API-22 release compilation, native linking and APK packaging are verified; physical output, format conversion, pause/resume, device-loss, memory and callback-latency tests remain unverified.",
       "evidence": [
         "upstream/horizon-078/crates/horizon-client-render/src/audio.rs",
         "upstream/horizon-078/crates/horizon-client-render/Cargo.toml",

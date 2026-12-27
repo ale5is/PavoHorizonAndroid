@@ -29,8 +29,12 @@ def main() -> None:
     lightning_module = (HERE / "gles2_lightning.rs").read_text(encoding="utf-8")
     lightning_installer = (HERE / "gles2-lightning-module.py").read_text(encoding="utf-8")
     native_entity = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
+    native_bridge = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
+    native_prefix = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
+    native_lightning = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_v1_lightning.h").read_text(encoding="utf-8")
     native_contract = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_lightning_batch_contract.h").read_text(encoding="utf-8")
     native_test = (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_lightning_batch_test.cpp").read_text(encoding="utf-8")
+    native_frame_test = (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_lightning_test.cpp").read_text(encoding="utf-8")
     schema = json.loads((ROOT / "patches/horizon-078/android5-frame-v1-wire-schema.json").read_text(encoding="utf-8"))
 
     for marker in (
@@ -68,13 +72,48 @@ def main() -> None:
     ):
         require(marker in abi, "Frame v1 lightning decoder/test missing: " + marker)
     for marker in (
-        "decode_frame_v1_lightning(", "build_lightning_triangles(",
-        "color: [0x72, 0x72, 0x7f, 0x4c]", "light: [240, 240]",
-        "entity_tier: 4.0", "lightning_scratch: Vec<super::gles2_native::Gles2EntityVertex>",
-        "native_frame_fields.field(48)?, 48", "frame_lightning_bolts, frame_lightning_uv, frame_camera",
-        "SRC_ALPHA/ONE with GEQUAL and does not write depth",
+        "pavo_gles2_submit_frame_prefix_v1(", "frame_camera.as_ptr(),",
+        '"gles2_frame_v1_lightning.h"',
     ):
-        require(marker in native, "native GLES2 lightning consumer missing: " + marker)
+        require(marker in native, "native GLES2 Frame v1 prefix/lightning dispatch missing: " + marker)
+    require("decode_frame_v1_lightning(" not in native and "build_lightning_triangles(" not in native
+            and "lightning_scratch" not in native,
+            "field 48 must no longer be decoded or expanded into a Rust-owned vertex Vec")
+    for marker in (
+        "read_frame_v1_lightning(", "validate_frame_v1_lightning_camera(",
+        "Frame v1 lightning field 48 has an invalid nested arena or exceeds the 32-bolt limit",
+        "FrameV1LightningView lightning{}", "handle->frame_entity_scratch.data()",
+        "kLightningBatchCapacity", "staged_vertices", "Twelve bolts fit in the existing 16,380-vertex reusable scratch",
+        "static_assert(kLightningBatchCapacity / kFrameV1LightningVerticesPerBolt == 12u)",
+        "const auto fail_frame_lightning = [handle]", "handle->frame_entity_context_cache.invalidate();",
+        "true, false, false, false, false, false, nether_lighting != 0",
+    ):
+        require(marker in native_bridge, "native Frame v1 field-48 consumer missing: " + marker)
+    for marker in (
+        "Lightning = 12u,", "EnergySwirl = 13u,", "Additive = 14u,",
+        "if (!draw_pass(12u)) return fail(FrameSubmitPrefixStageV1::Lightning);",
+        "if (!draw_pass(6u)) return fail(FrameSubmitPrefixStageV1::EnergySwirl);",
+        "if (!draw_pass(9u)) return fail(FrameSubmitPrefixStageV1::Additive);",
+        "if (!draw_pass(13u)) return fail(FrameSubmitPrefixStageV1::Hand);",
+    ):
+        require(marker in native_prefix, "native Frame v1 prefix pass order missing: " + marker)
+    for marker in (
+        "if (pass_id == 12u)", "pavo_gles2_draw_frame_lightning_v1(",
+        "if (pass_id == 13u)", "execute_hand_pass_v1(",
+        "PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL", "PAVO_FRAME_ENTITY_PASS_ADDITIVE",
+    ):
+        require(marker in native_bridge, "native Frame v1 prefix dispatch missing: " + marker)
+    require(native_bridge.count("return fail_frame_lightning(") >= 6,
+            "every post-preflight Frame v1 lightning failure must invalidate the descriptor cache")
+    for marker in (
+        "kMaxFrameV1LightningBolts = 32u", "kFrameV1LightningQuadsPerBolt = 4u * 14u * 4u",
+        "FrameV1LightningLegacyRandom", "0x5deece66dULL",
+        "for (int index = 7; index >= 0; --index)",
+        "for (int layer = 0; layer < 4; ++layer)", "for (int branch = 0; branch < 3; ++branch)",
+        "const int spread = trunk ? 11 : 31", "world - camera[axis]",
+        "vertex.color[3] = 0x4cu", "vertex.light[0] = 240u",
+    ):
+        require(marker in native_lightning, "native seeded lightning geometry contract missing: " + marker)
     for marker in (
         "use crate::gles2_frame_v1::LightningBoltV1", "LegacyRandom::new(bolt.seed)",
         "pub const MAX_LIGHTNING_BOLTS: usize = 32", "pub const QUADS_PER_BOLT: usize = 4 * 14 * 4",
@@ -128,14 +167,24 @@ def main() -> None:
             and "self.animated_textures," in game_backend[runtime_dispatch:],
             "OIT/HDR settings must fail closed before Runtime can upload animated sprites or clear")
 
-    draw = native.find("if !self.lightning_scratch.is_empty()")
-    swirl = native.find("// EnergySwirlLayer is a separate unlit ONE/ONE pass.", draw)
-    additive = native.find("// Ordinary additive entities follow the vanilla energy-swirl pass.", swirl)
-    outline = native.find("if !frame_outline_after_terrain && !outline_primary.is_empty()", additive)
-    terrain = native.find("self.draw_sections(", outline)
-    require(min(draw, swirl, additive, outline, terrain) >= 0
-            and draw < swirl < additive < outline < terrain,
-            "lightning must precede EnergySwirlLayer and ordinary additive entities, then outline/terrain continuation")
+    draw = native.find("pavo_gles2_submit_frame_prefix_v1(")
+    barrier = native.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
+    barrier_end = native.find("\n#[cfg(test)]", barrier)
+    barrier_body = native[barrier:barrier_end]
+    outline = barrier_body.find("if !context.outline_after_terrain && !context.outline_primary.is_empty()")
+    debug = barrier_body.find("context.debug_lines,", outline)
+    debug_on_top = barrier_body.find("context.debug_lines_on_top,", debug)
+    terrain = barrier_body.find("Runtime::draw_sections_parts(", debug_on_top)
+    prefix_lightning = native_prefix.find("if (!draw_pass(12u))")
+    prefix_swirl = native_prefix.find("if (!draw_pass(6u))")
+    prefix_additive = native_prefix.find("if (!draw_pass(9u))")
+    prefix_barrier = native_prefix.find("barrier(4u)")
+    prefix_particle = native_prefix.find("draw_pass(7u)")
+    require(min(draw, outline, debug, debug_on_top, terrain, prefix_lightning, prefix_swirl,
+                prefix_additive, prefix_barrier, prefix_particle) >= 0
+            and outline < debug < debug_on_top < terrain
+            and prefix_lightning < prefix_swirl < prefix_additive < prefix_barrier < prefix_particle,
+            "native Frame prefix must submit lightning -> EnergySwirlLayer -> additive -> early outline/debug/translucent terrain -> particles")
     wgsl_lightning = gfx.find("if !frame.lightning.bolts.is_empty() && !oit_on")
     wgsl_swirl = gfx.find("if swirl_quads > 0 && !oit_on", wgsl_lightning)
     wgsl_additive = gfx.find("if additive_quads > 0 && !oit_on", wgsl_swirl)
@@ -167,7 +216,17 @@ def main() -> None:
     ):
         require(marker in native_test, "native lightning classifier regression test missing: " + marker)
 
-    print("PASS: bounded Frame v1 lightning geometry, dragon/additive fs_celestial mode, decoder, blend/depth and Game pass order.")
+    for marker in (
+        "test_seeded_bolt_matches_gles2_reference_golden",
+        "test_camera_subtraction_happens_in_f64_and_seed_is_deterministic",
+        "test_bounded_decode_rejects_invalid_field_48_payloads",
+        "test_camera_range_and_output_capacity_are_checked",
+        "test_reusable_scratch_batches_twelve_complete_bolts_without_splitting",
+        "{-4.16f, 112.0f, -7.16f}", "kMaxFrameV1LightningBolts + 1u",
+    ):
+        require(marker in native_frame_test, "native Frame v1 lightning decoder/geometry test missing: " + marker)
+
+    print("PASS: native bounded Frame v1 lightning decode/geometry, LegacyRandom parity, additive blend/depth and Game pass order.")
 
 
 if __name__ == "__main__":

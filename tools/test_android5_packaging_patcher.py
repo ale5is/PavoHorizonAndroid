@@ -21,6 +21,7 @@ def fixture(root: Path) -> None:
     (root / "tools/android_build.py").write_text(
         "legacy = True\n    min_sdk = 22 if args.abi == 'armeabi-v7a' else (27 if legacy else 28)\n"
         "    features = ['--no-default-features', '--features', 'audio,android5-low-memory'] if args.abi == 'armeabi-v7a' else (['--no-default-features', '--features', 'audio'] if legacy else [])\n"
+        "    if args.abi == 'armeabi-v7a':\n        cxx_runtime = ndk / 'sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so'\n        if not cxx_runtime.is_file():\n            raise FileNotFoundError(f'Android NDK ARMv7 C++ runtime not found: {cxx_runtime}')\n        shutil.copyfile(cxx_runtime, staging / 'libc++_shared.so')\n"
         "    assets = ROOT / '.local/android/gradle-assets'\n", encoding="utf-8")
 
 
@@ -39,6 +40,8 @@ def run() -> None:
         builder = (root / "tools/android_build.py").read_text(encoding="utf-8")
         assert "libc++_shared.so" in builder, "ABI-matched C++ runtime is not packaged"
         assert "cxx_runtime_dir" in builder, "ABI-to-runtime directory mapping is missing"
+        assert builder.count("shutil.copyfile(cxx_runtime, staging / 'libc++_shared.so')") == 1, "C++ runtime is copied more than once"
+        assert "Android NDK ARMv7 C++ runtime not found" not in builder, "obsolete ARMv7-only runtime copy remains"
         assert "audio,android5-low-memory" in builder and "if legacy else []" in builder, "x86 and ARMv7 must both use the low-memory Android feature"
         assert "args.abi == 'armeabi-v7a'" not in builder, "ARMv7-only feature gate must be removed for the x86 API-22 emulator"
         snapshot = {name: (root / name).read_bytes() for name in expected}

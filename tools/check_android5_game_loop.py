@@ -9,8 +9,10 @@ if len(sys.argv) != 2:
 root = Path(sys.argv[1])
 game_path = root / "crates/horizon-client/src/game.rs"
 launcher_path = root / "crates/horizon-client/src/android/launcher.rs"
+stream_upload_path = root / "crates/horizon-client/src/game/stream_upload.rs"
 game = game_path.read_text(encoding="utf-8")
 launcher = launcher_path.read_text(encoding="utf-8")
+stream_upload = stream_upload_path.read_text(encoding="utf-8")
 
 def require(source: str, label: str, markers: tuple[str, ...]) -> None:
     missing = [marker for marker in markers if marker not in source]
@@ -44,21 +46,56 @@ require(
 )
 require_order(
     game,
-    "Budgeted upload preserves mesh ownership and unload cleanup",
+    "Game delegates section uploads and evictions to the backend-neutral scheduler",
     (
-        "let pending = &mut self.pending_uploads;",
-        "renderer.upload(key, &mesh);",
-        "self.streaming.free(spent);",
-        "renderer.remove_columns(unloaded.iter().map(|c| (c.x, c.z)));",
+        "stream_upload::drain(",
+        "&mut self.pending_uploads,",
+        "GameRendererBackend::upload_section(renderer, key, mesh, eye_in_section)",
+        "self.streaming.free(outcome.free);",
+        "self.pending_column_evictions.extend(unloaded.iter().map(|c| (c.x, c.z)));",
+    ),
+)
+require(
+    game,
+    "Unloaded columns are evicted through the active renderer backend",
+    (
+        "GameRendererBackend::evict_columns(renderer, &pending_columns)",
+        "self.pending_column_evictions.clear();",
+    ),
+)
+require_order(
+    stream_upload,
+    "Upload scheduler preserves source-mesh ownership on failure and bounds queue residency",
+    (
+        "const MAX_PENDING_SECTION_UPLOADS: usize = 512;",
+        "const MAX_PENDING_SECTION_UPLOAD_BYTES: u64 = 32 * 1024 * 1024;",
+        "if fast_path {",
+        "if let Err(error) = upload(key, &mesh) {",
+        "pending.push((key, mesh));",
+        "free.push((key, mesh));",
+        "pending.sort_unstable_by_key",
+    ),
+)
+drain_start = stream_upload.find("let budget = budget.expect")
+if drain_start < 0:
+    raise SystemExit("FAIL: upload scheduler lost its required bounded UploadBudget drain")
+require_order(
+    stream_upload[drain_start:],
+    "Budgeted drain retains the source mesh when the backend upload fails",
+    (
+        "let (key, mesh) = pending.pop().expect(\"checked above\");",
+        "if let Err(error) = upload(key, &mesh) {",
+        "pending.push((key, mesh));",
+        "return DrainOutcome",
     ),
 )
 require(
     game,
     "Android game suspension releases the active renderer surface",
     (
-        "fn suspended(&mut self, _event_loop: &ActiveEventLoop)",
+        "fn suspended(&mut self, event_loop: &ActiveEventLoop)",
         "self.surface_lost = true;",
-        "renderer.suspend_surface();",
+        "horizon_render_api::RenderBackend::suspend_surface(renderer);",
     ),
 )
 require_order(
@@ -66,19 +103,19 @@ require_order(
     "Android resume restores size before recreating and resizing the surface",
     (
         "fn resumed(&mut self, event_loop: &ActiveEventLoop)",
-        "renderer.resize(size[0], size[1])",
-        "renderer.recreate_surface()",
-        "renderer.resize(size.width, size.height)",
+        "horizon_render_api::RenderBackend::resize(renderer, size[0], size[1])",
+        "horizon_render_api::RenderBackend::recreate_surface(renderer)",
+        "horizon_render_api::RenderBackend::resize(renderer, size.width, size.height)",
     ),
 )
 require(
     launcher,
     "Android launcher delegates lifecycle to the active game",
     (
-        "return game.resumed(events);",
+        "game.resumed(events);",
         "return game.suspended(events);",
         "self.game = Some(game);",
-        "self.game.as_mut().unwrap().resumed(events);",
+        "game.resumed(events);",
     ),
 )
 

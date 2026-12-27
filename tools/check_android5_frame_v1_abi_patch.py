@@ -149,6 +149,9 @@ if lib_text.count("pub mod gles2_frame_v1;") != 1:
     raise SystemExit("Frame v1 Rust module must be exported exactly once")
 
 native_patcher = (Path(__file__).resolve().parents[1] / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
+frame_prefix_header = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
+frame_prefix_test = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp").read_text(encoding="utf-8")
+frame_prefix_bridge = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
 # Audit the actual encoder body, not just the 71-entry schema tables. Some
 # consecutive fields are emitted by compact loops, so collect both direct
 # OwnedFrameField::new IDs, borrowed-byte writes and the field IDs in loops.
@@ -199,10 +202,19 @@ for marker in (
     "pub(crate) struct NativeFrameFieldViews<'frame>",
     "std::marker::PhantomData<&'frame horizon_client_render::gles2_frame_v1::PavoGles2FrameV1>",
     "native_frame_fields.field(40)?, &mut self.glowing_scratch",
-    "NativeFrameEntityPassV1::Default",
-    "NativeFrameEntityPassV1::SeeThrough",
-    "NativeFrameEntityPassV1::Celestial",
-    "NativeFrameEntityPassV1::Hand",
+    # SeeThrough and Hand are dispatched by the synchronous C++ Frame prefix;
+    # Rust passes the independently validated hand MVP into that transaction.
+    "SeeThrough = 10,",
+    "pavo_gles2_submit_frame_prefix_v1(",
+    "hand_mvp.as_ptr()",
+    "23 => \"first-person Hand depth clear/entity pass\"",
+    "frame_prefix_opaque_terrain_barrier",
+    "24 => \"post-Hand glowing-outline Rust barrier\"",
+    "25 => \"screen-effects Rust barrier\"",
+    "26 => \"debug-crosshair Rust barrier\"",
+    "27 => \"HUD Rust barrier\"",
+    "28 => \"EGL present Rust barrier\"",
+    "Runtime::draw_sections_parts(",
     "prepare_frame_crumbling_atlas_v1(&native_frame_fields)?",
     "native_frame_fields.field(44)?",
     "native_frame_fields.field(36)?",
@@ -240,6 +252,97 @@ for marker in (
 ):
     if marker not in native_patcher:
         raise SystemExit(f"Rust native backend is missing Frame v1 validation bridge: {marker}")
+for marker in (
+    '"gles2_frame_submit_prefix.h",',
+    "pavo_gles2_submit_frame_prefix_v1(",
+    "frame_prefix_opaque_terrain_barrier",
+    "frame_prefix_night_stars_barrier",
+    "frame_prefix_dark_disc_barrier",
+    "struct OpaqueTerrainBarrierContext<'a>",
+    "let native_handle = self.renderer.check_owner()?;",
+    "let Runtime {\n            renderer, egl, context_generation, frame_context_generation,",
+    "hud_ready, hud_animation_states, surface_attached, glowing_scratch,",
+    "cloud_fog_end,",
+    "frame_border: frame_border.as_ref()",
+    "cloud_vbo.draw_if_ready(",
+    "context.renderer.draw_weather(",
+    "context.renderer.draw_border(",
+    "Runtime::draw_sections_parts(",
+    "std::panic::catch_unwind(std::panic::AssertUnwindSafe",
+    "frame_stars: Option<([f32; 16], f32)>",
+    "draw_dark_disc: bool",
+    "OPAQUE_TERRAIN Rust barrier",
+    "context.renderer.draw_entity_outline(context.mvp)?;",
+    "10 => context.renderer.draw_screen_quads(",
+    "11 => context.renderer.draw_lines(",
+    "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
+    "context.egl.present()",
+):
+    if marker not in native_patcher:
+        raise SystemExit(f"Rust native Frame prefix callback contract is missing: {marker}")
+callback_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
+callback_end = native_patcher.find("\n}\n\n#[cfg(test)]", callback_start)
+if callback_start < 0 or callback_end < 0 or "&mut Runtime" in native_patcher[callback_start:callback_end]:
+    raise SystemExit("OPAQUE_TERRAIN callback must be synchronous and use split Runtime fields, not &mut Runtime")
+ordered_prefix_steps = (
+    "if (!cache_identity())",
+    "if (!draw_pass(11u))",
+    "if (!barrier(2u))",
+    "if (!barrier(3u))",
+    "if (!barrier(1u))",
+    "if (!draw_pass(0u))",
+    "if (!draw_pass(1u))",
+    "if (!draw_pass(2u))",
+    "if (!draw_pass(3u))",
+    "if (!draw_pass(4u))",
+    "if (!draw_pass(5u))",
+    "if (!draw_pass(12u))",
+    "if (!draw_pass(6u))",
+    "if (!draw_pass(9u))",
+    "if (!barrier(4u))",
+    "if (!draw_pass(7u))",
+    "if (!barrier(5u))",
+    "if (!draw_pass(8u))",
+    "if (!barrier(6u))",
+    "if (!barrier(7u))",
+    "if (!barrier(8u))",
+    "if (!draw_pass(10u))",
+)
+prefix_positions = [frame_prefix_header.find(marker) for marker in ordered_prefix_steps]
+if min(prefix_positions) < 0 or prefix_positions != sorted(prefix_positions):
+    raise SystemExit("Native Frame prefix must preserve Cache → Celestial → NIGHT_STARS → DARK_DISC → OPAQUE_TERRAIN → Default/Text/Item/Crumbling/Shadow/WaterMask order")
+for marker in (
+    "FrameSubmitPrefixStageV1::CacheIdentity",
+    "FrameSubmitPrefixStageV1::NightStarsBarrier",
+    "FrameSubmitPrefixStageV1::DarkDiscBarrier",
+    "FrameSubmitPrefixStageV1::OpaqueTerrainBarrier",
+    "FrameSubmitPrefixStageV1::WaterMask",
+    "FrameSubmitPrefixStageV1::DeferredOutlineBarrier",
+    "FrameSubmitPrefixStageV1::CrumblingTranslucent",
+    "FrameSubmitPrefixStageV1::CloudsBarrier",
+    "FrameSubmitPrefixStageV1::WeatherBarrier",
+    "FrameSubmitPrefixStageV1::BorderBarrier",
+    "FrameSubmitPrefixStageV1::SeeThrough",
+):
+    if marker not in frame_prefix_header:
+        raise SystemExit(f"Native Frame prefix failed-stage reporting is missing: {marker}")
+for marker in (
+    "test_exact_prefix_order",
+    "test_callback_failure_stops_every_later_entity_pass",
+    "test_cache_identity_mismatch_fails_before_any_pass_or_callback",
+    "test_new_native_pass_failures_stop_the_remaining_transaction",
+):
+    if marker not in frame_prefix_test:
+        raise SystemExit(f"Native Frame prefix regression test is missing: {marker}")
+prefix_cpp_start = frame_prefix_bridge.find('extern "C" int pavo_gles2_submit_frame_prefix_v1(')
+prefix_cpp_end = frame_prefix_bridge.find('extern "C" int pavo_gles2_prepare_frame_crumbling_atlas_v1(', prefix_cpp_start)
+prefix_cpp = frame_prefix_bridge[prefix_cpp_start:prefix_cpp_end]
+if prefix_cpp_start < 0 or prefix_cpp_end < 0 or "frame_entity_context_cache.get(" not in prefix_cpp:
+    raise SystemExit("Native Frame prefix must validate and reuse the cached Frame v1 entity context")
+if "handle->frame_entity_context_cache.invalidate();" not in prefix_cpp or "failed_stage" not in prefix_cpp:
+    raise SystemExit("Native Frame prefix must invalidate its cached context and report the failed stage")
+if "pavo_gles2_frame_v1_read_fields" in prefix_cpp or "pavo_egl_swap" in prefix_cpp or "pavo_gles2_present" in prefix_cpp:
+    raise SystemExit("Native Frame prefix must not rebind Frame v1 fields or present the frame")
 render_start = native_patcher.find("pub(crate) fn render_terrain_and_hud(")
 if render_start < 0:
     raise SystemExit("GLES2 Runtime frame entry point is missing")

@@ -777,15 +777,26 @@ if "if let Some(occlusion) = self.occlusion.as_mut()" not in clear_sections_body
     raise SystemExit("Runtime::clear_sections must clear the vanilla cave-occlusion graph")
 
 # Section retirement expiry is owner-thread work and runs before drawing.
-replace_once(
-    "runtime",
-    "        self.ensure_context_current()?;\n"
-    "        let expired_bytes = self.retiring_lods.values()\n",
-    "        self.ensure_context_current()?;\n"
-    "        self.expire_fading_sections()?;\n"
-    "        let expired_bytes = self.retiring_lods.values()\n",
-    "expire retired full-detail sections",
+runtime = sources["runtime"]
+draw_sections_start = runtime.find(
+    "    pub(crate) fn draw_sections("
 )
+draw_sections_end = runtime.find(
+    "\n    pub(crate) fn draw_hud(", draw_sections_start
+)
+if draw_sections_start < 0 or draw_sections_end < 0:
+    raise SystemExit("Could not isolate Runtime::draw_sections for owner-thread LOD expiry")
+draw_sections_body = runtime[draw_sections_start:draw_sections_end]
+expiry_call = "        self.expire_fading_sections()?;\n"
+if expiry_call not in draw_sections_body:
+    context_anchor = "        self.ensure_context_current()?;\n"
+    if draw_sections_body.count(context_anchor) != 1:
+        raise SystemExit("Could not uniquely locate Runtime::draw_sections context-current boundary")
+    insert_at = draw_sections_start + draw_sections_body.index(context_anchor) + len(context_anchor)
+    runtime = runtime[:insert_at] + expiry_call + runtime[insert_at:]
+    sources["runtime"] = runtime
+elif draw_sections_body.count(expiry_call) != 1:
+    raise SystemExit("Runtime::draw_sections must expire fading sections exactly once")
 
 # Restore the active cutout and fading flags whenever EGL recreates its context.
 restore_anchor = "                for (key, (tile, _)) in &self.retiring_lods {\n"

@@ -29,8 +29,8 @@ checks = {
         "self.recovery_cache_bytes.checked_sub(removed_bytes)" in source and
         "Horizon section recovery-cache accounting underflow" in source,
     "retiring LOD expiry uses checked recovery-cache accounting":
-        "let expired_bytes = self.retiring_lods.values()" in source and
-        "self.recovery_cache_bytes.checked_sub(expired_bytes)" in source and
+        "let expired_bytes = retiring_lods.values()" in source and
+        "let remaining_bytes = recovery_cache_bytes.checked_sub(expired_bytes)" in source and
         "Horizon LOD recovery-cache accounting underflow" in source,
     "cache clearing recomputes retained allocations with checked addition":
         "let retained_section_bytes = self.cached_sections.values()" in source and

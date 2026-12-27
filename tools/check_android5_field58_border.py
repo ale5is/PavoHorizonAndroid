@@ -31,6 +31,7 @@ border_header = read(NATIVE / "gles2_border_renderer.h")
 bridge_cpp = read(NATIVE / "horizon_gles2_bridge.cpp")
 bridge_header = read(NATIVE / "horizon_gles2_bridge.h")
 frame_header = read(NATIVE / "horizon_gles2_frame_v1.h")
+frame_prefix = read(REPO / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h")
 game_backend = read(REPO / "patches/horizon-078/game/gles2_game_backend.rs")
 abi_patcher = read(REPO / "patches/horizon-078/renderer-frame-v1-abi.py")
 native_patcher = read(REPO / "patches/horizon-078/gles2-native-build.py")
@@ -59,11 +60,18 @@ if runtime.count("self.renderer.initialize_border(") < 3:
     blockers.append("Runtime must initialize the retained forcefield texture on initial load, EGL recovery and resume")
 prepare_at = runtime.find("self.renderer.prepare_border(&border.vertices, border.rebuilt)?;")
 clear_at = runtime.find("self.begin_frame(generation, frame_clear)?", prepare_at)
-weather_at = runtime.find("self.renderer.draw_weather(", clear_at)
-draw_at = runtime.find("self.renderer.draw_border(", weather_at)
-see_through_at = runtime.find("&frame_see_through", draw_at)
-if not (0 <= prepare_at < clear_at < weather_at < draw_at < see_through_at):
-    blockers.append("Runtime must prepare border VBO before clear and draw after weather before see-through")
+barrier_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
+barrier = native_patcher[barrier_start:] if barrier_start >= 0 else ""
+weather_event = barrier.find("7 => {")
+weather_draw = barrier.find("context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;")
+border_event = barrier.find("8 => {")
+border_draw = barrier.find("context.renderer.draw_border(")
+weather_stage = frame_prefix.find("if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);")
+border_stage = frame_prefix.find("if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);")
+see_through_stage = frame_prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
+if not (0 <= prepare_at < clear_at and 0 <= weather_event < weather_draw < border_event < border_draw
+        and 0 <= weather_stage < border_stage < see_through_stage):
+    blockers.append("Runtime must prepare border VBO before clear and the ordered Frame barrier must draw it after weather and before see-through")
 if "world-border geometry yet" in native_rs or "world-border geometry yet" in runtime:
     blockers.append("The obsolete field58 unsupported gate remains installed")
 
@@ -126,6 +134,9 @@ require(native_patcher, (
     '"gles2_border_renderer.h"', '"gles2_border_renderer.cpp"',
     '.file(native.join("gles2_border_renderer.cpp"))',
     "Frame v1 border field has an invalid ID, type, or stride",
+    'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(',
+    "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
+    "context.renderer.draw_border(",
 ), "Native source copy, compilation and Cargo rerun tracking")
 require(cmake, 'gles2_border_renderer.cpp', "Prototype native CMake integration")
 require(shader_checker, (
@@ -133,7 +144,7 @@ require(shader_checker, (
 ), "Host GLES2 border shader compiler check")
 require(live_checker, (
     "Frame 58 source resource handoff", "fragment highp capability preflight",
-    "pixel unpack state capture", "draw after weather but before see-through text",
+    "pixel unpack state capture", "ordered Frame barrier must draw it after weather and before see-through text",
 ), "Full live-renderer field58 integration checker")
 require(workflow, (
     "Verify and host-test the Frame v1 field58 world-border pass",

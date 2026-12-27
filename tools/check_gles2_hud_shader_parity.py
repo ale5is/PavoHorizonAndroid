@@ -82,7 +82,8 @@ if "if (run.blend == 1)" not in renderer or "glUseProgram(crosshair_program_)" n
     raise SystemExit("Blend::Invert must dispatch through the dedicated fs_crosshair GLES2 program")
 if "compile_shader(GL_FRAGMENT_SHADER, kCrosshairShader" not in renderer:
     raise SystemExit("The dedicated WGPU-equivalent crosshair fragment shader is not compiled")
-if "glDeleteProgram(crosshair_program_)" not in renderer or "crosshair_program_ = portal_program_ = 0" not in renderer:
+if ("glDeleteProgram(crosshair_program_)" not in renderer
+        or "program_ = crosshair_program_ = portal_program_ = screen_program_ = 0" not in renderer):
     raise SystemExit("The crosshair program must be released and abandoned with the EGL context")
 
 wgsl_colors_match = re.search(

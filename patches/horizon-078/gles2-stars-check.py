@@ -131,13 +131,12 @@ pub(crate) fn decode_frame_v1_dynamic_lights(field: &NativeFrameFieldViewV1) -> 
 ''', encoding="utf-8")
     (root / "crates/horizon-client/src/android/gles2_egl.rs").write_text('''
 struct Runtime {
-    lightning_scratch: Vec<super::gles2_native::Gles2EntityVertex>,
     weather_scratch: Vec<super::gles2_native::Gles2WeatherVertex>,
 }
 impl Runtime {
     fn new() -> Self {
         Self {
-            cached_assets: None, glowing_scratch: Vec::new(), lightning_scratch: Vec::new(), weather_scratch: Vec::new(),
+            cached_assets: None, glowing_scratch: Vec::new(), weather_scratch: Vec::new(),
             cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),
             cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),
             cloud_texture: (0, 0, Vec::new()),
@@ -145,7 +144,6 @@ impl Runtime {
         }
     }
     fn render() {
-        let frame_celestial = super::gles2_native::decode_frame_v1_entity_vertices(native_frame_fields.field(52)?, 52)?;
         let frame_sky_blocked = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)?;
         let frame_skybox = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)?;
         let frame_end_sky = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(23)?, 23)?;
@@ -163,6 +161,33 @@ impl Runtime {
 ''', encoding="utf-8")
 
 
+def make_prefix_fixture(root):
+    make_fixture(root)
+    runtime_path = root / "crates/horizon-client/src/android/gles2_egl.rs"
+    runtime = runtime_path.read_text(encoding="utf-8")
+    runtime = runtime.replace(
+        "        self.renderer.prepare_weather(&self.weather_scratch)?;\n",
+        "        self.renderer.prepare_weather(&self.weather_scratch)?;\n"
+        "        let mut barrier_context = OpaqueTerrainBarrierContext {\n            frame_stars: None,\n        };\n",
+        1,
+    )
+    dark_disc_start = runtime.index("        // Horizon draws the dark disc after celestial bodies and night stars.\n")
+    dark_disc_end = runtime.index("        // Match Horizon's entity ordering around the opaque and translucent terrain passes.\n", dark_disc_start)
+    runtime = runtime[:dark_disc_start] + "        pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?;\n" + runtime[dark_disc_end:]
+    runtime += '''
+struct OpaqueTerrainBarrierContext {
+    frame_stars: Option<([f32; 16], f32)>,
+}
+fn frame_prefix_night_stars_barrier(context: &mut OpaqueTerrainBarrierContext) -> Result<(), String> {
+    if let Some((matrix, brightness)) = context.frame_stars {
+        context.renderer.draw_stars(&matrix, brightness)?;
+    }
+    Ok(())
+}
+'''
+    runtime_path.write_text(runtime, encoding="utf-8")
+
+
 def check_fixture():
     with tempfile.TemporaryDirectory(prefix="gles2-stars-fixture-") as temp:
         fixture = Path(temp)
@@ -174,11 +199,23 @@ def check_fixture():
         require(second.returncode == 0, "stars patcher is not idempotent: " + second.stdout + second.stderr)
         runtime = (fixture / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
         for marker in (
+            "let frame_end_sky = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(23)?, 23)?;",
             "let frame_sky_blocked = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)?;",
             "let frame_skybox = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)?;",
         ):
             require(runtime.count(marker) == 1,
                     "stars patcher must reuse the existing sky decoder exactly once: " + marker)
+        require("decode_frame_v1_entity_vertices(native_frame_fields.field(52)?, 52)" not in runtime,
+                "Celestial field 52 belongs to the native Frame submit prefix, not a Rust Vec decode")
+        stars_decode_at = runtime.index("let decoded_stars = super::gles2_native::decode_frame_v1_stars(native_frame_fields.field(53)?)?;")
+        for marker in (
+            "let frame_sky_blocked = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)?;",
+            "let frame_skybox = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)?;",
+            "let frame_end_sky = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(23)?, 23)?;",
+            "let frame_underwater = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(17)?, 17)?;",
+        ):
+            require(runtime.index(marker) < stars_decode_at,
+                    "stars decode must follow its Frame v1 visibility inputs: " + marker)
         native = (fixture / "crates/horizon-android/gles2_native.rs").read_text(encoding="utf-8")
         build = (fixture / "crates/horizon-android/build.rs").read_text(encoding="utf-8")
         sky = runtime.index("self.begin_frame(generation, frame_clear)?")
@@ -193,7 +230,7 @@ def check_fixture():
             "glam::Mat4::from_cols_array(&native_mvp) * glam::Mat4::from_cols_array(&rotation)",
             "decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)",
             "decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)",
-            "frame_stars.is_some() && frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky",
+            "frame_stars.is_some()",
             "if frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky",
         ):
             require(marker in runtime, "generated Runtime missing stars visibility/Frame gate: " + marker)
@@ -211,6 +248,26 @@ def check_fixture():
             require(marker in native, "generated Rust native module missing " + marker)
         require('native.join("gles2-stars-renderer.cpp")' in build,
                 "Cargo native build omits the stars renderer")
+
+    with tempfile.TemporaryDirectory(prefix="gles2-stars-prefix-fixture-") as temp:
+        fixture = Path(temp)
+        make_prefix_fixture(fixture)
+        command = [sys.executable, str(HERE / "gles2-stars.py"), str(fixture)]
+        first = subprocess.run(command, capture_output=True, text=True)
+        require(first.returncode == 0, "stars patcher rejected native-prefix fixture: " + first.stdout + first.stderr)
+        second = subprocess.run(command, capture_output=True, text=True)
+        require(second.returncode == 0, "stars patcher is not idempotent for native-prefix fixture: " + first.stdout + first.stderr)
+        runtime = (fixture / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
+        require("            frame_stars,\n" in runtime,
+                "native prefix context must receive the decoded Frame v1 stars payload")
+        require("context.renderer.draw_stars(&matrix, brightness)?;" in runtime,
+                "native NIGHT_STARS barrier must draw the decoded stars")
+        require("self.renderer.draw_stars(&matrix, brightness)?;" not in runtime,
+                "native-prefix stars must not be drawn after the terrain transaction")
+        require(runtime.index("self.renderer.prepare_stars(&self.star_vertices)?") <
+                runtime.index("self.begin_frame(generation, frame_clear)?") <
+                runtime.index("pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?"),
+                "native-prefix stars must be prepared before clear and submitted through the ordered callback")
 
 
 def main():

@@ -23,6 +23,7 @@ def main() -> None:
         egl = target / "crates/horizon-client/src/android/gles2_egl.rs"
         gfx = target / "crates/horizon-client-render/src/gfx.rs"
         clouds = target / "crates/horizon-client-render/src/clouds.rs"
+        frame = target / "crates/horizon-client-render/src/frame.rs"
         native_rs = target / "crates/horizon-android/gles2_native.rs"
         backend = target / "crates/horizon-client/src/android/gles2_game_backend.rs"
         runtime_adapter = target / "crates/horizon-client/src/android/gles2_game_runtime_adapter.rs"
@@ -30,6 +31,7 @@ def main() -> None:
         egl.parent.mkdir(parents=True)
         gfx.parent.mkdir(parents=True)
         clouds.parent.mkdir(parents=True, exist_ok=True)
+        frame.parent.mkdir(parents=True, exist_ok=True)
         native_rs.parent.mkdir(parents=True, exist_ok=True)
         backend.parent.mkdir(parents=True, exist_ok=True)
         game.write_text("""trait GameRendererBackend {
@@ -81,8 +83,21 @@ impl GameRendererBackend for Renderer {
         for (position, state) in Renderer::block_entities(self) { visitor(position, *state); }
     }
 }
+        let _ = Frame {
+            end_sky: self.dim == Dim::End && self.settings.horizon.sky,
+            end_sky_sprite: self
+                .gui
+                .atlas
+                .sprites
+                .get("environment/end_sky")
+                .map(|r| [r.u0, r.v0, r.u1, r.v1]),
+        };
 let _ = (self.settings.gamma, self.settings.extras.fullbright,);
 """, encoding="utf-8")
+        frame.write_text(
+            "/// End sky atlas bounds (u0, v0, u1, v1); absent when the sprite is missing.\n",
+            encoding="utf-8",
+        )
         egl.write_text("""struct CachedSection {
     sprite_layers: Vec<u16>,
     block_entities: Vec<([i32; 3], u32)>,
@@ -131,6 +146,7 @@ impl Runtime {
         }
         layers
     }
+    fn update_sprite_animations(&mut self, tick: u64) {}
     pub(crate) fn visible_block_entities(&self, _fade_seconds: f32) -> Box<dyn Iterator<Item = &([i32; 3], u32)> + '_> {
         Box::new(self.cached_sections.values().flat_map(|section| section.block_entities.iter()))
     }
@@ -152,8 +168,16 @@ impl Runtime {
         let frame_detail_distance = 0.0;
         let frame_chunk_fade = super::gles2_native::decode_frame_v1_f32(native_frame_fields.field(70)?, 70)?;
         let chunk_fade_ms = (f64::from(frame_chunk_fade) * 1000.0).floor().max(0.0) as u64;
-        self.draw_sections(frame_section_distance, chunk_fade_ms, true, false);
-        self.draw_sections(frame_section_distance, chunk_fade_ms, false, true);
+        let frame_section_distance = 128.0;
+        if animated_textures {
+            self.update_sprite_animations(frame_ticks)?;
+        }
+        let barrier_context = OpaqueTerrainBarrierContext {
+            max_section_distance: frame_section_distance,
+            chunk_fade_ms,
+        };
+        let _ = barrier_context;
+        let submit_code = unsafe { pavo_gles2_submit_frame_prefix_v1() };
         let radius = horizon_client_render::clouds::radius_cells(12);
         let _ = horizon_client_render::clouds::cells(radius).count();
         let frame_clouds = super::gles2_native::decode_frame_v1_clouds(field, &mut self.cloud_texture)?;
@@ -162,9 +186,29 @@ impl Runtime {
             self.renderer.prepare_clouds(&self.cloud_mesh.vertices)
         })?;
         let frame_fog_data = None;
-        let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);
-        self.renderer.draw_clouds(&mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)?;
+        let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);
+        context.renderer.draw_clouds(&mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)?;
     }
+}
+unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
+    context: &mut OpaqueTerrainBarrierContext,
+) {
+    Runtime::draw_sections_parts(
+        context.max_section_distance,
+        context.chunk_fade_ms,
+        true,
+        false,
+    );
+    Runtime::draw_sections_parts(
+        context.max_section_distance,
+        context.chunk_fade_ms,
+        false,
+        true,
+    );
+}
+struct OpaqueTerrainBarrierContext {
+    max_section_distance: f32,
+    chunk_fade_ms: u64,
 }
 impl Drop for Runtime {
 }
@@ -221,8 +265,22 @@ impl GameRendererBackend for Gles2GameBackend {
 
         game_text = game.read_text(encoding="utf-8")
         egl_text = egl.read_text(encoding="utf-8")
+        gfx_text = gfx.read_text(encoding="utf-8")
+        frame_text = frame.read_text(encoding="utf-8")
         require(game_text.count('include!("android/gles2_game_backend.rs");') == 1,
                 "Game backend include was not installed exactly once")
+        require("end_sky_sprite: (self.dim == Dim::End && self.settings.horizon.sky)" in game_text,
+                "End sky atlas sprite must be scoped to the active End dimension")
+        require('.then(|| self.gui.atlas.sprites.get("environment/end_sky"))' in game_text,
+                "End sky sprite lookup must remain lazy while the End sky is inactive")
+        require("present only when the End sky is active and the sprite is resident" in frame_text,
+                "Frame documentation must describe active End sky sprite residency")
+        require(gfx_text.count("pub fn camera_frustum_for_screen(") == 1,
+                "Backend-neutral camera frustum helper must be installed exactly once")
+        require("Frustum::new((frustum(views.cull().view_proj(bob))).map(|plane| plane.to_array()))" in gfx_text,
+                "Camera frustum helper must construct the current array-backed Frustum type")
+        require("Frustum { planes: frustum(" not in gfx_text,
+                "Camera frustum helper must not use the obsolete Vec4-backed Frustum layout")
         require(egl_text.count('include!("gles2_game_runtime_adapter.rs");') == 1,
                 "Runtime helper include was not installed exactly once")
         require("pub mod occlusion;" in gfx.read_text(encoding="utf-8"),
@@ -236,6 +294,29 @@ impl GameRendererBackend for Gles2GameBackend {
             "visit_cached_block_entities(self.cached_sections.values(), visitor);",
         ):
             require(marker in egl_text, "GLES2 Runtime block-entity residency missing " + marker)
+
+        for marker in (
+            "if animated_textures {\n            self.update_sprite_animations(frame_ticks)?;\n        }",
+            "max_section_distance: frame_section_distance,",
+        ):
+            require(marker in egl_text, "GLES2 Runtime sprite-animation/shared frame-distance handoff missing " + marker)
+        require(egl_text.index("self.update_sprite_animations(frame_ticks)?;") <
+                egl_text.index("let submit_code = unsafe {"),
+                "GLES2 sprite-animation residency must be updated before the native Frame prefix transaction")
+        callback_start = egl_text.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
+        callback_end = egl_text.find("\n}\n", callback_start)
+        require(callback_start >= 0 and callback_end >= 0,
+                "GLES2 Runtime opaque terrain callback was not preserved")
+        callback = egl_text[callback_start:callback_end]
+        callback_flat = " ".join(callback.split())
+        for marker in (
+            "context.max_section_distance,",
+            "context.chunk_fade_ms,",
+            "true, false,",
+            "false, true,",
+        ):
+            require(marker in callback_flat,
+                    "GLES2 Runtime opaque callback lost shared frame-distance/solid-pass semantics: " + marker)
 
         backend = backend.read_text(encoding="utf-8")
         runtime = runtime_adapter.read_text(encoding="utf-8")

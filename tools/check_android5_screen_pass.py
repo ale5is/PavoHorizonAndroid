@@ -87,6 +87,7 @@ def main() -> None:
     bridge_cpp = (CPP / "horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
     abi = (CPP / "horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
     patcher = (PATCHES / "gles2-screen-pass.py").read_text(encoding="utf-8")
+    frame_patcher = (PATCHES / "gles2-native-build.py").read_text(encoding="utf-8")
     shader = (args.upstream_root / "crates/horizon-client-render/src/screen.wgsl").read_text(encoding="utf-8")
     native_rust = (args.upstream_root / "crates/horizon-android/gles2_native.rs").read_text(encoding="utf-8")
     runtime = (args.upstream_root / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
@@ -203,8 +204,9 @@ def main() -> None:
         "pavo_gles2_supports_screen_quads", "ensure_screen_quads_supported", "if !frame_screen_quads.is_empty()",
         'screen_field = next((field for field in schema.get("fields", []) if field.get("id") == 56), None)',
         'max_screen_quads = screen_field.get("max_count") if screen_field else None',
-        "pavo_gles2_draw_screen_quads", "draw_screen_quads(&frame_screen_quads",
+        "pavo_gles2_draw_screen_quads", "pub(crate) fn draw_screen_quads(",
         "frame.menu_blur.is_some_and(|radius| radius > 0.0)",
+        "frame.menu_blur_cache",
         "post-processing or menu blur",
     ), "screen pass patcher")
     if "!frame.screen.is_empty()" not in patcher:
@@ -218,22 +220,40 @@ def main() -> None:
     require(runtime, (
         "decode_frame_v1_screen_quads(native_frame_fields.field(56)?)?;",
         "self.renderer.ensure_screen_quads_supported(",
-        "self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;",
+        "frame.menu_blur_cache",
         "Some(\"post-processing or menu blur\")",
     ), "generated Game Runtime")
+    require(frame_patcher, (
+        "frame_screen_quads: &'a [horizon_client_render::gles2_frame_v1::ScreenQuadV1]",
+        "frame_screen_quads: &frame_screen_quads",
+        "10 => context.renderer.draw_screen_quads(",
+        '25 => "screen-effects Rust barrier"',
+    ), "native ordered Frame-body screen stage")
+    if "self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;" in runtime:
+        raise SystemExit("Game Runtime must not draw screen effects outside the native ordered Frame body")
     if "!frame.screen.is_empty()" in runtime:
         raise SystemExit("Game Runtime still rejects implemented Frame v1 field 56")
     if "frame.menu_blur.is_some()" in runtime:
         raise SystemExit("Game Runtime must not reject Android's zero-radius stationary-overlay sentinel")
-    hand = runtime.find("NativeFrameEntityPassV1::Hand")
+    prefix = (CPP / "gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
+    require(prefix, (
+        "ScreenEffectsBarrier = 25u",
+        "if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);",
+    ), "native Frame-body screen ordering")
+    hand = prefix.find("if (!draw_pass(13u)) return fail(FrameSubmitPrefixStageV1::Hand);")
+    see_through = prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
+    submit = runtime.find("pavo_gles2_submit_frame_prefix_v1(")
     hud_init = runtime.find("self.renderer.ensure_hud_initialized(&frame_hud)?;")
     preflight = runtime.find("ensure_screen_quads_supported(")
     begin_frame = runtime.find("self.begin_frame(generation, frame_clear)?;")
-    screen = runtime.find("draw_screen_quads(&frame_screen_quads")
-    crosshair = runtime.find("gfx.rs opens a separate depth-cleared")
-    hud = runtime.find("self.draw_hud(generation, &frame_hud, framebuffer_size)?;")
-    if min(hand, screen, crosshair, hud) < 0 or not hand < screen < crosshair < hud:
-        raise SystemExit("Game pass order must remain hand -> screen -> crosshair -> HUD")
+    screen = frame_patcher.find("10 => context.renderer.draw_screen_quads(")
+    crosshair = frame_patcher.find("11 => context.renderer.draw_lines(")
+    hud = frame_patcher.find("12 => {\n                *context.hud_ready = false;")
+    present = frame_patcher.find("13 => {\n                if !context.surface_attached {")
+    if (min(hand, see_through, submit, screen, crosshair, hud, present) < 0
+            or not see_through < hand or not screen < crosshair < hud < present
+            or "NativeFrameEntityPassV1::Hand" in runtime):
+        raise SystemExit("Game pass order must remain see-through -> native Hand -> screen -> crosshair -> HUD -> present")
     if min(hud_init, preflight, begin_frame) < 0 or not hud_init < preflight < begin_frame:
         raise SystemExit("Screen fragment precision and HudAtlas capability must be checked before begin_frame clears the surface")
     if runtime.find("self.renderer.upload_hud_patches(&frame_hud)?;") > screen:

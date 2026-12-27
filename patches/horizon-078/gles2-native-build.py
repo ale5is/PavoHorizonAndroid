@@ -38,6 +38,8 @@ for name in (
     "horizon_terrain_adapter.h",
     "horizon_terrain_adapter.cpp",
     "horizon_gles2_bridge.h",
+    "gles2_frame_submit_prefix.h",
+    "gles2_frame_v1_lightning.h",
     "horizon_gles2_frame_v1.h",
     "horizon_gles2_bridge.cpp",
     "horizon_egl_owner.h",
@@ -1225,15 +1227,6 @@ pub(crate) fn decode_frame_v1_clouds(
     Ok(Some(FrameV1Clouds {{ uv, camera, time, partial_tick, range, fast: fast_value != 0, color }}))
 }}
 
-pub(crate) fn decode_frame_v1_lightning(
-    field: &NativeFrameFieldViewV1,
-    expected_id: u32,
-) -> Result<(Vec<horizon_client_render::gles2_frame_v1::LightningBoltV1>, [f32; 2]), String> {{
-    let bytes = frame_v1_field_bytes(field, expected_id, 16)?;
-    horizon_client_render::gles2_frame_v1::decode_lightning(bytes, field.element_count)
-        .map_err(|error| format!("Frame v1 lightning field {{expected_id}} decode failed: {{error:?}}"))
-}}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FrameV1Border {
     pub vertices: [[f32; 5]; 16],
@@ -1408,37 +1401,6 @@ pub(crate) fn copy_entity_vertices_filtered_into(
     Ok(())
 }
 
-pub(crate) fn build_lightning_triangles(
-    bolts: &[horizon_client_render::gles2_frame_v1::LightningBoltV1],
-    uv: [f32; 2],
-    camera: [f64; 3],
-    output: &mut Vec<Gles2EntityVertex>,
-) -> Result<(), String> {
-    output.clear();
-    if uv.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value)) {
-        return Err("Frame v1 lightning white UV contains an invalid value".to_owned());
-    }
-    let positions = horizon_client_render::gles2_lightning::build_triangle_positions(bolts, camera)?;
-    output.try_reserve_exact(positions.len())
-        .map_err(|_| "Not enough memory for the Frame v1 native lightning vertex stream".to_owned())?;
-    for position in positions {
-        output.push(Gles2EntityVertex {
-            position,
-            uv,
-            atlas_origin: [0.0; 2],
-            atlas_scale: [0.0; 2],
-            // 0x4c7f7272 in the upstream packed RGBA vertex format.
-            color: [0x72, 0x72, 0x7f, 0x4c],
-            emission: 0,
-            material_flags: 2,
-            light: [240, 240],
-            opaque_layer: 2.0,
-            entity_tier: 4.0,
-            glint_uv: [0.0; 2],
-        });
-    }
-    Ok(())
-}
 #[cfg(test)]
 fn copy_entity_vertices(
     source: &[horizon_client_render::mesher::Vertex],
@@ -2581,9 +2543,9 @@ const _: () = assert!(std::mem::size_of::<NativeFrameFieldViewV1>() == 32);
 /// Keeps borrowed native payload pointers tied to the descriptor/FrameArena lifetime.
 pub(crate) struct NativeFrameFieldViews<'frame> {
     fields: [NativeFrameFieldViewV1; 71],
-    descriptor_address: usize,
-    frame_id: u64,
-    window_generation: u32,
+    pub(crate) descriptor_address: usize,
+    pub(crate) frame_id: u64,
+    pub(crate) window_generation: u32,
     _frame: std::marker::PhantomData<&'frame horizon_client_render::gles2_frame_v1::PavoGles2FrameV1>,
 }
 
@@ -2596,7 +2558,7 @@ impl NativeFrameFieldViews<'_> {
             .ok_or_else(|| format!("Frame v1 field {field_id} is outside the 71-field schema"))
     }
 
-    fn as_ptr(&self) -> *const NativeFrameFieldViewV1 {
+    pub(crate) fn as_ptr(&self) -> *const NativeFrameFieldViewV1 {
         self.fields.as_ptr()
     }
 }
@@ -2616,7 +2578,6 @@ pub(crate) enum NativeFrameEntityPassV1 {
     Additive = 9,
     SeeThrough = 10,
     Celestial = 11,
-    Hand = 12,
 }
 
 unsafe extern "C" {
@@ -2700,7 +2661,6 @@ unsafe extern "C" {
         handle: *mut c_void, vertices: *const Gles2EntityVertex, vertex_count: usize,
         sprite_size: *const f32,
     ) -> i32;
-    fn pavo_gles2_clear_depth_for_hand(handle: *mut c_void) -> i32;
     fn pavo_gles2_prepare_weather(
         handle: *mut c_void, vertices: *const Gles2WeatherVertex, vertex_count: usize,
     ) -> i32;
@@ -2766,6 +2726,46 @@ unsafe extern "C" {
         shader_game_time: f32,
         crumbling_sprite_size: *const f32,
     ) -> i32;
+    fn pavo_gles2_draw_frame_lightning_v1(
+        handle: *mut c_void,
+        fields: *const NativeFrameFieldViewV1,
+        field_count: u32,
+        descriptor: *const c_void,
+        frame_id: u64,
+        window_generation: u32,
+        frame_camera: *const f64,
+        mvp: *const f32,
+        camera_position: *const f32,
+        fog_color: *const f32,
+        fog_range: *const f32,
+        glint_alpha: f32,
+        glint_ticks: f32,
+        nether_lighting: i32,
+    ) -> i32;
+    pub(crate) fn pavo_gles2_submit_frame_prefix_v1(
+        handle: *mut c_void,
+        fields: *const NativeFrameFieldViewV1,
+        field_count: u32,
+        descriptor: *const c_void,
+        frame_id: u64,
+        window_generation: u32,
+        draw_celestial: i32,
+        frame_camera: *const f64,
+        mvp: *const f32,
+        hand_mvp: *const f32,
+        camera_position: *const f32,
+        fog_color: *const f32,
+        fog_range: *const f32,
+        glint_alpha: f32,
+        glint_ticks: f32,
+        nether_lighting: i32,
+        end_portal_sprites: *const f32,
+        shader_game_time: f32,
+        crumbling_sprite_size: *const f32,
+        callback: unsafe extern "C" fn(*mut c_void, u32) -> i32,
+        user_data: *mut c_void,
+        failed_stage: *mut u32,
+    ) -> i32;
     fn pavo_gles2_prepare_frame_crumbling_atlas_v1(
         handle: *mut c_void,
         fields: *const NativeFrameFieldViewV1,
@@ -2815,7 +2815,7 @@ impl Backend {
         self.abandoned = true;
     }
 
-    fn check_owner(&self) -> Result<*mut c_void, String> {
+    pub(crate) fn check_owner(&self) -> Result<*mut c_void, String> {
         if thread::current().id() != self.owner {
             return Err("GLES2 backend called outside its EGL owner thread".to_owned());
         }
@@ -2825,7 +2825,7 @@ impl Backend {
         Ok(self.handle.as_ptr())
     }
 
-    fn native_error(&self) -> String {
+    pub(crate) fn native_error(&self) -> String {
         let pointer = unsafe { pavo_gles2_last_error(self.handle.as_ptr()) };
         if pointer.is_null() {
             return "Native GLES2 operation failed without an error message".to_owned();
@@ -2948,6 +2948,34 @@ impl Backend {
                 mvp.as_ptr(), camera.as_ptr(), fog_color.as_ptr(), fog_range.as_ptr(),
                 glint_alpha, glint_ticks, i32::from(nether_lighting),
                 end_portal_sprites.as_ptr(), shader_game_time, crumbling_sprite_size.as_ptr(),
+            )
+        };
+        if ok == 1 { Ok(()) } else { Err(self.native_error()) }
+    }
+
+    /// Generate and draw Frame v1 field 48 directly from the borrowed native
+    /// table. The C++ consumer keeps the FrameArena borrow synchronous.
+    pub(crate) fn draw_frame_lightning_v1(
+        &mut self,
+        fields: &NativeFrameFieldViews<'_>,
+        frame_camera: &[f64; 3],
+        mvp: &[f32; 16],
+        camera: &[f32; 3],
+        fog_color: &[f32; 4],
+        fog_range: &[f32; 4],
+        glint_alpha: f32,
+        glint_ticks: f32,
+        nether_lighting: bool,
+    ) -> Result<(), String> {
+        let handle = self.check_owner()?;
+        let ok = unsafe {
+            pavo_gles2_draw_frame_lightning_v1(
+                handle, fields.as_ptr(), 71,
+                fields.descriptor_address as *const c_void,
+                fields.frame_id, fields.window_generation,
+                frame_camera.as_ptr(), mvp.as_ptr(), camera.as_ptr(),
+                fog_color.as_ptr(), fog_range.as_ptr(),
+                glint_alpha, glint_ticks, i32::from(nether_lighting),
             )
         };
         if ok == 1 { Ok(()) } else { Err(self.native_error()) }
@@ -3284,12 +3312,6 @@ impl Backend {
         let ok = unsafe {
             pavo_gles2_prepare_crumbling_atlas(handle, vertices.as_ptr(), vertices.len(), sprite_size.as_ptr())
         };
-        if ok == 1 { Ok(()) } else { Err(self.native_error()) }
-    }
-
-    pub(crate) fn clear_depth_for_hand(&mut self) -> Result<(), String> {
-        let handle = self.check_owner()?;
-        let ok = unsafe { pavo_gles2_clear_depth_for_hand(handle) };
         if ok == 1 { Ok(()) } else { Err(self.native_error()) }
     }
 
@@ -4388,8 +4410,6 @@ pub(crate) struct Runtime {
     cached_assets: Option<CachedAssets>,
     /// Four-vertex Frame v1 field-40 outline quads; the native EBO expands them.
     glowing_scratch: Vec<super::gles2_native::Gles2EntityVertex>,
-    /// Seeded vanilla lightning expanded into a camera-relative additive triangle batch.
-    lightning_scratch: Vec<super::gles2_native::Gles2EntityVertex>,
     /// Frame v1 weather quads, CPU-animated before the EGL back buffer is cleared.
     weather_scratch: Vec<super::gles2_native::Gles2WeatherVertex>,
     /// Compact cached cloud geometry; no duplicate generic Vertex staging allocation.
@@ -4463,7 +4483,7 @@ impl Runtime {
             hud_animation_states: Vec::new(),
             sprite_animation_tracker: horizon_client_render::gles2_terrain::Gles2SpriteAnimationTracker::default(),
             sprite_animation_updates: Vec::new(),
-            cached_assets: None, glowing_scratch: Vec::new(), lightning_scratch: Vec::new(), weather_scratch: Vec::new(),
+            cached_assets: None, glowing_scratch: Vec::new(), weather_scratch: Vec::new(),
             cloud_mesh: horizon_client_render::clouds::Gles2Mesh::default(),
             cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),
             cloud_texture: (0, 0, Vec::new()),
@@ -5430,25 +5450,45 @@ impl Runtime {
         if !self.initialized { return Err("GLES2 assets must be reinitialized after EGL context loss".to_owned()); }
         self.ensure_surface_attached()?;
         self.ensure_context_current()?;
-        let expired_bytes = self.retiring_lods.values()
+        Self::draw_sections_parts(
+            &mut self.renderer, &mut self.retiring_lods, &mut self.recovery_cache_bytes,
+            self.detail_min_y, &self.visible_section_keys, self.apply_occlusion,
+            mvp, camera, fog_color, fog_range, max_section_distance, chunk_fade_ms,
+            draw_solid, draw_translucent,
+        )
+    }
+
+    fn draw_sections_parts(
+        renderer: &mut super::gles2_native::Backend,
+        retiring_lods: &mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
+        recovery_cache_bytes: &mut usize,
+        detail_min_y: i32,
+        visible_section_keys: &[[i32; 3]],
+        apply_occlusion: bool,
+        mvp: &[f32; 16], camera: &[f64; 3],
+        fog_color: &[f32; 4], fog_range: &[f32; 4], max_section_distance: f32,
+        chunk_fade_ms: u64,
+        draw_solid: bool, draw_translucent: bool,
+    ) -> Result<(), String> {
+        let expired_bytes = retiring_lods.values()
             .filter(|(_, retired_at)| retired_at.elapsed() >= Duration::from_millis(600))
             .try_fold(0usize, |total, (tile, _)| {
                 total.checked_add(lod_recovery_bytes(tile)
                     .ok_or_else(|| "Retiring Horizon LOD recovery-cache size overflow".to_owned())?)
                     .ok_or_else(|| "Horizon recovery-cache accounting overflow".to_owned())
             })?;
-        let remaining_bytes = self.recovery_cache_bytes.checked_sub(expired_bytes)
+        let remaining_bytes = recovery_cache_bytes.checked_sub(expired_bytes)
             .ok_or_else(|| "Horizon LOD recovery-cache accounting underflow".to_owned())?;
-        self.renderer.draw_sections(
+        renderer.draw_sections(
             mvp, camera, fog_color, fog_range, max_section_distance, chunk_fade_ms,
-            self.detail_min_y,
-            &self.visible_section_keys, self.apply_occlusion,
+            detail_min_y,
+            visible_section_keys, apply_occlusion,
             draw_solid, draw_translucent,
         )?;
-        self.retiring_lods.retain(|_, (_, retired_at)| {
+        retiring_lods.retain(|_, (_, retired_at)| {
             retired_at.elapsed() < Duration::from_millis(600)
         });
-        self.recovery_cache_bytes = remaining_bytes;
+        *recovery_cache_bytes = remaining_bytes;
         Ok(())
     }
 
@@ -5750,7 +5790,8 @@ impl Runtime {
             ),
         );
         // gfx.rs hand_globals = hand_projection * bob * view; portal/nausea
-        // spin is deliberately excluded from the first-person hand.
+        // spin is deliberately excluded. The native Hand pass also receives
+        // the world fog uniforms and cached field-44 dynamic lights.
         let hand_mvp = (hand_projection * frame_bob * frame_view.view).to_cols_array();
         // gfx.rs crosshair_globals = hand_projection * view (no bob, spin or fog).
         let crosshair_mvp = (hand_projection * frame_view.view).to_cols_array();
@@ -5785,14 +5826,6 @@ impl Runtime {
         let mut frame_emissive_layers = [[0u32; 4]; horizon_client_render::gles2_frame_v1::MAX_EMISSIVE_LAYERS];
         let frame_emissive_layer_count = super::gles2_native::decode_frame_v1_emissive_layers_into(
             native_frame_fields.field(46)?, &mut frame_emissive_layers,
-        )?;
-        let (frame_lightning_bolts, frame_lightning_uv) = super::gles2_native::decode_frame_v1_lightning(
-            native_frame_fields.field(48)?, 48,
-        )?;
-        // GLES2 is SDR-only: render the vanilla additive bolt pass. The WGPU
-        // alpha-only HDR mark is intentionally absent because no HDR target exists.
-        super::gles2_native::build_lightning_triangles(
-            &frame_lightning_bolts, frame_lightning_uv, frame_camera, &mut self.lightning_scratch,
         )?;
         if native_frame_fields.field(42)?.element_count() != 0 {
             let expected_atlas_bytes = (frame_hud.atlas_width as usize)
@@ -6021,218 +6054,136 @@ impl Runtime {
                 self.draw_end_sky(uv, &native_mvp)?;
             }
         }
-        // gfx.rs draws celestial bodies over the sky background and before
-        // stars/dark-disc. The same validated overlay-2 path handles the
-        // Overworld sun/moon and the End flash; dedicated sky/stars patchers
-        // remove their base preflight gates and install those ordered passes.
-        if !frame_underwater && !frame_sky_blocked
-            && native_frame_fields.field(52)?.element_count > 0
-        {
-            self.renderer.draw_frame_entity_pass_v1(
-                &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::Celestial,
-                &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-                frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-                &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-            )?;
+        // Ordered native Frame body: begin_frame/sky prelude remains Rust-owned,
+        // while post-hand outline, screen effects, crosshair, HUD and present
+        // are synchronous barriers inside the same fail-stop transaction.
+        // Synchronous Rust callbacks preserve interleaved sky/terrain and the
+        // post-Additive early-outline/debug/translucent-terrain block.
+        self.ensure_window_generation(generation)?;
+        if !self.initialized { return Err("GLES2 assets must be reinitialized after EGL context loss".to_owned()); }
+        self.ensure_surface_attached()?;
+        self.ensure_context_current()?;
+        let native_handle = self.renderer.check_owner()?;
+        let draw_celestial = !frame_underwater && !frame_sky_blocked
+            && native_frame_fields.field(52)?.element_count() > 0;
+        let Runtime {
+            renderer, egl, context_generation, frame_context_generation,
+            hud_ready, hud_animation_states, surface_attached, glowing_scratch,
+            player_camera, cloud_vbo, weather_scratch, retiring_lods,
+            recovery_cache_bytes, detail_min_y, visible_section_keys,
+            apply_occlusion, ..
+        } = self;
+        let mut barrier_context = OpaqueTerrainBarrierContext {
+            renderer,
+            cloud_vbo,
+            context_generation: *context_generation,
+            cloud_draw,
+            weather_ready: !weather_scratch.is_empty(),
+            frame_border: frame_border.as_ref(),
+            retiring_lods,
+            recovery_cache_bytes,
+            detail_min_y: *detail_min_y,
+            visible_section_keys,
+            apply_occlusion: *apply_occlusion,
+            mvp: &native_mvp,
+            camera: &frame_camera,
+            fog_color: &native_fog_color,
+            fog_range: &native_fog_range,
+            max_section_distance: frame_section_distance,
+            chunk_fade_ms,
+            outline_primary: &outline_primary,
+            outline_secondary: &outline_secondary,
+            outline_after_terrain: frame_outline_after_terrain,
+            outline_high_contrast: frame_outline_high_contrast,
+            debug_lines: &frame_debug_lines,
+            debug_lines_on_top: &frame_debug_lines_on_top,
+            framebuffer_size,
+            // Later sky/stars patchers populate these no-op callback payloads
+            // without changing this generated Runtime's borrow topology.
+            frame_stars: None,
+            draw_dark_disc: false,
+            sky_inverse_view: [0.0; 16],
+            aspect: 1.0,
+            tan_half_fov: 1.0,
+            sky_color: [0.0; 3],
+            sunrise_color: [0.0; 4],
+            sky_sunrise_fan: [[0.0; 4]; 32],
+            sky_fog_end: 0.0,
+            cloud_fog_end: 0.0,
+            egl,
+            surface_attached: *surface_attached,
+            frame_context_generation: *frame_context_generation,
+            hud_ready,
+            hud_animation_states,
+            glowing_scratch,
+            frame_screen_quads: &frame_screen_quads,
+            debug_crosshair: &frame_debug_crosshair,
+            crosshair_mvp: &crosshair_mvp,
+            frame_hud: &frame_hud,
+            error: None,
+        };
+        let mut failed_stage = 0u32;
+        let submit_code = unsafe {
+            crate::gles2_native::pavo_gles2_submit_frame_prefix_v1(
+                native_handle,
+                native_frame_fields.as_ptr(), 71,
+                native_frame_fields.descriptor_address as *const c_void,
+                native_frame_fields.frame_id, native_frame_fields.window_generation,
+                i32::from(draw_celestial),
+                frame_camera.as_ptr(),
+                native_mvp.as_ptr(), hand_mvp.as_ptr(), relative_origin.as_ptr(),
+                native_fog_color.as_ptr(), native_fog_range.as_ptr(),
+                frame_glint_alpha, frame_glint_ticks, i32::from(frame_nether_lighting),
+                frame_end_portal_sprites.as_ptr(), frame_shader_game_time,
+                frame_crumbling_sprite_size.as_ptr(),
+                frame_prefix_opaque_terrain_barrier,
+                (&mut barrier_context as *mut OpaqueTerrainBarrierContext<'_>).cast(),
+                &mut failed_stage,
+            )
+        };
+        let barrier_error = barrier_context.error.take();
+        let native_error = if submit_code == 1 { None } else { Some(barrier_context.renderer.native_error()) };
+        drop(barrier_context);
+        if submit_code != 1 {
+            let stage_name = match failed_stage {
+                1 => "cache identity validation",
+                2 => "Celestial entity pass",
+                3 => "NIGHT_STARS Rust barrier",
+                4 => "DARK_DISC Rust barrier",
+                5 => "OPAQUE_TERRAIN Rust barrier",
+                6 => "Default entity pass",
+                7 => "Text entity pass",
+                8 => "TranslucentItem entity pass",
+                9 => "CrumblingOpaque entity pass",
+                10 => "Shadow entity pass",
+                11 => "WaterMask entity pass",
+                12 => "Lightning field 48",
+                13 => "EnergySwirl entity pass",
+                14 => "Additive entity pass",
+                15 => "post-Additive early-outline/debug/translucent-terrain Rust barrier",
+                16 => "TranslucentParticle entity pass",
+                17 => "deferred outline Rust barrier",
+                18 => "CrumblingTranslucent entity pass",
+                19 => "clouds Rust barrier",
+                20 => "weather Rust barrier",
+                21 => "world-border Rust barrier",
+                22 => "SeeThrough entity pass",
+                23 => "first-person Hand depth clear/entity pass",
+                24 => "post-Hand glowing-outline Rust barrier",
+                25 => "screen-effects Rust barrier",
+                26 => "debug-crosshair Rust barrier",
+                27 => "HUD Rust barrier",
+                28 => "EGL present Rust barrier",
+                _ => "unknown prefix stage",
+            };
+            let detail = barrier_error.or(native_error)
+                .unwrap_or_else(|| "native prefix returned failure without an error detail".to_owned());
+            return Err(format!("Native Frame prefix {stage_name} failed (stage {failed_stage}): {detail}"));
         }
-        // Match Horizon's entity ordering around the opaque and translucent terrain passes.
-        // Default entities and polygon-offset text must be visible to the later glass/water draw;
-        // translucent items are blended before translucent terrain and do not write depth.
-        self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, true, false)?;
-        // C++ filters and converts the vanilla default materials directly from
-        // field 39, including End Portal and armour-glint overlays. End Portal
-        // quads suppress field-44 dynamic light per quad without splitting the
-        // batch, preserving Horizon's default material order.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::Default,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // Text displays use overlay 35 and the upstream TEXT_POLYGON_OFFSET pipeline.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::Text,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // Translucent item quads follow the solid entity/text batches and precede
-        // translucent terrain, so glass behind a held item remains visible.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::TranslucentItem,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // gfx.rs draws opaque breaking quads after translucent items and before
-        // entity shadows / the boat depth mask. Their stage origin is carried in
-        // Vertex::light and decoded by the dedicated unlit crumbling shader.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::CrumblingOpaque,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // Entity shadows use their dedicated shadow-colour pipeline, before the boat mask.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::Shadow,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // BoatRenderer's WATER_MASK writes depth while masking every colour channel.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::WaterMask,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // Match gfx.rs: lightning precedes EnergySwirlLayer and the ordinary
-        // additive entity slice; lightning uses SRC_ALPHA/ONE with GEQUAL and does not write depth.
-        if !self.lightning_scratch.is_empty() {
-            self.renderer.draw_entity_batch(
-                &self.lightning_scratch, &native_mvp, &relative_origin,
-                &native_fog_color, &native_fog_range, frame_glint_alpha, frame_glint_ticks,
-                true, false, false, false, false, false, false,
-                &frame_end_portal_sprites, frame_shader_game_time,
-            )?;
-        }
-        // EnergySwirlLayer is a separate unlit ONE/ONE pass. Its packed origin
-        // and size are preserved by the dedicated converter; the shared atlas
-        // is sampled directly and the pass does not write depth.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::EnergySwirl,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // Ordinary additive entities follow the vanilla energy-swirl pass.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::Additive,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // gfx.rs's ordinary outline and debug passes follow opaque world draws
-        // and precede translucent terrain. High contrast draws black secondary
-        // first (no depth write), then the bright primary stroke (depth write).
-        if !frame_outline_after_terrain && !outline_primary.is_empty() {
-            if frame_outline_high_contrast {
-                self.renderer.draw_lines(
-                    &outline_secondary, &native_mvp, &native_fog_color, &native_fog_range,
-                    framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-                    1.0 - 1.0 / 4096.0, true, true, false, true,
-                )?;
-            }
-            self.renderer.draw_lines(
-                &outline_primary, &native_mvp, &native_fog_color, &native_fog_range,
-                framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-                1.0 - 1.0 / 4096.0, true, true, true, true,
-            )?;
-        }
-        self.renderer.draw_lines(
-            &frame_debug_lines, &native_mvp, &native_fog_color, &native_fog_range,
-            framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-            1.0, false, true, false, true,
-        )?;
-        self.renderer.draw_lines(
-            &frame_debug_lines_on_top, &native_mvp, &native_fog_color, &native_fog_range,
-            framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-            1.0, false, false, false, true,
-        )?;
-        self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, false, true)?;
-        // Translucent-layer particles are intentionally late: they write depth after glass/water.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::TranslucentParticle,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // LevelRenderer.executeClassicTransparency draws deferred outlines
-        // after translucent terrain and translucent particles.
-        if frame_outline_after_terrain && !outline_primary.is_empty() {
-            if frame_outline_high_contrast {
-                self.renderer.draw_lines(
-                    &outline_secondary, &native_mvp, &native_fog_color, &native_fog_range,
-                    framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-                    1.0 - 1.0 / 4096.0, true, true, false, true,
-                )?;
-            }
-            self.renderer.draw_lines(
-                &outline_primary, &native_mvp, &native_fog_color, &native_fog_range,
-                framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-                1.0 - 1.0 / 4096.0, true, true, true, true,
-            )?;
-        }
-        // Translucent breaking quads are deliberately after translucent terrain,
-        // translucent particles and deferred outlines, immediately before clouds/weather.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::CrumblingTranslucent,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // gfx.rs::executeClassicTransparency: clouds follow translucent terrain,
-        // translucent particles and deferred outlines, then rain/snow follows clouds.
-        if let Some((uniform, white_uv)) = cloud_draw {
-            let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);
-            self.cloud_vbo.draw_if_ready(self.context_generation, || {
-                self.renderer.draw_clouds(
-                    &native_mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end,
-                )
-            })?;
-        }
-        if !self.weather_scratch.is_empty() {
-            self.renderer.draw_weather(&native_mvp, &native_fog_color, &native_fog_range)?;
-        }
-        // LevelRenderer renders the vanilla world border after weather and
-        // immediately before the see-through text layer.
-        if let Some(border) = frame_border.as_ref() {
-            if !border.sides.is_empty() {
-                self.renderer.draw_border(
-                    &native_mvp, border.color, border.model_offset,
-                    border.texture_offset, &border.sides,
-                )?;
-            }
-        }
-        // Match LevelRenderer.executeSeeThrough: name tags/text are drawn over
-        // the completed world with depth testing forced to ALWAYS and no writes.
-        self.renderer.draw_frame_entity_pass_v1(
-            &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::SeeThrough,
-            &native_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-            frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-            &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-        )?;
-        // GameRenderer.render3dHud: the hand is camera-relative, uses its own
-        // hudFov projection with bob and clears reversed-Z depth to zero. The
-        // hand shader still receives frame fog and field-44 dynamic lighting.
-        if native_frame_fields.field(54)?.element_count > 0 {
-            self.renderer.clear_depth_for_hand()?;
-            self.renderer.draw_frame_entity_pass_v1(
-                &native_frame_fields, super::gles2_native::NativeFrameEntityPassV1::Hand,
-                &hand_mvp, &relative_origin, &native_fog_color, &native_fog_range,
-                frame_glint_alpha, frame_glint_ticks, frame_nether_lighting,
-                &frame_end_portal_sprites, frame_shader_game_time, &frame_crumbling_sprite_size,
-            )?;
-        }
-        // Horizon's glowing-entity silhouette/Sobel/blur/composite follows the
-        // first-person hand and precedes the depth-cleared debug crosshair pass.
-        if !self.glowing_scratch.is_empty() {
-            self.renderer.draw_entity_outline(&native_mvp)?;
-        }
-        // gfx.rs opens a separate depth-cleared, depth-disabled pass for the
-        // debug crosshair after the hand/screen effects and before the HUD.
-        self.renderer.draw_lines(
-            &frame_debug_crosshair, &crosshair_mvp, &[0.0; 4], &native_fog_range,
-            framebuffer_size[0] as f32, framebuffer_size[1] as f32,
-            1.0, false, false, false, false,
-        )?;
-        self.draw_hud(generation, &frame_hud, framebuffer_size)?;
-        self.present(generation)?;
         // Keep the exact decoded player-eye snapshot paired with the last frame
         // actually presented. Upstream camera overlays are already baked into
         // HUD field 35; shader-pack uniforms remain rejected by the active-pack gate.
-        self.player_camera = Some(frame_player_camera);
+        *player_camera = Some(frame_player_camera);
         Ok(())
     }
 
@@ -6359,6 +6310,269 @@ impl Runtime {
             assets.animated_layers.insert(layer, replacement);
         }
         Ok(())
+    }
+}
+
+struct OpaqueTerrainBarrierContext<'a> {
+    renderer: &'a mut super::gles2_native::Backend,
+    cloud_vbo: &'a horizon_client_render::clouds::CloudVboResidency,
+    context_generation: u64,
+    cloud_draw: Option<(horizon_client_render::clouds::Uniform, [f32; 2])>,
+    weather_ready: bool,
+    frame_border: Option<&'a super::gles2_native::FrameV1Border>,
+    retiring_lods: &'a mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
+    recovery_cache_bytes: &'a mut usize,
+    detail_min_y: i32,
+    visible_section_keys: &'a [[i32; 3]],
+    apply_occlusion: bool,
+    mvp: &'a [f32; 16],
+    camera: &'a [f64; 3],
+    fog_color: &'a [f32; 4],
+    fog_range: &'a [f32; 4],
+    max_section_distance: f32,
+    chunk_fade_ms: u64,
+    outline_primary: &'a [[f32; 8]],
+    outline_secondary: &'a [[f32; 8]],
+    outline_after_terrain: bool,
+    outline_high_contrast: bool,
+    debug_lines: &'a [[f32; 8]],
+    debug_lines_on_top: &'a [[f32; 8]],
+    framebuffer_size: [u32; 2],
+    frame_stars: Option<([f32; 16], f32)>,
+    draw_dark_disc: bool,
+    sky_inverse_view: [f32; 16],
+    aspect: f32,
+    tan_half_fov: f32,
+    sky_color: [f32; 3],
+    sunrise_color: [f32; 4],
+    sky_sunrise_fan: [[f32; 4]; 32],
+    sky_fog_end: f32,
+    cloud_fog_end: f32,
+    egl: &'a EglOwner,
+    surface_attached: bool,
+    frame_context_generation: u64,
+    hud_ready: &'a mut bool,
+    hud_animation_states: &'a mut Vec<(usize, usize, u32)>,
+    glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],
+    frame_screen_quads: &'a [horizon_client_render::gles2_frame_v1::ScreenQuadV1],
+    debug_crosshair: &'a [[f32; 8]],
+    crosshair_mvp: &'a [f32; 16],
+    frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,
+    error: Option<String>,
+}
+
+fn frame_prefix_night_stars_barrier(
+    context: &mut OpaqueTerrainBarrierContext<'_>,
+) -> Result<(), String> {
+    if let Some((matrix, brightness)) = context.frame_stars {
+        context.renderer.draw_stars(&matrix, brightness)?;
+    }
+    Ok(())
+}
+
+fn frame_prefix_dark_disc_barrier(
+    context: &mut OpaqueTerrainBarrierContext<'_>,
+) -> Result<(), String> {
+    if context.draw_dark_disc {
+        context.renderer.draw_sky_background(
+            &context.sky_inverse_view,
+            context.aspect,
+            context.tan_half_fov,
+            context.fog_color,
+            &context.sky_color,
+            &context.sunrise_color,
+            &context.sky_sunrise_fan,
+            context.sky_fog_end,
+            context.cloud_fog_end,
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
+    user_data: *mut c_void,
+    event_id: u32,
+) -> i32 {
+    if user_data.is_null() { return 1; }
+    let context = unsafe { &mut *user_data.cast::<OpaqueTerrainBarrierContext<'_>>() };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+        match event_id {
+            2 => frame_prefix_night_stars_barrier(context),
+            3 => frame_prefix_dark_disc_barrier(context),
+            1 => Runtime::draw_sections_parts(
+                context.renderer,
+                context.retiring_lods,
+                context.recovery_cache_bytes,
+                context.detail_min_y,
+                context.visible_section_keys,
+                context.apply_occlusion,
+                context.mvp,
+                context.camera,
+                context.fog_color,
+                context.fog_range,
+                context.max_section_distance,
+                context.chunk_fade_ms,
+                true,
+                false,
+            ),
+            4 => {
+                // Match gfx.rs: the early glowing outline is conditional and
+                // precedes both debug-line batches; translucent terrain follows.
+                if !context.outline_after_terrain && !context.outline_primary.is_empty() {
+                    if context.outline_high_contrast {
+                        context.renderer.draw_lines(
+                            context.outline_secondary, context.mvp, context.fog_color, context.fog_range,
+                            context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                            1.0 - 1.0 / 4096.0, true, true, false, true,
+                        )?;
+                    }
+                    context.renderer.draw_lines(
+                        context.outline_primary, context.mvp, context.fog_color, context.fog_range,
+                        context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                        1.0 - 1.0 / 4096.0, true, true, true, true,
+                    )?;
+                }
+                context.renderer.draw_lines(
+                    context.debug_lines, context.mvp, context.fog_color, context.fog_range,
+                    context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                    1.0, false, true, false, true,
+                )?;
+                context.renderer.draw_lines(
+                    context.debug_lines_on_top, context.mvp, context.fog_color, context.fog_range,
+                    context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                    1.0, false, false, false, true,
+                )?;
+                Runtime::draw_sections_parts(
+                    context.renderer,
+                    context.retiring_lods,
+                    context.recovery_cache_bytes,
+                    context.detail_min_y,
+                    context.visible_section_keys,
+                    context.apply_occlusion,
+                    context.mvp,
+                    context.camera,
+                    context.fog_color,
+                    context.fog_range,
+                    context.max_section_distance,
+                    context.chunk_fade_ms,
+                    false,
+                    true,
+                )
+            }
+            5 => {
+                if context.outline_after_terrain && !context.outline_primary.is_empty() {
+                    if context.outline_high_contrast {
+                        context.renderer.draw_lines(
+                            context.outline_secondary, context.mvp, context.fog_color, context.fog_range,
+                            context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                            1.0 - 1.0 / 4096.0, true, true, false, true,
+                        )?;
+                    }
+                    context.renderer.draw_lines(
+                        context.outline_primary, context.mvp, context.fog_color, context.fog_range,
+                        context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                        1.0 - 1.0 / 4096.0, true, true, true, true,
+                    )?;
+                }
+                Ok(())
+            }
+            6 => {
+                if let Some((uniform, white_uv)) = context.cloud_draw {
+                    let cloud_vbo = context.cloud_vbo;
+                    let context_generation = context.context_generation;
+                    let renderer = &mut *context.renderer;
+                    let mvp = context.mvp;
+                    let cloud_fog_end = context.cloud_fog_end;
+                    cloud_vbo.draw_if_ready(context_generation, || {
+                        renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)
+                    })?;
+                }
+                Ok(())
+            }
+            7 => {
+                if context.weather_ready {
+                    context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;
+                }
+                Ok(())
+            }
+            8 => {
+                if let Some(border) = context.frame_border {
+                    if !border.sides.is_empty() {
+                        context.renderer.draw_border(
+                            context.mvp, border.color, border.model_offset,
+                            border.texture_offset, &border.sides,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            9 => {
+                // WGPU's glowing-entity silhouette/Sobel/blur/composite follows
+                // the native first-person hand and precedes screen effects.
+                if !context.glowing_scratch.is_empty() {
+                    context.renderer.draw_entity_outline(context.mvp)?;
+                }
+                Ok(())
+            }
+            10 => context.renderer.draw_screen_quads(
+                context.frame_screen_quads, context.framebuffer_size,
+            ),
+            11 => context.renderer.draw_lines(
+                context.debug_crosshair, context.crosshair_mvp, &[0.0; 4], context.fog_range,
+                context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
+                1.0, false, false, false, false,
+            ),
+            12 => {
+                *context.hud_ready = false;
+                if context.hud_animation_states.len() != context.frame_hud.animation_state_count {
+                    let additional = context.frame_hud.animation_state_count
+                        .saturating_sub(context.hud_animation_states.len());
+                    context.hud_animation_states.try_reserve(additional)
+                        .map_err(|_| "Not enough memory to reserve HUD animation commit state".to_owned())?;
+                    context.hud_animation_states.resize(
+                        context.frame_hud.animation_state_count,
+                        (usize::MAX, usize::MAX, u32::MAX),
+                    );
+                }
+                context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;
+                // Commit only atlas animation frames whose patches were uploaded
+                // and whose HUD draw completed successfully.
+                for &(index, state) in &context.frame_hud.animation_states {
+                    if let Some(previous) = context.hud_animation_states.get_mut(index) {
+                        *previous = state;
+                    }
+                }
+                *context.hud_ready = true;
+                Ok(())
+            }
+            13 => {
+                if !context.surface_attached {
+                    return Err("GLES2 surface detached before Frame v1 presentation".to_owned());
+                }
+                if !*context.hud_ready {
+                    return Err("GLES2 frame has no successfully drawn HUD; refusing to present a stale or incomplete back buffer".to_owned());
+                }
+                // Consume the frame-ready token before the fallible EGL swap.
+                *context.hud_ready = false;
+                if context.context_generation != context.frame_context_generation {
+                    return Err("GLES2 context changed before presentation; redraw the complete frame on the restored context".to_owned());
+                }
+                context.egl.present()
+            }
+            _ => Err(format!("Unexpected native Frame prefix barrier event {event_id}")),
+        }
+    }));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            context.error = Some(error);
+            1
+        }
+        Err(_) => {
+            context.error = Some(format!("Rust panic in Frame prefix barrier event {event_id}; panic was contained at the FFI boundary"));
+            1
+        }
     }
 }
 

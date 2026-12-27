@@ -42,8 +42,9 @@ egl = ROOT / "crates/horizon-client/src/android/gles2_egl.rs"
 runtime_adapter = ROOT / "crates/horizon-client/src/android/gles2_game_runtime_adapter.rs"
 gfx = ROOT / "crates/horizon-client-render/src/gfx.rs"
 clouds = ROOT / "crates/horizon-client-render/src/clouds.rs"
+frame = ROOT / "crates/horizon-client-render/src/frame.rs"
 native_rs = ROOT / "crates/horizon-android/gles2_native.rs"
-if not game.is_file() or not egl.is_file() or not gfx.is_file() or not clouds.is_file() or not native_rs.is_file():
+if not game.is_file() or not egl.is_file() or not gfx.is_file() or not clouds.is_file() or not frame.is_file() or not native_rs.is_file():
     raise SystemExit("Game/Runtime sources are missing; run renderer-game-object.py and GLES2 native build first")
 
 gfx_source = gfx.read_text(encoding="utf-8")
@@ -113,11 +114,34 @@ if missing_game:
     raise SystemExit("GameRendererBackend does not expose the complete native call surface: " + ", ".join(missing_game))
 game_source = once(
     game_source,
+    '''end_sky_sprite: self
+                .gui
+                .atlas
+                .sprites
+                .get("environment/end_sky")
+                .map(|r| [r.u0, r.v0, r.u1, r.v1]),''',
+    '''end_sky_sprite: (self.dim == Dim::End && self.settings.horizon.sky)
+                .then(|| self.gui.atlas.sprites.get("environment/end_sky"))
+                .flatten()
+                .map(|r| [r.u0, r.v0, r.u1, r.v1]),''',
+    "scope End sky atlas sprite to the active End dimension",
+)
+game_source = once(
+    game_source,
     "impl GameRendererBackend for Renderer {",
     'include!("android/gles2_game_backend.rs");\n\nimpl GameRendererBackend for Renderer {',
     "GameRendererBackend implementation insertion",
 )
 game.write_text(game_source, encoding="utf-8")
+
+frame_source = frame.read_text(encoding="utf-8")
+frame_source = once(
+    frame_source,
+    "/// End sky atlas bounds (u0, v0, u1, v1); absent when the sprite is missing.",
+    "/// End sky atlas bounds (u0, v0, u1, v1); present only when the End sky is active and the sprite is resident.",
+    "document active End sky sprite residency",
+)
+frame.write_text(frame_source, encoding="utf-8")
 
 egl_source = egl.read_text(encoding="utf-8")
 for marker in (
@@ -134,8 +158,9 @@ for marker in (
     "chunk_fade_ms: u64,",
     "let frame_chunk_fade = super::gles2_native::decode_frame_v1_f32(native_frame_fields.field(70)?, 70)?;",
     "let chunk_fade_ms = (f64::from(frame_chunk_fade) * 1000.0).floor().max(0.0) as u64;",
-    "frame_section_distance, chunk_fade_ms, true, false",
-    "frame_section_distance, chunk_fade_ms, false, true",
+    "if animated_textures {\n            self.update_sprite_animations(frame_ticks)?;\n        }",
+    "max_section_distance: frame_section_distance,",
+    "fn frame_prefix_opaque_terrain_barrier(",
     "cloud_mesh: horizon_client_render::clouds::Gles2Mesh",
     "cloud_vbo: horizon_client_render::clouds::CloudVboResidency",
     "cloud_texture: (u32, u32, Vec<bool>)",
@@ -146,8 +171,8 @@ for marker in (
     "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
     "self.renderer.prepare_clouds(&self.cloud_mesh.vertices)",
     "})?;",
-    "self.renderer.draw_clouds(",
-    "frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)",
+    "renderer.draw_clouds(",
+    "let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);",
     "pub(crate) fn visible_block_entities(",
     "section.block_entities.iter()",
     "uploaded_at: std::time::Instant",
@@ -158,6 +183,26 @@ for marker in (
 ):
     if marker not in egl_source:
         raise SystemExit("GLES2 Runtime sprite-animation residency support is missing " + marker)
+opaque_callback_start = egl_source.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
+if opaque_callback_start < 0:
+    raise SystemExit("GLES2 Runtime opaque terrain callback is missing")
+opaque_callback_end = egl_source.find("\n}\n", opaque_callback_start)
+if opaque_callback_end < 0:
+    raise SystemExit("GLES2 Runtime opaque terrain callback is unterminated")
+opaque_callback = egl_source[opaque_callback_start:opaque_callback_end]
+opaque_callback_flat = " ".join(opaque_callback.split())
+for marker in (
+    "context.max_section_distance,",
+    "context.chunk_fade_ms,",
+    "true, false,",
+    "false, true,",
+):
+    if marker not in opaque_callback_flat:
+        raise SystemExit("GLES2 Runtime opaque terrain callback lost shared frame-distance/solid-pass semantics: " + marker)
+animation_update_at = egl_source.find("self.update_sprite_animations(frame_ticks)?;")
+prefix_submit_at = egl_source.find("let submit_code = unsafe {")
+if animation_update_at < 0 or prefix_submit_at < 0 or animation_update_at >= prefix_submit_at:
+    raise SystemExit("GLES2 Runtime sprite-animation residency updates must complete before the Frame prefix transaction")
 runtime_adapter_source = runtime_adapter.read_text(encoding="utf-8")
 for marker in (
     "let animated_hud_ticks = if animated_textures { frame.ticks } else { 0 };",
@@ -200,16 +245,17 @@ pub fn camera_frustum_for_screen(
 ) -> Frustum {
     let view = View::screen(yaw, pitch, fov_degrees, aspect, depth_far);
     let views = ViewSet::single(view);
-    Frustum { planes: frustum(views.cull().view_proj(bob)) }
+    Frustum::new((frustum(views.cull().view_proj(bob))).map(|plane| plane.to_array()))
 }
 
 """
-gfx_source = once(
-    gfx_source,
-    "/// Vanilla's `Projection`:",
-    frustum_helper + "/// Vanilla's `Projection`:",
-    "backend-neutral camera frustum helper",
-)
+if "pub fn camera_frustum_for_screen(" not in gfx_source:
+    gfx_source = once(
+        gfx_source,
+        "/// Vanilla's `Projection`:",
+        frustum_helper + "/// Vanilla's `Projection`:",
+        "backend-neutral camera frustum helper",
+    )
 gfx.write_text(gfx_source, encoding="utf-8")
 
 clouds_source = clouds.read_text(encoding="utf-8")

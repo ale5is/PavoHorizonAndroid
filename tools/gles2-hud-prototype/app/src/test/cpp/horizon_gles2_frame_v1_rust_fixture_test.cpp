@@ -203,6 +203,32 @@ int main(int argc, char** argv) {
                  entity_context.bound_to_frame && entity_context.frame_id == frame_id &&
                  entity_context.window_generation == generation,
                  "FrameViewV1 dynamic-light context did not preserve field 44 and frame identity")) return 1;
+    const auto validate_dynamic_light_record = [&](const std::array<float, 4>& record) {
+        auto modified_fields = fields;
+        alignas(8) std::array<float, 4> aligned_record = record;
+        modified_fields[43].payload.data = reinterpret_cast<std::uint8_t*>(aligned_record.data());
+        auto modified_descriptor = descriptor;
+        modified_descriptor.fields = modified_fields.data();
+        FrameViewV1 modified_view;
+        if (!modified_view.bind(&modified_descriptor, generation))
+            return FrameEntityDecodeError::InvalidPayload;
+        FrameEntityDecodeContextV1 modified_context{};
+        return prepare_frame_entity_decode_context_v1(modified_view, &modified_context);
+    };
+    const float nonfinite_light = std::numeric_limits<float>::quiet_NaN();
+    if (!require(validate_dynamic_light_record({nonfinite_light, 0.0f, 0.0f, 12.0f}) ==
+                     FrameEntityDecodeError::InvalidDynamicLights,
+                 "native Frame preflight must reject non-finite field-44 light positions before clear")) return 1;
+    if (!require(validate_dynamic_light_record({0.0f, 0.0f, 0.0f, 15.5f}) ==
+                     FrameEntityDecodeError::InvalidDynamicLights,
+                 "native Frame preflight must reject non-integer field-44 light levels before clear")) return 1;
+    std::array<float, 68> too_many_lights{};
+    FrameEntityDecodeContextV1 too_many_light_context{};
+    if (!require(prepare_frame_entity_decode_context_v1(
+                     reinterpret_cast<const std::uint8_t*>(too_many_lights.data()),
+                     sizeof(too_many_lights), 17u, &too_many_light_context) ==
+                     FrameEntityDecodeError::InvalidDynamicLights,
+                 "native Frame preflight must reject more than 16 field-44 lights before clear")) return 1;
     if (!require(validate_frame_entity_spans_empty_v1(view) == FrameEntityDecodeError::UnsupportedMaterialBatch,
                  "non-empty shader-pack entity spans must fail closed before the frame is cleared")) return 1;
     if (!require(validate_frame_entity_dispatch_v1(view, &entity_context, 1024u, 1024u) ==
@@ -433,6 +459,21 @@ int main(int argc, char** argv) {
     if (!require(validate_modified_field(54u, invalid_hand) ==
                      FrameEntityDecodeError::InvalidHandMetadata,
                  "hand pass must reject tier and OIT bits")) return 1;
+
+    const auto with_nonfinite_position = [&](std::uint32_t field_id, std::uint32_t layer) {
+        auto bytes = with_layer(field_id, layer);
+        const float nonfinite = std::numeric_limits<float>::quiet_NaN();
+        std::memcpy(bytes.data(), &nonfinite, sizeof(nonfinite));
+        return bytes;
+    };
+    for (const auto& item : std::array<std::pair<std::uint32_t, std::uint32_t>, 5>{
+             std::pair{39u, 7u}, std::pair{49u, 2u}, std::pair{50u, 2u},
+             std::pair{52u, 0x00040002u}, std::pair{54u, 7u}}) {
+        const auto nonfinite_position = with_nonfinite_position(item.first, item.second);
+        if (!require(validate_modified_field(item.first, nonfinite_position) ==
+                         FrameEntityDecodeError::NonFinite,
+                     "native pre-clear entity dispatch must reject non-finite positions in all five vertex fields")) return 1;
+    }
 
     const auto validate_resource_quad_case = [&](const std::array<std::uint8_t, 176>& entity_quad,
                                                   const std::array<float, 8>& portal_rects,

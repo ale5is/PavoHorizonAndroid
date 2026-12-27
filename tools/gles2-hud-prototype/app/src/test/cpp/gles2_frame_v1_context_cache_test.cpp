@@ -1,4 +1,5 @@
 #include "horizon_gles2_bridge.h"
+#include "gles2_frame_submit_prefix.h"
 
 #include <array>
 #include <cassert>
@@ -147,6 +148,33 @@ void test_failed_replacement_preflight_cannot_leave_previous_context_valid() {
         fixture.views.data(), kFieldCount) == nullptr);
 }
 
+void test_prefix_fails_closed_on_real_cache_identity_mismatch() {
+    Fixture fixture;
+    FrameEntityDecodeContextCacheV1 cache;
+    assert(cache.store(&fixture.descriptor, 1234u, 7u,
+        fixture.views.data(), kFieldCount, fixture.prepared));
+
+    auto wrong_descriptor = fixture.descriptor;
+    std::uint32_t failed_stage = 0u;
+    std::uint32_t draw_count = 0u;
+    std::uint32_t callback_count = 0u;
+    const bool submitted = execute_frame_submit_prefix_v1(
+        [&]() {
+            return cache.get(&wrong_descriptor, 1234u, 7u,
+                fixture.views.data(), kFieldCount) != nullptr;
+        },
+        [&](std::uint32_t) { ++draw_count; return true; },
+        [&](std::uint32_t) { ++callback_count; return true; },
+        &failed_stage);
+
+    assert(!submitted);
+    assert(draw_count == 0u);
+    assert(callback_count == 0u);
+    assert(failed_stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CacheIdentity));
+    assert(cache.get(&fixture.descriptor, 1234u, 7u,
+        fixture.views.data(), kFieldCount) == nullptr);
+}
+
 } // namespace
 
 int main() {
@@ -154,5 +182,6 @@ int main() {
     test_cache_rejects_descriptor_frame_and_generation_mismatches();
     test_cache_rejects_field44_table_mismatch_and_can_be_invalidated();
     test_failed_replacement_preflight_cannot_leave_previous_context_valid();
+    test_prefix_fails_closed_on_real_cache_identity_mismatch();
     return 0;
 }

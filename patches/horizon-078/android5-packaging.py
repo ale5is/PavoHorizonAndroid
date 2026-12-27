@@ -72,6 +72,12 @@ def apply(root: Path) -> None:
     else:
         raise SystemExit("Expected one known pristine or Android 5 sprite-policy feature selector in android_build.py")
 
+    armv7_runtime_copy = """    if args.abi == 'armeabi-v7a':
+        cxx_runtime = ndk / 'sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so'
+        if not cxx_runtime.is_file():
+            raise FileNotFoundError(f'Android NDK ARMv7 C++ runtime not found: {cxx_runtime}')
+        shutil.copyfile(cxx_runtime, staging / 'libc++_shared.so')
+"""
     runtime_copy = """    cxx_runtime_dir = {
         'armeabi-v7a': 'arm-linux-androideabi',
         'x86': 'i686-linux-android',
@@ -83,12 +89,23 @@ def apply(root: Path) -> None:
         raise FileNotFoundError(cxx_runtime)
     shutil.copyfile(cxx_runtime, staging / 'libc++_shared.so')
 """
-    b2 = insert_before_exact(
-        b2,
-        "    assets = ROOT / '.local/android/gradle-assets'\n",
-        runtime_copy,
-        "ABI-matched libc++_shared packaging",
-    )
+    old_runtime_count = b2.count(armv7_runtime_copy)
+    new_runtime_count = b2.count(runtime_copy)
+    if old_runtime_count > 1 or new_runtime_count > 1:
+        raise SystemExit("ABI-matched libc++_shared staging appears more than once")
+    if old_runtime_count == 1 and new_runtime_count == 1:
+        # android5_patch.py installs the ARMv7-only copy first. Replace that
+        # duplicate after the all-ABI mapping has already been installed.
+        b2 = b2.replace(armv7_runtime_copy, "")
+    elif old_runtime_count == 1:
+        b2 = replace_exact(b2, armv7_runtime_copy, runtime_copy, "ARMv7-only C++ runtime staging")
+    elif new_runtime_count == 0:
+        b2 = insert_before_exact(
+            b2,
+            "    assets = ROOT / '.local/android/gradle-assets'\n",
+            runtime_copy,
+            "ABI-matched libc++_shared packaging",
+        )
 
     if "0x00030000" in m2 or min_sdk_pristine in b2 or min_sdk_android5_patch in b2:
         raise SystemExit("Android 5 packaging patch did not close all API/GLES3 declarations")

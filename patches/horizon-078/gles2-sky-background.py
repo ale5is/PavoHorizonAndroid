@@ -34,7 +34,13 @@ for name in ("gles2-sky-background.h", "gles2-sky-background.cpp"):
         shutil.copyfile(src, dst)
 
 h = bridge_h.read_text(encoding="utf-8")
-h = once(h, "int pavo_gles2_draw_sections(\n", """int pavo_gles2_initialize_sky_background(PavoGles2Handle* handle);
+sky_header_markers = (
+    "int pavo_gles2_initialize_sky_background(",
+    "int pavo_gles2_draw_sky_background(",
+)
+sky_header_counts = tuple(h.count(marker) for marker in sky_header_markers)
+if sky_header_counts == (0, 0):
+    h = once(h, "int pavo_gles2_draw_sections(\n", """int pavo_gles2_initialize_sky_background(PavoGles2Handle* handle);
 int pavo_gles2_draw_sky_background(
     PavoGles2Handle* handle, const float inverse_view[16], float aspect,
     float tan_half_fov, const float fog_color[4], const float sky_color[3],
@@ -42,6 +48,8 @@ int pavo_gles2_draw_sky_background(
     float cloud_fog_end, int dark_disc);
 int pavo_gles2_draw_sections(
 """, "bridge declarations")
+elif sky_header_counts != (1, 1):
+    raise SystemExit(f"bridge declarations: expected one sky declaration each, found {sky_header_counts}")
 bridge_h.write_text(h, encoding="utf-8")
 
 cpp = bridge_cpp.read_text(encoding="utf-8")
@@ -75,7 +83,15 @@ extern "C" int pavo_gles2_draw_sky_background(
 }
 
 '''
-cpp = once(cpp, 'extern "C" int pavo_gles2_draw_sections(\n', sky_api + 'extern "C" int pavo_gles2_draw_sections(\n', "bridge sky API")
+sky_cpp_markers = (
+    'extern "C" int pavo_gles2_initialize_sky_background(',
+    'extern "C" int pavo_gles2_draw_sky_background(',
+)
+sky_cpp_counts = tuple(cpp.count(marker) for marker in sky_cpp_markers)
+if sky_cpp_counts == (0, 0):
+    cpp = once(cpp, 'extern "C" int pavo_gles2_draw_sections(\n', sky_api + 'extern "C" int pavo_gles2_draw_sections(\n', "bridge sky API")
+elif sky_cpp_counts != (1, 1):
+    raise SystemExit(f"bridge sky API: expected one definition each, found {sky_cpp_counts}")
 bridge_cpp.write_text(cpp, encoding="utf-8")
 
 build = build_rs.read_text(encoding="utf-8")
@@ -84,7 +100,13 @@ build = once(build, '        .file(native.join("gles2_terrain_renderer.cpp"))\n'
 build_rs.write_text(build, encoding="utf-8")
 
 rs = native_rs.read_text(encoding="utf-8")
-rs = once(rs, '    fn pavo_gles2_draw_sections(\n', '''    fn pavo_gles2_initialize_sky_background(handle: *mut c_void) -> i32;
+sky_ffi_markers = (
+    "fn pavo_gles2_initialize_sky_background(",
+    "fn pavo_gles2_draw_sky_background(",
+)
+sky_ffi_counts = tuple(rs.count(marker) for marker in sky_ffi_markers)
+if sky_ffi_counts == (0, 0):
+    rs = once(rs, '    fn pavo_gles2_draw_sections(\n', '''    fn pavo_gles2_initialize_sky_background(handle: *mut c_void) -> i32;
     fn pavo_gles2_draw_sky_background(
         handle: *mut c_void, inverse_view: *const f32, aspect: f32, tan_half_fov: f32,
         fog_color: *const f32, sky_color: *const f32, sunrise: *const f32,
@@ -92,7 +114,16 @@ rs = once(rs, '    fn pavo_gles2_draw_sections(\n', '''    fn pavo_gles2_initial
     ) -> i32;
     fn pavo_gles2_draw_sections(
 ''', "Rust FFI")
-rs = once(rs, '    pub(crate) fn draw_sections(\n', '''    pub(crate) fn ensure_sky_initialized(&mut self) -> Result<(), String> {
+elif sky_ffi_counts != (1, 1):
+    raise SystemExit(f"Rust FFI: expected one sky declaration each, found {sky_ffi_counts}")
+
+sky_method_markers = (
+    "pub(crate) fn ensure_sky_initialized(",
+    "pub(crate) fn draw_sky_background(",
+)
+sky_method_counts = tuple(rs.count(marker) for marker in sky_method_markers)
+if sky_method_counts == (0, 0):
+    rs = once(rs, '    pub(crate) fn draw_sections(\n', '''    pub(crate) fn ensure_sky_initialized(&mut self) -> Result<(), String> {
         let handle = self.check_owner()?;
         let ok = unsafe { pavo_gles2_initialize_sky_background(handle) };
         if ok == 1 { Ok(()) } else { Err(self.native_error()) }
@@ -110,11 +141,17 @@ rs = once(rs, '    pub(crate) fn draw_sections(\n', '''    pub(crate) fn ensure_
     }
     pub(crate) fn draw_sections(
 ''', "Rust sky methods")
+elif sky_method_counts != (1, 1):
+    raise SystemExit(f"Rust sky methods: expected one method each, found {sky_method_counts}")
 native_rs.write_text(rs, encoding="utf-8")
 
 helper = Path(__file__).with_name("gles2-sky-fan-helper.rs").read_text(encoding="utf-8") + "\n"
 rt = runtime.read_text(encoding="utf-8")
-rt = once(rt, 'impl Runtime {\n', helper + 'impl Runtime {\n', "sunrise fan helper")
+helper_count = rt.count("fn gles2_sunrise_fan_normals(")
+if helper_count == 0:
+    rt = once(rt, 'impl Runtime {\n', helper + 'impl Runtime {\n', "sunrise fan helper")
+elif helper_count != 1:
+    raise SystemExit(f"sunrise fan helper: expected one definition, found {helper_count}")
 # The background and sunrise pass supports daytime Overworld frames. The
 # generated Runtime skips sky/celestial passes when sky_blocked and submits the
 # dark-disc pass after the stars pass, matching the upstream order.
@@ -152,18 +189,28 @@ native_celestial_gate = "        let draw_celestial = !frame_underwater && !fram
 native_celestial_if_gate = "        if !frame_underwater && !frame_sky_blocked\n            && native_frame_fields.field(52)?.element_count > 0"
 if celestial_gate in rt:
     rt = once(rt, celestial_gate, celestial_gate_with_water, "underwater celestial visibility")
-elif ((native_celestial_gate in rt or native_celestial_if_gate in rt)
-      and "NativeFrameEntityPassV1::Celestial" in rt):
+elif (native_celestial_gate in rt and "pavo_gles2_submit_frame_prefix_v1(" in rt):
+    # The Frame submit prefix owns Celestial; its boolean is passed into C++.
+    pass
+elif (native_celestial_if_gate in rt and "NativeFrameEntityPassV1::Celestial" in rt):
     # Native Frame v1 owns the celestial draw. The existing bool is the
     # pre-clear/submit gate; do not resurrect the removed Rust Vec batch.
     pass
 elif celestial_gate_with_water not in rt:
     raise SystemExit("underwater celestial visibility: native Frame gate or legacy Rust gate is missing")
-rt = once(rt, '        let frame_fog_data = super::gles2_native::decode_frame_v1_optional_fogdata(native_frame_fields.field(27)?, 27)?;\n',
-          '        let frame_fog_data = super::gles2_native::decode_frame_v1_optional_fogdata(native_frame_fields.field(27)?, 27)?;\n        let sky_fog_end = frame_fog_data.map_or(frame_distance.min(512.0), |fog| fog.sky_end);\n        let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);\n', "sky fog ends")
+fog_end_markers = (
+    "let sky_fog_end = frame_fog_data.map_or(frame_distance.min(512.0), |fog| fog.sky_end);",
+    "let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);",
+)
+fog_end_counts = tuple(rt.count(marker) for marker in fog_end_markers)
+if fog_end_counts == (0, 0):
+    rt = once(rt, '        let frame_fog_data = super::gles2_native::decode_frame_v1_optional_fogdata(native_frame_fields.field(27)?, 27)?;\n',
+              '        let frame_fog_data = super::gles2_native::decode_frame_v1_optional_fogdata(native_frame_fields.field(27)?, 27)?;\n        let sky_fog_end = frame_fog_data.map_or(frame_distance.min(512.0), |fog| fog.sky_end);\n        let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);\n', "sky fog ends")
+elif fog_end_counts != (1, 1):
+    raise SystemExit(f"sky fog ends: expected one decoder each, found {fog_end_counts}")
 pre_draw = """        let native_fog_color = resolved_frame_fog.color;
         let draw_vanilla_sky = frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky;
-        let draw_dark_disc = frame_dark_disc;
+        let draw_dark_disc = frame_dark_disc && frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky;
         let sky_inverse_view = frame_view.view.inverse().to_cols_array();
         let sky_sun_angle = frame_sky.sun_angle.to_radians();
         let sky_sun = glam::Vec3::new(0.0, sky_sun_angle.cos(), -sky_sun_angle.sin());
@@ -204,7 +251,24 @@ dark_disc_draw = """        // Horizon draws the dark disc after celestial bodie
         }
 """
 dark_disc_anchor = '        // Match Horizon\'s entity ordering around the opaque and translucent terrain passes.\n'
-rt = once(rt, dark_disc_anchor, dark_disc_anchor + dark_disc_draw, "ordered dark-disc draw")
+if "fn frame_prefix_dark_disc_barrier(" in rt:
+    context_defaults = (
+        ("            draw_dark_disc: false,\n", "            draw_dark_disc,\n"),
+        ("            sky_inverse_view: [0.0; 16],\n", "            sky_inverse_view,\n"),
+        ("            aspect: 1.0,\n", "            aspect,\n"),
+        ("            tan_half_fov: 1.0,\n", "            tan_half_fov: frame_view.tan_half_fov,\n"),
+        ("            sky_color: [0.0; 3],\n", "            sky_color: frame_sky.sky_color,\n"),
+        ("            sunrise_color: [0.0; 4],\n", "            sunrise_color: frame_sky.sunrise_color,\n"),
+        ("            sky_sunrise_fan: [[0.0; 4]; 32],\n", "            sky_sunrise_fan,\n"),
+        ("            sky_fog_end: 0.0,\n", "            sky_fog_end,\n"),
+        ("            cloud_fog_end: 0.0,\n", "            cloud_fog_end,\n"),
+    )
+    for old, new in context_defaults:
+        rt = once(rt, old, new, "Frame submit prefix dark-disc payload")
+    if "context.renderer.draw_sky_background(" not in rt:
+        raise SystemExit("Frame submit prefix DARK_DISC callback hook is missing")
+else:
+    rt = once(rt, dark_disc_anchor, dark_disc_anchor + dark_disc_draw, "ordered dark-disc draw")
 runtime.write_text(rt, encoding="utf-8")
 
 print("Installed GLES2 sky background and ordered dark-disc pass; unsupported sky variants remain fail-closed.")

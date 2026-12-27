@@ -56,7 +56,7 @@ for marker in ("struct PavoSliceV1", "struct PavoFrameFieldV1", "struct alignas(
         raise SystemExit(f"FAIL: native Frame v1 ABI header is missing {marker}")
 if "pavo_gles2_validate_frame_v1" not in bridge_header or "validate_frame(frame, expected_window_generation)" not in bridge_cpp:
     raise SystemExit("FAIL: Frame v1 validation is not exposed through the linked native bridge")
-for symbol in ("pavo_gles2_initialize_lines", "pavo_gles2_reserve_lines", "pavo_gles2_draw_lines", "pavo_gles2_clear_depth_for_hand"):
+for symbol in ("pavo_gles2_initialize_lines", "pavo_gles2_reserve_lines", "pavo_gles2_draw_lines"):
     if symbol not in bridge_header or symbol not in bridge_cpp:
         raise SystemExit(f"FAIL: GLES2 outline/debug line bridge is missing {symbol}")
 for symbol in ("pavo_gles2_draw_celestial_batch", "pavo_gles2_draw_crumbling_batch", "pavo_gles2_prepare_crumbling_atlas"):
@@ -64,6 +64,10 @@ for symbol in ("pavo_gles2_draw_celestial_batch", "pavo_gles2_draw_crumbling_bat
         raise SystemExit(f"FAIL: GLES2 world material pass bridge is missing {symbol}")
 if "pavo_gles2_atlas_preflight" not in bridge_header or "pavo_gles2_atlas_preflight" not in bridge_cpp:
     raise SystemExit("FAIL: bounded terrain atlas preflight is not exposed through the C++ bridge")
+if ("const float mvp[16], const float hand_mvp[16]" not in bridge_header
+        or "hand_mvp_is_valid_v1(hand_mvp)" not in bridge_cpp
+        or "execute_hand_pass_v1(" not in bridge_cpp):
+    raise SystemExit("FAIL: native Frame prefix does not validate and dispatch the hand MVP/depth-clear transaction")
 for symbol in ("pavo_gles2_prepare_stars", "pavo_gles2_draw_stars"):
     if symbol not in bridge_header or symbol not in bridge_cpp:
         raise SystemExit(f"FAIL: GLES2 night-stars bridge is missing {symbol}")
@@ -199,7 +203,6 @@ for marker in (
     "fn pavo_gles2_reserve_lines(",
     "fn pavo_gles2_draw_lines(",
     "fn pavo_gles2_upload_hud_patches(",
-    "fn pavo_gles2_clear_depth_for_hand(",
     "fn pavo_gles2_draw_celestial_batch(",
     "fn pavo_gles2_draw_crumbling_batch(",
     "fn pavo_gles2_prepare_entity_outline(",
@@ -210,7 +213,6 @@ for marker in (
     "pub(crate) fn field(&self, field_id: u32)",
     "pub(crate) fn validate_frame_v1",
     "pub(crate) fn upload_hud_patches(",
-    "pub(crate) fn clear_depth_for_hand(",
     "pub(crate) fn draw_celestial_batch(",
     "pub(crate) fn draw_crumbling_batch(",
     "pub(crate) fn prepare_entity_outline(",
@@ -235,14 +237,18 @@ for marker in (
     "hand_materials_accept_vanilla_hurt_white_flash_and_glint_overlays",
     "celestial_materials_accept_only_sky_body_overlay_and_known_tiers",
     "end_sky_atlas_uv_must_be_a_finite_normalized_rectangle",
-    "counts: [usize; 6]",
+    "fields: &NativeFrameFieldViews<'_>,",
     "pub(crate) const MAX_GLOWING_OUTLINE_VERTICES: usize = 65_536;",
     "pub(crate) fn decode_frame_v1_entity_outline_vertices_into(",
     "native.color = color.to_le_bytes();",
+    "hand_mvp.as_ptr()",
+    "23 => \"first-person Hand depth clear/entity pass\"",
 ):
     if marker not in native_patcher:
         raise SystemExit(f"FAIL: generated GLES2 hand pass is missing {marker}")
     print(f"PASS: generated hand pass {marker}")
+if "pavo_gles2_clear_depth_for_hand" in native_patcher or "pub(crate) fn clear_depth_for_hand(" in native_patcher:
+    raise SystemExit("FAIL: Rust still owns a separate first-person Hand depth-clear FFI")
 if "if self.abandoned {" not in ffi_text or "GLES2 backend handle was abandoned after context loss" not in ffi_text:
     raise SystemExit("FAIL: abandoned GLES2 handle can still pass the FFI owner guard")
 for marker in ("fn pavo_gles2_initialize_lines(", "fn pavo_gles2_reserve_lines(", "fn pavo_gles2_draw_lines(", "pub(crate) fn ensure_lines_initialized(", "pub(crate) fn draw_lines("):
@@ -271,10 +277,23 @@ egl_rust = root / "crates/horizon-client/src/android/gles2_egl.rs"
 if not egl_rust.is_file():
     raise SystemExit("FAIL: missing Rust EGL owner")
 egl_text = egl_rust.read_text(encoding="utf-8")
-for marker in ("pub(crate) struct Runtime", "pavo_egl_create", "pavo_egl_swap", "pavo_egl_suspend", "pavo_egl_resume", "pavo_egl_context_generation", "pub(crate) fn suspend", "pub(crate) fn resume", "pub(crate) fn clear_sections", "context_generation", "initialized: bool", "RawWindowHandle::AndroidNdk", "glowing_scratch: Vec<super::gles2_native::Gles2EntityVertex>", "self.renderer.prepare_entity_outline(&self.glowing_scratch, drawable_size, &native_mvp)?;", "self.renderer.draw_entity_outline(&native_mvp)?;"):
+for marker in ("pub(crate) struct Runtime", "pavo_egl_create", "pavo_egl_swap", "pavo_egl_suspend", "pavo_egl_resume", "pavo_egl_context_generation", "pub(crate) fn suspend", "pub(crate) fn resume", "pub(crate) fn clear_sections", "context_generation", "initialized: bool", "RawWindowHandle::AndroidNdk", "glowing_scratch: Vec<super::gles2_native::Gles2EntityVertex>", "self.renderer.prepare_entity_outline(&self.glowing_scratch, drawable_size, &native_mvp)?;"):
     if marker not in egl_text:
         raise SystemExit(f"FAIL: Rust EGL owner missing {marker}")
     print(f"PASS: Rust EGL {marker}")
+
+native_frame_patcher = (Path(__file__).resolve().parents[1] / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
+for marker in (
+    "9 => {",
+    "context.renderer.draw_entity_outline(context.mvp)?;",
+    "10 => context.renderer.draw_screen_quads(",
+    "11 => context.renderer.draw_lines(",
+    "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
+    "context.egl.present()",
+):
+    if marker not in native_frame_patcher:
+        raise SystemExit(f"FAIL: native ordered Frame-body post-Hand stage missing {marker}")
+print("PASS: native ordered Frame-body owns outline, screen, crosshair, HUD and EGL present")
 
 runtime_impl = egl_text.split("impl Runtime {", 1)[1]
 runtime_resume = runtime_impl.split("pub(crate) fn resume", 1)[1].split("pub(crate) fn is_initialized", 1)[0]

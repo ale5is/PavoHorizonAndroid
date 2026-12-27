@@ -820,8 +820,22 @@ require(
         "GLES2 assets must be initialized before presenting a frame",
     ),
 )
-if generator_text.count("self.ensure_surface_attached()?;") != 19:
+if generator_text.count("self.ensure_surface_attached()?;") != 20:
     raise SystemExit("FAIL: every EGL make-current, frame-begin, present and CPU staging path must guard surface attachment")
+
+world_layout_start = generator_text.find("pub(crate) fn set_world_layout(")
+world_layout_end_match = re.search(r"\n    pub\(crate\) fn [A-Za-z_][A-Za-z0-9_]*\(", generator_text[world_layout_start + 1:])
+world_layout_end = world_layout_start + 1 + world_layout_end_match.start() if world_layout_end_match else len(generator_text)
+world_layout = generator_text[world_layout_start:world_layout_end] if world_layout_start >= 0 else ""
+require_order(
+    world_layout,
+    "World-layout staging validates the active generation and attached EGL surface before changing section coverage",
+    (
+        "self.ensure_window_generation(generation)?;",
+        "self.ensure_surface_attached()?;",
+        "if sections == 0 || sections > 1024",
+    ),
+)
 
 runtime_start = generator_text.index("pub(crate) struct Runtime")
 runtime = generator_text[runtime_start:]

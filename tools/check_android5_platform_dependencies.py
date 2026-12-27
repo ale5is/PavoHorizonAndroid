@@ -49,10 +49,20 @@ if '"gles"' not in android_base:
 print("PASS: Android cdylib excludes Vulkan, Metal and Direct3D")
 print("PASS: Android cdylib retains the WGPU GLES compile feature; the separate Game runtime gate requires native GLES2 and forbids WGPU fallback")
 
-expected_armv7_features = "features = ['--no-default-features', '--features', 'audio,android5-low-memory'] if args.abi == 'armeabi-v7a' else"
-if expected_armv7_features not in android_build:
-    raise SystemExit("FAIL: ARMv7/API22 build must explicitly enable OpenSL ES audio and android5-low-memory while keeping other defaults disabled")
-print("PASS: ARMv7/API22 build configuration enables OpenSL ES audio and the low-memory feature on top of no-default-features")
+legacy_abi_gate = "legacy = args.abi in ('armeabi-v7a', 'x86')"
+legacy_min_sdk = "min_sdk = 22 if legacy else 28"
+legacy_features = "features = ['--no-default-features', '--features', 'audio,android5-low-memory'] if legacy else []"
+armv7_min_sdk = "min_sdk = 22 if args.abi == 'armeabi-v7a' else 28"
+armv7_intermediate_min_sdk = "min_sdk = 22 if args.abi == 'armeabi-v7a' else (27 if legacy else 28)"
+armv7_features = "features = ['--no-default-features', '--features', 'audio,android5-low-memory'] if args.abi == 'armeabi-v7a' else (['--no-default-features', '--features', 'audio'] if legacy else [])"
+shared_legacy_policy = all(marker in android_build for marker in (legacy_abi_gate, legacy_min_sdk, legacy_features))
+armv7_only_policy = (
+    armv7_features in android_build
+    and (armv7_min_sdk in android_build or armv7_intermediate_min_sdk in android_build)
+)
+if not (shared_legacy_policy or armv7_only_policy):
+    raise SystemExit("FAIL: ARMv7/API22 and the x86 legacy diagnostic must explicitly enable OpenSL ES audio and android5-low-memory while keeping other defaults disabled")
+print("PASS: ARMv7/API22 build uses minSdk 22, OpenSL ES audio and android5-low-memory; the x86 legacy diagnostic retains audio and the accepted low-memory policy")
 
 narrator_policy = 'return Err("Narrator unavailable on Android: no API-22 TextToSpeech backend is integrated".to_owned().into());'
 if '#[cfg(target_os = "android")]' not in narrator_speech or narrator_policy not in narrator_speech:

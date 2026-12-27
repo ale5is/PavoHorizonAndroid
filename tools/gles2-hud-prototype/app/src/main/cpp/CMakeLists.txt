@@ -30,3 +30,10 @@ target_link_libraries(
 )
 
 target_compile_features(pavo_gles2_native PRIVATE cxx_std_17)
+
+# The sky renderer is maintained with the Horizon patcher source and copied
+# into the generated Android cdylib tree by gles2-sky-background.py. Keep the
+# standalone native validation target compiling that exact same source.
+set(PAVO_HORIZON_PATCH_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../../../patches/horizon-078")
+target_sources(pavo_gles2_native PRIVATE "${PAVO_HORIZON_PATCH_DIR}/gles2-sky-background.cpp")
+target_include_directories(pavo_gles2_native PRIVATE "${PAVO_HORIZON_PATCH_DIR}")

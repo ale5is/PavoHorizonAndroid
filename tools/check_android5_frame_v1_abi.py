@@ -14,8 +14,14 @@ NATIVE_GAME_BRIDGE = ROOT / "upstream/horizon-078/crates/horizon-android/gles2_n
 CPP_ABI_TEST = ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/horizon_gles2_frame_v1_test.cpp"
 CPP_RUST_FIXTURE_TEST = ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/horizon_gles2_frame_v1_rust_fixture_test.cpp"
 CPP_CONTEXT_CACHE_TEST = ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_context_cache_test.cpp"
+CPP_PREFIX_TEST = ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp"
+CPP_LIGHTNING_TEST = ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_lightning_test.cpp"
+PREFIX_HEADER = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h"
+NATIVE_BRIDGE_CPP = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp"
+NATIVE_LIGHTNING_HEADER = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_v1_lightning.h"
 CPP_HUD_RENDERER = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_hud_renderer.cpp"
 FRAME_V1_WORKFLOW = ROOT / ".github/workflows/pavohorizon-078-android22-diagnostic.yml"
+NATIVE_CHECKS_WORKFLOW = ROOT / ".github/workflows/pavohorizon-gles2-native-checks.yml"
 UPSTREAM_GFX = ROOT / "upstream/horizon-078/crates/horizon-client-render/src/gfx.rs"
 UPSTREAM_FRAME = ROOT / "upstream/horizon-078/crates/horizon-client-render/src/frame.rs"
 UPSTREAM_PACK_UNIFORMS = ROOT / "upstream/horizon-078/crates/horizon-client-render/src/gfx/pack_uniforms.rs"
@@ -470,9 +476,19 @@ def main() -> None:
         '"$RUNNER_TEMP/frame-v1-rust-cpp-test" "$RUNNER_TEMP/pavo-frame-v1-rust.bin"',
         "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_context_cache_test.cpp",
         '"$RUNNER_TEMP/frame-v1-context-cache-test"',
+        "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp",
+        '"$RUNNER_TEMP/frame-submit-prefix-test"',
     ):
         if marker not in frame_workflow:
             raise SystemExit(f"Frame v1 native fixture/cache test is not connected to host CI: {marker}")
+    native_checks_workflow = NATIVE_CHECKS_WORKFLOW.read_text(encoding="utf-8")
+    for marker in (
+        "Test native Frame prefix ordering, Hand clear-state restore and fail-stop",
+        "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp",
+        '"$RUNNER_TEMP/gles2_frame_submit_prefix_test"',
+    ):
+        if marker not in native_checks_workflow:
+            raise SystemExit("Native Frame submit prefix test is not connected to host CI: " + marker)
     for marker in (
         "colored_lights.payload.element_count = 0u",
         "colored_lights.payload.element_count = 16u",
@@ -521,13 +537,57 @@ def main() -> None:
         if marker not in rust_patcher:
             raise SystemExit(f"Rust Frame v1 lightning decoder is missing {marker}")
     for marker in (
-        "decode_frame_v1_lightning(",
-        "native_frame_fields.field(48)?, 48",
-        "build_lightning_triangles(",
-        "lightning_scratch: Vec<super::gles2_native::Gles2EntityVertex>",
+        '"gles2_frame_v1_lightning.h"',
+        "pavo_gles2_submit_frame_prefix_v1(",
+        "frame_camera.as_ptr(),",
     ):
         if marker not in native_build:
-            raise SystemExit(f"Native Frame v1 lightning consumer is missing {marker}")
+            raise SystemExit(f"Native Frame v1 prefix/lightning integration is missing {marker}")
+    if any(marker in native_build for marker in (
+        "decode_frame_v1_lightning(", "build_lightning_triangles(", "lightning_scratch",
+    )):
+        raise SystemExit("Frame v1 field 48 must be decoded and expanded by the native C++ consumer")
+    native_bridge = NATIVE_BRIDGE_CPP.read_text(encoding="utf-8")
+    native_lightning = NATIVE_LIGHTNING_HEADER.read_text(encoding="utf-8")
+    native_lightning_test = CPP_LIGHTNING_TEST.read_text(encoding="utf-8")
+    native_prefix = PREFIX_HEADER.read_text(encoding="utf-8")
+    for marker in (
+        "Lightning = 12u,", "EnergySwirl = 13u,", "Additive = 14u,",
+        "draw_pass(12u)", "draw_pass(6u)", "draw_pass(9u)",
+    ):
+        if marker not in native_prefix:
+            raise SystemExit(f"Native Frame v1 prefix pass order is missing {marker}")
+    for marker in (
+        "read_frame_v1_lightning(", "validate_frame_v1_lightning_camera(",
+        "Frame v1 lightning field 48 has an invalid nested arena or exceeds the 32-bolt limit",
+        "pavo_gles2_draw_frame_lightning_v1(", "handle->frame_entity_scratch.data()",
+        "const auto fail_frame_lightning = [handle]", "handle->frame_entity_context_cache.invalidate();",
+        "view.read_composite(FrameFieldId::Lightning, kFrameV1LightningValueType,",
+        "field.field_id != kFrameV1LightningFieldId",
+        "field.value_type != kFrameV1LightningValueType",
+        "field.element_type != kFrameV1LightningValueType",
+        "field.element_stride != kFrameV1LightningElementStride",
+    ):
+        if marker not in native_bridge:
+            raise SystemExit(f"Native Frame v1 field-48 bridge is missing {marker}")
+    for marker in (
+        "kMaxFrameV1LightningBolts = 32u", "FrameV1LightningLegacyRandom",
+        "kFrameV1LightningQuadsPerBolt = 4u * 14u * 4u", "vertex.color[3] = 0x4cu",
+        "kFrameV1LightningFieldId =", "kFrameV1LightningValueType =",
+        "kFrameV1LightningElementStride =", "kExpectedValueTypes[kFrameV1LightningFieldId]",
+        "kExpectedStrides[kFrameV1LightningFieldId]",
+    ):
+        if marker not in native_lightning:
+            raise SystemExit(f"Native Frame v1 lightning geometry is missing {marker}")
+    for marker in (
+        "test_seeded_bolt_matches_gles2_reference_golden",
+        "test_bounded_decode_rejects_invalid_field_48_payloads",
+        "test_camera_range_and_output_capacity_are_checked",
+        "test_reusable_scratch_batches_twelve_complete_bolts_without_splitting",
+        "test_field_48_type_and_stride_follow_wire_schema",
+    ):
+        if marker not in native_lightning_test:
+            raise SystemExit(f"Native Frame v1 lightning regression coverage is missing {marker}")
     for marker in (
         "pub fn decode_border_draw(",
         "typed_border_decoder_preserves_vertex_transforms_and_ordered_sides",
@@ -644,8 +704,7 @@ def main() -> None:
         "decode_frame_v1_player_camera(\n            native_frame_fields.field(5)?, native_frame_fields.field(6)?, native_frame_fields.field(7)?,",
         "player_camera: Option<super::gles2_native::FrameV1PlayerCamera>",
         "#[allow(dead_code)]\n    player_camera: Option<super::gles2_native::FrameV1PlayerCamera>",
-        "self.player_camera = Some(frame_player_camera)",
-        "if native_frame_fields.field(54)?.element_count > 0 {",
+        "*player_camera = Some(frame_player_camera)",
         "decode_frame_v1_f64x3(native_frame_fields.field(1)?, 1)",
         "decode_frame_v1_f32(native_frame_fields.field(2)?, 2)",
         "decode_frame_v1_f32(native_frame_fields.field(3)?, 3)",
@@ -856,8 +915,10 @@ def main() -> None:
         "gles2_fog_culled_section_distance(",
         "frame_skybox, frame_end_sky, frame_distant_terrain",
         "!self.cached_lods.is_empty() || !self.retiring_lods.is_empty()",
-        "frame_section_distance, chunk_fade_ms, true, false",
-        "frame_section_distance, chunk_fade_ms, false, true",
+        "max_section_distance: frame_section_distance",
+        "chunk_fade_ms,",
+        "Runtime::draw_sections_parts(",
+        "false, true",
         "decode_frame_v1_bool32(native_frame_fields.field(17)?, 17)",
         "decode_frame_v1_optional_f32x2(native_frame_fields.field(25)?, 25)",
         "decode_frame_v1_f32x3(native_frame_fields.field(26)?, 26)",
@@ -902,7 +963,7 @@ def main() -> None:
         "fn distant_terrain_or_live_lod_tiles_keep_the_full_radius()",
         "fn non_nether_non_atmospheric_or_sky_passes_keep_the_full_radius()",
         "fn translucent_or_disabled_fog_and_unknown_vertical_bounds_fail_closed()",
-        "&native_fog_color, &native_fog_range",
+        "native_fog_color.as_ptr(), native_fog_range.as_ptr(),",
     ):
         if marker not in native_build:
             raise SystemExit(f"Frame v1 fog semantics or renderer consumption is missing {marker}")
@@ -1041,6 +1102,8 @@ def main() -> None:
     native_bridge_cpp = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
     native_bridge_header = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.h").read_text(encoding="utf-8")
     context_cache_test = CPP_CONTEXT_CACHE_TEST.read_text(encoding="utf-8")
+    prefix_header = PREFIX_HEADER.read_text(encoding="utf-8")
+    prefix_test = CPP_PREFIX_TEST.read_text(encoding="utf-8")
     for marker in (
         "class FrameEntityDecodeContextCacheV1 final",
         "context_ = prepared;",
@@ -1056,6 +1119,7 @@ def main() -> None:
         "test_cache_rejects_descriptor_frame_and_generation_mismatches",
         "test_cache_rejects_field44_table_mismatch_and_can_be_invalidated",
         "test_failed_replacement_preflight_cannot_leave_previous_context_valid",
+        "test_prefix_fails_closed_on_real_cache_identity_mismatch",
     ):
         if marker not in context_cache_test:
             raise SystemExit("Frame v1 context cache regression coverage is missing " + marker)
@@ -1066,22 +1130,28 @@ def main() -> None:
         "pub(crate) fn draw_frame_entity_pass_v1(",
         "pub(crate) fn prepare_frame_crumbling_atlas_v1(",
         "self.renderer.prepare_frame_crumbling_atlas_v1(&native_frame_fields)?;",
-        "NativeFrameEntityPassV1::Default",
-        "NativeFrameEntityPassV1::Text",
-        "NativeFrameEntityPassV1::TranslucentItem",
-        "NativeFrameEntityPassV1::CrumblingOpaque",
-        "NativeFrameEntityPassV1::Shadow",
-        "NativeFrameEntityPassV1::WaterMask",
-        "NativeFrameEntityPassV1::EnergySwirl",
-        "NativeFrameEntityPassV1::TranslucentParticle",
-        "NativeFrameEntityPassV1::CrumblingTranslucent",
-        "NativeFrameEntityPassV1::Additive",
-        "NativeFrameEntityPassV1::SeeThrough",
-        "NativeFrameEntityPassV1::Celestial",
-        "NativeFrameEntityPassV1::Hand",
-        "native_frame_fields.field(52)?.element_count > 0",
-        "native_frame_fields.field(54)?.element_count > 0",
-        "&hand_mvp, &relative_origin, &native_fog_color, &native_fog_range,",
+        "pavo_gles2_submit_frame_prefix_v1(",
+        "frame_prefix_opaque_terrain_barrier",
+        "frame_prefix_night_stars_barrier",
+        "frame_prefix_dark_disc_barrier",
+        "catch_unwind(std::panic::AssertUnwindSafe",
+        "Runtime::draw_sections_parts(",
+        "let native_handle = self.renderer.check_owner()?;",
+        "renderer: &'a mut super::gles2_native::Backend",
+        "retiring_lods: &'a mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>",
+        "OPAQUE_TERRAIN Rust barrier",
+        "frame_stars: Option<([f32; 16], f32)>",
+        "draw_dark_disc: bool",
+        "5 => {",
+        "context.outline_after_terrain && !context.outline_primary.is_empty()",
+        "cloud_vbo.draw_if_ready(",
+        "context.renderer.draw_weather(",
+        "context.renderer.draw_border(",
+        "cloud_fog_end,",
+        "let draw_celestial = !frame_underwater && !frame_sky_blocked",
+        "let hand_mvp = (hand_projection * frame_bob * frame_view.view).to_cols_array();",
+        "hand_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "23 => \"first-person Hand depth clear/entity pass\"",
         "let origin_px = (f32::from(origin) * scale * dimension as f32).round();",
     ):
         if marker not in native_build:
@@ -1091,6 +1161,10 @@ def main() -> None:
         "PAVO_FRAME_ENTITY_PASS_HAND",
         "pavo_gles2_draw_frame_entity_pass_v1",
         "pavo_gles2_prepare_frame_crumbling_atlas_v1",
+        "pavo_gles2_submit_frame_prefix_v1",
+        "PAVO_FRAME_BARRIER_OPAQUE_TERRAIN",
+        "PAVO_FRAME_BARRIER_NIGHT_STARS",
+        "PAVO_FRAME_BARRIER_DARK_DISC",
     ):
         if marker not in native_bridge_header:
             raise SystemExit("GLES2 C ABI is missing " + marker)
@@ -1104,21 +1178,72 @@ def main() -> None:
         "decode_frame_entity_quad_v1(",
         "handle->renderer.draw_entity_batch(",
         "handle->renderer.prepare_crumbling_atlas(",
+        "execute_frame_submit_prefix_v1(",
+        "hand_mvp_is_valid_v1(hand_mvp)",
+        "execute_hand_pass_v1(",
+        "PAVO_FRAME_ENTITY_PASS_HAND",
+        "handle->renderer.clear_depth_for_hand()",
+        "handle->frame_entity_context_cache.get(",
+        "callback(user_data, event_id) == 0",
         "unique_stage_count >= unique_origins.size()",
     ):
         if marker not in native_bridge_cpp:
             raise SystemExit("GLES2 native bounded Frame v1 draw path is missing " + marker)
     for marker in (
+        "FrameSubmitPrefixStageV1::CacheIdentity",
+        "FrameSubmitPrefixStageV1::Celestial",
+        "FrameSubmitPrefixStageV1::NightStarsBarrier",
+        "FrameSubmitPrefixStageV1::DarkDiscBarrier",
+        "FrameSubmitPrefixStageV1::OpaqueTerrainBarrier",
+        "FrameSubmitPrefixStageV1::Default",
+        "FrameSubmitPrefixStageV1::Text",
+        "FrameSubmitPrefixStageV1::TranslucentItem",
+        "FrameSubmitPrefixStageV1::CrumblingOpaque",
+        "FrameSubmitPrefixStageV1::Shadow",
+        "FrameSubmitPrefixStageV1::WaterMask",
+        "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
+        "if (!draw_pass(8u)) return fail(FrameSubmitPrefixStageV1::CrumblingTranslucent);",
+        "if (!barrier(6u)) return fail(FrameSubmitPrefixStageV1::CloudsBarrier);",
+        "if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);",
+        "if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);",
+        "if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);",
+        "if (!draw_pass(13u)) return fail(FrameSubmitPrefixStageV1::Hand);",
+        "FrameSubmitPrefixStageV1::DeferredOutlineBarrier",
+        "FrameSubmitPrefixStageV1::CrumblingTranslucent",
+        "FrameSubmitPrefixStageV1::CloudsBarrier",
+        "FrameSubmitPrefixStageV1::WeatherBarrier",
+        "FrameSubmitPrefixStageV1::BorderBarrier",
+        "FrameSubmitPrefixStageV1::SeeThrough",
+        "FrameSubmitPrefixStageV1::Hand",
+    ):
+        if marker not in prefix_header:
+            raise SystemExit("Native Frame submit prefix stage contract is missing " + marker)
+    for marker in (
+        "test_exact_prefix_order",
+        "test_callback_failure_stops_every_later_entity_pass",
+        "test_cache_identity_mismatch_fails_before_any_pass_or_callback",
+        "test_new_native_pass_failures_stop_the_remaining_transaction",
+        "test_empty_and_mixed_hand_clear_draw_order",
+        "test_hand_mvp_must_be_finite_and_present",
+        "test_hand_depth_clear_uses_full_surface_and_restores_state_after_errors",
+    ):
+        if marker not in prefix_test:
+            raise SystemExit("Native Frame submit prefix regression coverage is missing " + marker)
+    for marker in (
         "frame_entity_energy_axis_fits",
         "std::lround(origin_px)",
         "const bool end_portal = overlay == 9u || overlay == 10u;",
         "const bool packed_uv_metadata = beacon || end_portal || crumbling || energy_swirl;",
+        "const bool suppress_dynamic_block_light = packed_uv_metadata;",
+        "if (entity_field_id == 39u && (overlay == 9u || overlay == 10u)) {",
+        "color != 0u || light != 0u",
     ):
         if marker not in header:
             raise SystemExit("GLES2 Frame v1 entity decoder is missing " + marker)
     for marker in (
         "test_energy_swirl_axis_matches_float_renderer_rounding",
         "test_end_portal_default_batch_suppresses_dynamic_and_packed_light",
+        "test_ordinary_only_default_batch_keeps_field44_dynamic_light",
     ):
         if marker not in (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_entity_decode_test.cpp").read_text(encoding="utf-8"):
             raise SystemExit("GLES2 Frame v1 entity decoder regression test is missing " + marker)
@@ -1136,35 +1261,79 @@ def main() -> None:
     if crumbling_prepare_at < 0 or clear_at < 0 or crumbling_prepare_at > clear_at:
         raise SystemExit("Native crumbling atlas preparation must complete before the first framebuffer clear")
     end_sky_draw_at = native_build.find("self.draw_end_sky(uv, &native_mvp)?", clear_at)
-    celestial_draw_at = native_build.find("NativeFrameEntityPassV1::Celestial", end_sky_draw_at)
-    terrain_draw_at = native_build.find("self.draw_sections(generation, &native_mvp", celestial_draw_at)
-    default_draw_at = native_build.find("NativeFrameEntityPassV1::Default", terrain_draw_at)
-    text_draw_at = native_build.find("NativeFrameEntityPassV1::Text", default_draw_at)
-    item_draw_at = native_build.find("NativeFrameEntityPassV1::TranslucentItem", text_draw_at)
-    opaque_crumbling_at = native_build.find("NativeFrameEntityPassV1::CrumblingOpaque", item_draw_at)
-    shadow_draw_at = native_build.find("NativeFrameEntityPassV1::Shadow", opaque_crumbling_at)
-    water_mask_at = native_build.find("NativeFrameEntityPassV1::WaterMask", shadow_draw_at)
-    energy_swirl_at = native_build.find("NativeFrameEntityPassV1::EnergySwirl", water_mask_at)
-    additive_at = native_build.find("NativeFrameEntityPassV1::Additive", energy_swirl_at)
-    if min(end_sky_draw_at, celestial_draw_at, terrain_draw_at, default_draw_at, text_draw_at,
-           item_draw_at, opaque_crumbling_at, shadow_draw_at, water_mask_at, energy_swirl_at,
-           additive_at) < 0 or not (end_sky_draw_at < celestial_draw_at < terrain_draw_at < default_draw_at <
-           text_draw_at < item_draw_at < opaque_crumbling_at < shadow_draw_at < water_mask_at <
-           energy_swirl_at < additive_at):
-        raise SystemExit("Native Frame v1 entity material passes are not in vanilla opaque/additive order")
-    translucent_terrain_at = native_build.find("self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, false, true)?;", additive_at)
-    particle_at = native_build.find("NativeFrameEntityPassV1::TranslucentParticle", translucent_terrain_at)
-    deferred_outline_at = native_build.find("if frame_outline_after_terrain && !outline_primary.is_empty()", translucent_terrain_at)
-    translucent_crumbling_at = native_build.find("NativeFrameEntityPassV1::CrumblingTranslucent", deferred_outline_at)
-    see_through_at = native_build.find("NativeFrameEntityPassV1::SeeThrough", translucent_crumbling_at)
-    hand_clear_at = native_build.find("self.renderer.clear_depth_for_hand()?;", see_through_at)
-    hand_draw_at = native_build.find("NativeFrameEntityPassV1::Hand", hand_clear_at)
-    hud_draw_at = native_build.find("self.draw_hud(generation, &frame_hud, framebuffer_size)?", hand_draw_at)
-    if min(particle_at, translucent_terrain_at, deferred_outline_at, translucent_crumbling_at,
-           see_through_at, hand_clear_at, hand_draw_at, hud_draw_at) < 0 or not (
-           translucent_terrain_at < particle_at < deferred_outline_at < translucent_crumbling_at <
-           see_through_at < hand_clear_at < hand_draw_at < hud_draw_at):
+    prefix_submit_at = native_build.find("pavo_gles2_submit_frame_prefix_v1(", end_sky_draw_at)
+    prefix_failure_at = native_build.find("if submit_code != 1 {", prefix_submit_at)
+    prefix_return_err_at = native_build.find("return Err(format!(\"Native Frame prefix", prefix_failure_at)
+    prefix_particle_at = prefix_header.find("draw_pass(7u)")
+    if min(end_sky_draw_at, prefix_submit_at, prefix_failure_at, prefix_return_err_at, prefix_particle_at) < 0 or not (
+        end_sky_draw_at < prefix_submit_at < prefix_failure_at < prefix_return_err_at
+    ):
+        raise SystemExit("Partial native Frame prefix must return Err on failure before later entity passes, HUD or presentation")
+    prefix_pass_markers = (
+        "draw_pass(11u)", "barrier(2u)", "barrier(3u)", "barrier(1u)",
+        "draw_pass(0u)", "draw_pass(1u)",
+        "draw_pass(2u)", "draw_pass(3u)", "draw_pass(4u)", "draw_pass(5u)",
+        "draw_pass(12u)", "draw_pass(6u)", "draw_pass(9u)", "barrier(4u)",
+        "draw_pass(7u)", "barrier(5u)", "draw_pass(8u)", "barrier(6u)",
+        "barrier(7u)", "barrier(8u)", "draw_pass(10u)", "draw_pass(13u)",
+    )
+    prefix_pass_positions = [prefix_header.find(marker) for marker in prefix_pass_markers]
+    if min(prefix_pass_positions) < 0 or prefix_pass_positions != sorted(prefix_pass_positions):
+        raise SystemExit("Native Frame prefix pass/barrier order does not match Celestial → NIGHT_STARS → DARK_DISC → OPAQUE_TERRAIN → entity passes through Additive")
+    prefix_cpp_start = native_bridge_cpp.find('extern "C" int pavo_gles2_submit_frame_prefix_v1(')
+    prefix_cpp_end = native_bridge_cpp.find('extern "C" int pavo_gles2_prepare_frame_crumbling_atlas_v1(', prefix_cpp_start)
+    prefix_cpp = native_bridge_cpp[prefix_cpp_start:prefix_cpp_end]
+    if prefix_cpp_start < 0 or prefix_cpp_end < 0 or any(
+        marker in prefix_cpp for marker in ("pavo_gles2_frame_v1_read_fields", "pavo_egl_swap", "pavo_gles2_present")
+    ):
+        raise SystemExit("Native Frame prefix must use the existing cached context and must not read/rebind or present")
+    if ("frame_entity_context_cache.get(" not in prefix_cpp or "callback(user_data, event_id) == 0" not in prefix_cpp
+            or "const float mvp[16], const float hand_mvp[16]" not in prefix_cpp
+            or "hand_mvp_is_valid_v1(hand_mvp)" not in prefix_cpp
+            or "execute_hand_pass_v1(" not in prefix_cpp):
+        raise SystemExit("Native Frame prefix must validate cached descriptor identity and synchronously invoke its barrier")
+    barrier_start = native_build.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
+    barrier_end = native_build.find("\n}\n\n#[cfg(test)]", barrier_start)
+    if barrier_start < 0 or barrier_end < 0:
+        raise SystemExit("Rust OPAQUE_TERRAIN callback boundary is missing or unterminated")
+    barrier_body = native_build[barrier_start:barrier_end]
+    if "&mut Runtime" in barrier_body:
+        raise SystemExit("Rust OPAQUE_TERRAIN callback must borrow split Runtime fields, never &mut Runtime")
+    barrier_start = native_build.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
+    translucent_terrain_at = native_build.find("Runtime::draw_sections_parts(", native_build.find("4 => {", barrier_start))
+    translucent_terrain_match = re.search(r"context\.chunk_fade_ms,\s*false,\s*true,", native_build[translucent_terrain_at:])
+    translucent_terrain_args = translucent_terrain_at + translucent_terrain_match.start() if translucent_terrain_match else -1
+    particle_at = prefix_header.find("draw_pass(7u)")
+    deferred_outline_at = prefix_header.find("barrier(5u)")
+    translucent_crumbling_at = prefix_header.find("draw_pass(8u)")
+    clouds_at = prefix_header.find("barrier(6u)")
+    weather_at = prefix_header.find("barrier(7u)")
+    border_at = prefix_header.find("barrier(8u)")
+    see_through_at = prefix_header.find("draw_pass(10u)")
+    hand_at = prefix_header.find("draw_pass(13u)")
+    outline_draw_at = barrier_body.find("context.renderer.draw_entity_outline(context.mvp)?;")
+    screen_effects_at = barrier_body.find("10 => context.renderer.draw_screen_quads(")
+    crosshair_draw_at = barrier_body.find("11 => context.renderer.draw_lines(")
+    hud_event_at = barrier_body.find("12 => {")
+    hud_draw_at = barrier_body.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")
+    present_event_at = barrier_body.find("13 => {")
+    present_at = barrier_body.find("context.egl.present()")
+    post_barrier_order = (
+        prefix_header.find("barrier(9u)"), prefix_header.find("barrier(10u)"),
+        prefix_header.find("barrier(11u)"), prefix_header.find("barrier(12u)"),
+        prefix_header.find("barrier(13u)"),
+    )
+    if min(particle_at, translucent_terrain_at, translucent_terrain_args, deferred_outline_at, translucent_crumbling_at,
+           clouds_at, weather_at, border_at, see_through_at, hand_at, outline_draw_at, screen_effects_at,
+           crosshair_draw_at, hud_event_at, hud_draw_at, present_event_at, present_at, *post_barrier_order) < 0 or not (
+           translucent_terrain_at < translucent_terrain_args and
+           particle_at < deferred_outline_at < translucent_crumbling_at < clouds_at < weather_at < border_at < see_through_at < hand_at and
+           prefix_return_err_at < barrier_start and
+           outline_draw_at < screen_effects_at < crosshair_draw_at < hud_event_at < hud_draw_at < present_event_at < present_at and
+           post_barrier_order == tuple(sorted(post_barrier_order))):
         raise SystemExit("Native Frame v1 translucent, see-through, hand and HUD pass order is invalid")
+    if "self.renderer.clear_depth_for_hand()?;" in native_build or "NativeFrameEntityPassV1::Hand" in native_build:
+        raise SystemExit("First-person Hand clear/draw must be wholly owned by the synchronous native Frame prefix")
 
     print("PASS: Frame v1 native ABI metadata matches all 71 schema fields and ARMv7/i686 descriptor assertions.")
 

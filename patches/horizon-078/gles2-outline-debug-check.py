@@ -146,14 +146,15 @@ for expression, label in (
     ("bool Gles2TerrainRenderer::clear_depth_for_hand()", "first-person depth-clear implementation"),
     ("glDisable(GL_SCISSOR_TEST)", "full-surface first-person depth clear"),
     ("glDepthMask(GL_TRUE)", "writable first-person depth clear"),
-    ("glClearDepthf(0.0f)", "reversed-Z first-person depth value"),
     ("glClear(GL_DEPTH_BUFFER_BIT)", "depth-only first-person clear"),
-    ("glClearDepthf(previous_depth_clear)", "depth clear value restoration"),
-    ("glDepthMask(previous_depth_mask)", "depth write-mask restoration"),
+    ("execute_hand_depth_clear_v1(", "unconditional first-person clear-state restoration"),
+    ("glClearDepthf(value)", "parameterized clear-depth restore"),
+    ("glDepthMask(enabled ? GL_TRUE : GL_FALSE)", "parameterized depth-mask restore"),
 ):
     require(terrain_cpp, expression, label)
-require(bridge_h, "pavo_gles2_clear_depth_for_hand", "first-person depth-clear bridge declaration")
-require(bridge_cpp, 'extern "C" int pavo_gles2_clear_depth_for_hand', "first-person depth-clear bridge implementation")
+require(bridge_cpp, "handle->renderer.clear_depth_for_hand()", "native-prefix first-person depth clear")
+require(bridge_h, "const float mvp[16], const float hand_mvp[16]", "validated hand MVP C ABI input")
+require(read(CPP / "gles2_frame_submit_prefix.h"), "set_clear_depth(0.0f)", "reversed-Z first-person depth value")
 
 # End sky and End flash share Horizon's celestial shader/blend/depth contract.
 for expression, label in (
@@ -203,13 +204,14 @@ for symbol in (
 for field_id in (29, 30, 31, 32, 33, 34):
     require(native_build, f"native_frame_fields.field({field_id})?", f"Frame v1 field {field_id} consumer")
 for draw in (
-    "self.renderer.draw_lines(\n                    &outline_secondary",
-    "self.renderer.draw_lines(\n                &outline_primary",
-    "self.renderer.draw_lines(\n            &frame_debug_lines",
-    "self.renderer.draw_lines(\n            &frame_debug_lines_on_top",
+    "context.renderer.draw_lines(\n                            context.outline_secondary",
+    "context.renderer.draw_lines(\n                        context.outline_primary",
+    "context.renderer.draw_lines(\n                    context.debug_lines,",
+    "context.renderer.draw_lines(\n                    context.debug_lines_on_top,",
     "self.renderer.draw_lines(\n            &frame_debug_crosshair",
 ):
     require(native_build, draw, "runtime GLES2 line draw call")
+
 require(native_build, "pub(crate) const MAX_GLOWING_OUTLINE_VERTICES: usize = 65_536;", "bounded Frame v1 field-40 outline budget")
 require(native_build, "decode_frame_v1_entity_outline_vertices_into(", "direct four-vertex Frame v1 field-40 decoder")
 require(native_build, "native_frame_fields.field(40)?, &mut self.glowing_scratch", "Frame v1 field-40 native outline decode")
@@ -218,18 +220,15 @@ require(native_build, "self.renderer.draw_entity_outline(&native_mvp)?;", "post-
 require(native_build, "!super::gles2_native::entity_quad_metadata_is_valid(frame.hand)", "hand quad metadata preflight")
 require(native_build, "!super::gles2_native::hand_layers_supported(frame.hand)", "unsupported hand material preflight")
 require(native_build, "hand_materials_accept_vanilla_hurt_white_flash_and_glint_overlays", "hand material regression tests")
-require(native_build, "native_frame_fields.field(54)?.element_count > 0", "Frame v1 native hand field dispatch")
-require(native_build, "NativeFrameEntityPassV1::Hand", "Frame v1 native hand material pass")
 require(native_build, "let hand_mvp = (hand_projection * frame_bob * frame_view.view).to_cols_array();", "vanilla hand projection with bob")
-require(native_build, "self.renderer.clear_depth_for_hand()?;", "reversed-Z hand depth clear")
+require(native_build, "hand_mvp.as_ptr(), relative_origin.as_ptr(),", "hand MVP and camera-relative origin passed to native prefix")
 require(native_build, "pub(crate) fn celestial_layers_supported(", "End flash layer preflight")
 require(native_build, "&& vertex.light == 0", "End flash uses the vanilla zero-light vertex payload")
 require(native_build, "let invalid_light = horizon_client_render::mesher::Vertex { light: 0x0f0f, ..valid };", "End flash nonzero-light rejection fixture")
 require(native_build, "pub(crate) fn end_sky_uv_supported(", "End sky atlas UV preflight")
 require(native_build, "celestial_materials_accept_only_sky_body_overlay_and_known_tiers", "End flash tier/OIT/normal regression tests")
 require(native_build, "end_sky_atlas_uv_must_be_a_finite_normalized_rectangle", "End sky UV regression tests")
-require(native_build, "native_frame_fields.field(52)?.element_count > 0", "End flash Frame v1 field 52 presence gate")
-require(native_build, "self.prepare_end_sky(uv)?;", "pre-clear End sky mesh preparation")
+require(native_build, "self.draw_end_sky(uv, &native_mvp)?;", "End sky dome draw before native prefix")
 require(native_build, "vertex.layer != 2 || vertex.light != 0 || vertex.normal != [0; 4]", "End sky source mesh material preflight")
 require(native_build, "frame.end_sky && frame.end_sky_sprite.is_none() && !frame.celestial.is_empty()", "End flash requires a resident End sky sprite")
 require(native_build, "self.end_sky_cache = None;", "release stale End sky CPU mesh when its sprite is absent")
@@ -240,14 +239,12 @@ if preflight_start < 0 or preflight_end < 0:
 preflight = native_build[preflight_start:preflight_end]
 if "frame_end_sky" in preflight:
     raise SystemExit("Frame preflight references a decoded local before its declaration")
-require(native_build, "NativeFrameEntityPassV1::Celestial", "native End flash celestial pass")
+require(native_build, "self.renderer.draw_celestial_batch(", "End flash celestial pass")
 require(native_build, "self.renderer.draw_celestial_batch(vertices, mvp, &[0.0; 3], false)", "End sky dome celestial pass")
-require(native_build, "if let Some(uv) = frame_end_sky_sprite", "optional End sky sprite gate")
-require(native_build, "self.prepare_end_sky(uv)?;", "End sky pre-clear mesh preparation")
 require(native_build, "frame.dark_disc", "dark-disc fail-closed gate")
 stars_patcher = read(PATCHES / "gles2-stars.py")
 require(stars_patcher,
-        "if frame_stars.is_some() && frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky",
+        "if frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky",
         "vanilla stars pass visibility gate")
 for marker, label in (
     ("decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)", "Frame v1 sky-blocked decoder"),
@@ -258,31 +255,16 @@ for stale in ("frame.skybox", "frame.underwater", "frame.sky_blocked", "frame.en
     if stale in stars_patcher:
         raise SystemExit(f"Stars patcher must not use pre-bind Frame visibility field {stale}")
 require(stars_patcher, "self.renderer.draw_stars(&matrix, brightness)?", "vanilla stars pass draw")
-require(native_build, "if !frame_underwater && !frame_sky_blocked\n            && native_frame_fields.field(52)?.element_count > 0", "underwater and sky-blocked frames suppress celestial bodies")
 require(native_build, "if frame_end_sky && !frame_underwater && !frame_sky_blocked", "underwater and sky-blocked frames suppress the End sky dome")
 ordered(native_build, [
-    "self.prepare_end_sky(uv)?;",
-    "self.renderer.prepare_frame_crumbling_atlas_v1(&native_frame_fields)?;",
-    "self.begin_frame(generation, frame_clear)?;",
+    "self.renderer.prepare_weather(&self.weather_scratch)?;",
+    "let framebuffer_size = self.begin_frame(generation, frame_clear)?;",
     "self.draw_end_sky(uv, &native_mvp)?;",
-    "NativeFrameEntityPassV1::Celestial",
-    "self.draw_sections(generation, &native_mvp",
-], "End sky/flash pass order")
-ordered(native_build, [
-    "NativeFrameEntityPassV1::Default",
-    "NativeFrameEntityPassV1::Text",
-    "NativeFrameEntityPassV1::TranslucentItem",
-    "NativeFrameEntityPassV1::CrumblingOpaque",
-    "NativeFrameEntityPassV1::Shadow",
-    "NativeFrameEntityPassV1::WaterMask",
-    "NativeFrameEntityPassV1::EnergySwirl",
-    "NativeFrameEntityPassV1::Additive",
-    "NativeFrameEntityPassV1::TranslucentParticle",
-    "NativeFrameEntityPassV1::CrumblingTranslucent",
-    "NativeFrameEntityPassV1::SeeThrough",
-    "NativeFrameEntityPassV1::Hand",
-], "Native Frame entity material pass order")
-require(native_build, "pub(crate) fn clear_depth_for_hand(", "Rust first-person depth-clear FFI")
+    "let draw_celestial = !frame_underwater && !frame_sky_blocked",
+    "let submit_code = unsafe {",
+], "End sky/flash and native Frame prefix order")
+if "self.renderer.clear_depth_for_hand()?;" in native_build or "NativeFrameEntityPassV1::Hand" in native_build:
+    raise SystemExit("First-person Hand clear/draw must be owned by the native Frame prefix")
 require(native_build, "!frame.screen.is_empty() || !frame.post_effects.effects.is_empty()", "screen/post fail-closed guard")
 require(native_build, "horizon_client_render::gfx::outline_vertices(\n            &frame_outline[..outline_edges], glam::DVec3::from_array(frame_camera)", "camera-relative outline conversion")
 require(native_build, "frame_outline_after_terrain", "outline-after-translucent selector")
@@ -301,26 +283,6 @@ require(native_build, "1.0, false, false, false, false", "crosshair no-depth/no-
 if line_cpp.index("if (line_count == 0) return true;") > line_cpp.index("if (!program_ || !vbo_"):
     raise SystemExit("empty native line draws must return before requiring GL objects")
 ordered(native_build, [
-    "if !frame_outline_after_terrain && !outline_primary.is_empty()",
-    "&frame_debug_lines, &native_mvp",
-    "&frame_debug_lines_on_top, &native_mvp",
-    "self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, false, true)?;",
-    "if frame_outline_after_terrain && !outline_primary.is_empty()",
-    "&frame_debug_crosshair, &crosshair_mvp",
-    "self.draw_hud(generation, &frame_hud, framebuffer_size)?;",
-], "Runtime pass order")
-ordered(native_build, [
-    "self.draw_sections(generation, &native_mvp, &frame_camera, &native_fog_color, &native_fog_range, frame_section_distance, chunk_fade_ms, false, true)?;",
-    "NativeFrameEntityPassV1::TranslucentParticle",
-    "if frame_outline_after_terrain && !outline_primary.is_empty()",
-    "// Match LevelRenderer.executeSeeThrough",
-    "if native_frame_fields.field(54)?.element_count > 0",
-    "self.renderer.clear_depth_for_hand()?;",
-    "NativeFrameEntityPassV1::Hand",
-    "self.renderer.draw_entity_outline(&native_mvp)?;",
-    "&frame_debug_crosshair, &crosshair_mvp",
-], "Runtime deferred outline after translucent particles")
-ordered(native_build, [
     "self.renderer.ensure_hud_initialized(&frame_hud)?;",
     "self.renderer.prepare_entity_outline(&self.glowing_scratch, drawable_size, &native_mvp)?;",
     "self.begin_frame(generation, frame_clear)?;",
@@ -334,5 +296,189 @@ ordered(native_build, [
 build_list = native_build[native_build.find('for name in ('):native_build.find('):', native_build.find('for name in ('))]
 require(build_list, '"gles2-line-renderer.cpp"', "native source copy list")
 require(native_build, '.file(native.join("gles2-line-renderer.cpp"))', "Android C++ build source")
+
+
+# Keep the sky/stars and native Frame-prefix callback topology connected to the
+# generated Rust Runtime and to the synchronous C++ transaction.
+prefix_header = read(CPP / "gles2_frame_submit_prefix.h")
+prefix_test = read(ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp")
+sky_patcher = read(PATCHES / "gles2-sky-background.py")
+require(bridge_cpp, "const auto& hand_field = fields[53u]", "Frame v1 native hand field-54 dispatch")
+require(bridge_cpp, "execute_hand_pass_v1(", "empty/mixed hand clear-and-draw dispatch")
+require(bridge_cpp, "hand_mvp_is_valid_v1(hand_mvp)", "finite hand MVP C ABI validation")
+require(bridge_cpp, "PAVO_FRAME_ENTITY_PASS_HAND", "Frame v1 native hand material pass")
+require(native_build, "native_frame_fields.field(52)?.element_count() > 0", "End flash Frame v1 field 52 presence gate")
+require(native_build, "if let Some(uv) = frame_end_sky_sprite", "optional End sky sprite gate")
+require(native_build, "self.draw_end_sky(uv, &native_mvp)?;", "End sky dome draw before native prefix")
+require(sky_patcher, "frame.dark_disc", "dark-disc Frame v1 gate")
+require(sky_patcher, "context.renderer.draw_sky_background(", "synchronous prefix dark-disc callback")
+require(stars_patcher, "context.renderer.draw_stars(&matrix, brightness)?;", "synchronous prefix stars callback")
+require(stars_patcher, '"            frame_stars: None,\\n", "            frame_stars,\\n"', "stars payload passed into prefix context")
+require(native_build, "let draw_celestial = !frame_underwater && !frame_sky_blocked\n            && native_frame_fields.field(52)?.element_count() > 0;", "underwater and sky-blocked frames suppress celestial bodies")
+require(native_build, "if frame_end_sky && !frame_underwater && !frame_sky_blocked", "underwater and sky-blocked frames suppress the End sky dome")
+ordered(stars_patcher, [
+    "let decoded_stars = super::gles2_native::decode_frame_v1_stars(native_frame_fields.field(53)?)?;",
+    "self.renderer.prepare_weather(&self.weather_scratch)?;",
+    '"            frame_stars: None,\\n", "            frame_stars,\\n"',
+], "field-53 decode, pre-clear VBO preparation and prefix payload wiring")
+ordered(native_build, [
+    "self.renderer.prepare_weather(&self.weather_scratch)?;",
+    "let framebuffer_size = self.begin_frame(generation, frame_clear)?;",
+], "weather/star preparation anchor before frame clear")
+ordered(prefix_header, [
+    "if (!draw_pass(11u))",
+    "if (!barrier(2u))",
+    "if (!barrier(3u))",
+    "if (!barrier(1u))",
+    "if (!draw_pass(0u))",
+    "if (!draw_pass(1u))",
+    "if (!draw_pass(2u))",
+    "if (!draw_pass(3u))",
+    "if (!draw_pass(4u))",
+    "if (!draw_pass(5u))",
+    "if (!draw_pass(12u))",
+    "if (!draw_pass(6u))",
+    "if (!draw_pass(9u))",
+    "if (!barrier(4u)) return fail(FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier);",
+    "if (!draw_pass(7u)) return fail(FrameSubmitPrefixStageV1::TranslucentParticle);",
+    "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
+    "if (!draw_pass(8u)) return fail(FrameSubmitPrefixStageV1::CrumblingTranslucent);",
+    "if (!barrier(6u)) return fail(FrameSubmitPrefixStageV1::CloudsBarrier);",
+    "if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);",
+    "if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);",
+    "if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);",
+    "if (!draw_pass(13u)) return fail(FrameSubmitPrefixStageV1::Hand);",
+], "synchronous native Frame submit prefix pass order")
+require(prefix_header, "PostAdditiveTerrainBarrier = 15u", "post-Additive callback failure-stage identity")
+require(prefix_header, "if (!draw_pass(11u))", "native celestial prefix pass")
+require(prefix_header, "TranslucentParticle = 16u", "native translucent-particle failure-stage identity")
+for marker in (
+    "DeferredOutlineBarrier = 17u", "CrumblingTranslucent = 18u", "CloudsBarrier = 19u",
+    "WeatherBarrier = 20u", "BorderBarrier = 21u", "SeeThrough = 22u", "Hand = 23u",
+):
+    require(prefix_header, marker, "post-translucent Frame prefix failure-stage identity")
+require(bridge_h, "const double frame_camera[3],", "native prefix lightning camera input")
+require(bridge_h, "PAVO_FRAME_BARRIER_POST_ADDITIVE_TERRAIN = 4u", "post-Additive callback event")
+require(bridge_h, "All callbacks are synchronous.", "synchronous prefix callback contract")
+for marker in (
+    "PAVO_FRAME_BARRIER_DEFERRED_OUTLINE = 5u", "PAVO_FRAME_BARRIER_CLOUDS = 6u",
+    "PAVO_FRAME_BARRIER_WEATHER = 7u", "PAVO_FRAME_BARRIER_WORLD_BORDER = 8u",
+):
+    require(bridge_h, marker, "post-translucent Rust callback event")
+ordered(bridge_cpp, [
+    "if (pass_id == 12u)",
+    "pavo_gles2_draw_frame_lightning_v1(",
+    "if (pass_id == 13u)",
+    "execute_hand_pass_v1(",
+    "handle->renderer.clear_depth_for_hand()",
+    "PAVO_FRAME_ENTITY_PASS_HAND",
+    "return pavo_gles2_draw_frame_entity_pass_v1(",
+    "FrameSubmitPrefixStageV1::Lightning",
+    "FrameSubmitPrefixStageV1::EnergySwirl",
+    "FrameSubmitPrefixStageV1::Additive",
+    "FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier",
+    "FrameSubmitPrefixStageV1::TranslucentParticle",
+    "FrameSubmitPrefixStageV1::DeferredOutlineBarrier",
+    "FrameSubmitPrefixStageV1::CrumblingTranslucent",
+    "FrameSubmitPrefixStageV1::CloudsBarrier",
+    "FrameSubmitPrefixStageV1::WeatherBarrier",
+    "FrameSubmitPrefixStageV1::BorderBarrier",
+    "FrameSubmitPrefixStageV1::SeeThrough",
+    "FrameSubmitPrefixStageV1::Hand",
+], "native prefix lightning and entity pass dispatch/error handling")
+require(bridge_cpp, "post-Additive Rust outline/debug/translucent-terrain barrier failed", "post-Additive callback failure reporting")
+require(native_build, "frame_camera.as_ptr(),\n                native_mvp.as_ptr()", "borrowed Frame camera passed to native prefix")
+require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), relative_origin.as_ptr(),", "native Frame prefix hand MVP input")
+runtime_prefix_start = native_build.find("let submit_code = unsafe {")
+runtime_prefix_end = native_build.find("if submit_code != 1 {", runtime_prefix_start)
+if runtime_prefix_start < 0 or runtime_prefix_end < 0:
+    raise SystemExit("Could not isolate the native Frame prefix call")
+runtime_prefix = native_build[runtime_prefix_start:runtime_prefix_end]
+if "self.renderer.draw_frame_lightning_v1(" in runtime_prefix or \
+        "NativeFrameEntityPassV1::EnergySwirl" in runtime_prefix or \
+        "NativeFrameEntityPassV1::Additive" in runtime_prefix:
+    raise SystemExit("Lightning/EnergySwirl/Additive remain split into direct Rust calls after the native prefix")
+if "NativeFrameEntityPassV1::TranslucentParticle" in runtime_prefix:
+    raise SystemExit("TranslucentParticle must be submitted natively after the post-Additive Rust callback")
+for marker in (
+    "test_exact_prefix_order()",
+    "test_callback_failure_stops_every_later_entity_pass()",
+    "test_cache_identity_mismatch_fails_before_any_pass_or_callback()",
+    "test_entity_pass_failure_stops_every_later_pass()",
+    "302u,       // synchronous NIGHT_STARS callback",
+    "303u,       // synchronous DARK_DISC callback",
+    "301u,       // synchronous OPAQUE_TERRAIN callback",
+    "304u,       // synchronous post-Additive early-outline/debug/translucent-terrain callback",
+    "207u,       // native TranslucentParticle after the callback",
+    "305u,       // deferred outline Rust barrier",
+    "208u,       // native CrumblingTranslucent",
+    "306u,       // cloud Rust barrier",
+    "307u,       // weather Rust barrier",
+    "308u,       // world-border Rust barrier",
+    "210u,       // native SeeThrough",
+    "213u,       // native Hand depth clear and field-54 draw",
+    "FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier",
+    "FrameSubmitPrefixStageV1::TranslucentParticle",
+    "FrameSubmitPrefixStageV1::Hand",
+    "test_new_native_pass_failures_stop_the_remaining_transaction()",
+    "test_empty_and_mixed_hand_clear_draw_order()",
+    "test_hand_mvp_must_be_finite_and_present()",
+    "test_hand_depth_clear_uses_full_surface_and_restores_state_after_errors()",
+):
+    require(prefix_test, marker, "native Frame submit prefix regression fixture")
+callback_start = native_build.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
+callback_end = native_build.find("#[cfg(test)]", callback_start)
+if callback_start < 0 or callback_end < 0:
+    raise SystemExit("Rust Frame prefix callback context is missing")
+callback = native_build[callback_start:callback_end]
+for marker in (
+    "outline_primary: &'a [[f32; 8]],",
+    "outline_after_terrain: bool,",
+    "debug_lines: &'a [[f32; 8]],",
+    "debug_lines_on_top: &'a [[f32; 8]],",
+    "framebuffer_size: [u32; 2],",
+):
+    require(native_build, marker, "post-Additive Rust callback context payload")
+ordered(callback, [
+    "4 => {",
+    "if !context.outline_after_terrain && !context.outline_primary.is_empty()",
+    "context.renderer.draw_lines(\n                            context.outline_secondary",
+    "context.renderer.draw_lines(\n                        context.outline_primary",
+    "context.renderer.draw_lines(\n                    context.debug_lines,",
+    "context.renderer.draw_lines(\n                    context.debug_lines_on_top,",
+    "Runtime::draw_sections_parts(",
+    "false,\n                    true,",
+], "post-Additive early outline/debug/translucent terrain callback order")
+ordered(callback, ["5 => {", "6 => {", "7 => {", "8 => {"], "deferred outline/cloud/weather/border callback event order")
+for marker in (
+    "context.outline_after_terrain && !context.outline_primary.is_empty()",
+    "cloud_vbo.draw_if_ready(", "context.renderer.draw_weather(", "context.renderer.draw_border(",
+):
+    require(callback, marker, "post-translucent Rust callback implementation")
+require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
+ordered(gfx, [
+    "if additive_quads > 0 && !oit_on",
+    "if outline_edges > 0 && !frame.outline_after_terrain",
+    "if debug_depth > 0",
+    "if debug_top > 0",
+    "match self.flat.as_ref().filter(|_| flat_frame)",
+    "if translucent_particle_quads > 0 && !oit_on",
+    "if outline_edges > 0 && frame.outline_after_terrain",
+], "Additive -> early outline -> debug -> translucent terrain -> particles -> deferred outline ordering")
+runtime_tail = native_build[runtime_prefix_start:]
+ordered(runtime_tail, [
+    "if submit_code != 1 {",
+    "17 => \"deferred outline Rust barrier\"",
+    "18 => \"CrumblingTranslucent entity pass\"",
+    "19 => \"clouds Rust barrier\"",
+    "20 => \"weather Rust barrier\"",
+    "21 => \"world-border Rust barrier\"",
+    "22 => \"SeeThrough entity pass\"",
+    "23 => \"first-person Hand depth clear/entity pass\"",
+    "return Err(format!(\"Native Frame prefix",
+    "self.renderer.draw_entity_outline(&native_mvp)?;",
+    "&frame_debug_crosshair, &crosshair_mvp",
+    "self.draw_hud(generation, &frame_hud, framebuffer_size)?;",
+], "Runtime deferred outline immediately after native prefix and remaining pass order")
 
 print("GLES2 Frame v1 glowing outline/debug, first-person hand, End sky/flash source, ABI, FFI, shader/blend/depth formulas and Runtime pass-order checks passed.")

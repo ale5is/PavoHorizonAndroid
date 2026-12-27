@@ -30,6 +30,7 @@ REPO_FILES = (
     "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.h",
     "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp",
     "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_frame_v1.h",
+    "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h",
 )
 
 UPSTREAM_FILES = (
@@ -93,6 +94,7 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
     game_backend = repo["patches/horizon-078/renderer-gles2-game-backend.py"]
     encoder = repo["patches/horizon-078/renderer-frame-v1-abi.py"]
     frame_header = repo["tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_frame_v1.h"]
+    frame_prefix = repo["tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h"]
     _tokens(errors, encoder, (
         "fn encode_weather_vertex(", "v.pos", "v.uv", "v.rect", "v.animation", "v.bases",
         "v.color", "v.light", "v.snow", "fn encode_weather_vertex_into(",
@@ -152,7 +154,6 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "self.renderer.set_colored_lights(&frame_colored_lights[..frame_colored_light_count])?;",
         "hud.atlas_rgba.len() != expected_atlas_bytes",
         "self.renderer.prepare_weather(&self.weather_scratch)?",
-        "self.renderer.draw_weather(&native_mvp, &native_fog_color, &native_fog_range)?",
         "self.update_lightmap(generation, &frame_lightmap)?;",
         "fn pavo_gles2_upload_hud_patches(",
         "pub(crate) fn upload_hud_patches(",
@@ -215,21 +216,30 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
     hud_initialization = runtime.find("ensure_hud_initialized(", render_start)
     _need(errors, uniform_validation >= 0 and hud_initialization > uniform_validation,
           "MVP/fog finite checks must run before GL initialization and framebuffer clear")
-    draw_start = rust.find("// Translucent-layer particles are intentionally late")
-    draw_end = rust.find("// Match LevelRenderer.executeSeeThrough", draw_start)
-    draw_region = rust[draw_start:draw_end] if draw_start >= 0 and draw_end > draw_start else ""
-    _ordered(errors, draw_region, ("Translucent-layer particles", "frame_outline_after_terrain", "draw_weather"),
-             "weather after translucent particles and deferred outlines")
-    _need(errors, "draw_weather" not in rust[rust.find("// Match LevelRenderer.executeSeeThrough"):],
-          "weather is drawn after see-through entities")
+    _tokens(errors, rust, (
+        "unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(",
+        "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
+    ), "synchronous Frame barrier weather draw")
+    _ordered(errors, frame_prefix, (
+        "if (!draw_pass(7u)) return fail(FrameSubmitPrefixStageV1::TranslucentParticle);",
+        "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
+        "if (!draw_pass(8u)) return fail(FrameSubmitPrefixStageV1::CrumblingTranslucent);",
+        "if (!barrier(6u)) return fail(FrameSubmitPrefixStageV1::CloudsBarrier);",
+        "if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);",
+        "if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);",
+        "if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);",
+    ), "weather after translucent particles and deferred outlines")
 
     _tokens(errors, rust, (
         "cloud_vbo: horizon_client_render::clouds::CloudVboResidency,",
         "cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),",
         "self.cloud_vbo.abandon_context();",
         "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
-        "self.cloud_vbo.draw_if_ready(self.context_generation, || {",
     ), "Runtime cloud VBO residency callsites")
+    _tokens(errors, rust, (
+        "cloud_vbo.draw_if_ready(context_generation, || {",
+        "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
+    ), "Frame barrier cloud draw requires current-generation VBO")
     _need(errors, "mod cloud_context_recovery_tests" not in rust,
           "cloud recovery test remains in Android-only gles2_egl.rs")
     _tokens(errors, game_backend, (
@@ -289,13 +299,13 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
         "self.renderer.prepare_clouds(&self.cloud_mesh.vertices)", "})?;",
     ), "EGL recovery before same-key cloud VBO upload")
-    draw_cloud_start = runtime.find("if let Some((uniform, white_uv)) = cloud_draw", render_start)
-    draw_cloud_end = runtime.find("if !self.weather_scratch.is_empty()", draw_cloud_start)
-    cloud_draw_body = runtime[draw_cloud_start:draw_cloud_end] if draw_cloud_start >= 0 and draw_cloud_end > draw_cloud_start else ""
-    _tokens(errors, cloud_draw_body, (
-        "self.cloud_vbo.draw_if_ready(self.context_generation, || {",
-        "self.renderer.draw_clouds(",
-    ), "cloud draw requires current-generation VBO")
+    cloud_barrier_start = rust.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
+    cloud_barrier = rust[cloud_barrier_start:] if cloud_barrier_start >= 0 else ""
+    _tokens(errors, cloud_barrier, (
+        "6 => {", "cloud_vbo.draw_if_ready(context_generation, || {",
+        "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
+        "7 => {", "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
+    ), "cloud/weather Frame barrier requires current-generation VBO and WGPU order")
     _tokens(errors, game_backend, (
         "pub struct Gles2Mesh", "if self.key.as_ref() == Some(&key)",
         "This key tracks CPU geometry only.", "EGL generation owning the native VBO",

@@ -264,11 +264,13 @@ def main() -> None:
     require('android5-low-memory = ["horizon-client/android5-low-memory"]' in android
             and "android5-low-memory = []" in client,
             "Android5 feature propagation through the Android and client crates is incomplete")
-    armv7_line = next((line for line in build.splitlines() if "features =" in line and "args.abi" in line), "")
-    require("args.abi == 'armeabi-v7a'" in armv7_line
-            and "audio,android5-low-memory" in armv7_line,
-            "android_build.py must enable the policy only in its explicit armeabi-v7a branch")
-    require("arm64-v8a" not in armv7_line and "android5-low-memory" not in armv7_line.split("else", 1)[-1],
+    feature_line = next((line for line in build.splitlines() if "features =" in line and "android5-low-memory" in line), "")
+    legacy_line = next((line for line in build.splitlines() if "legacy = args.abi in" in line), "")
+    armv7_only = "args.abi == 'armeabi-v7a'" in feature_line
+    legacy_abis = "legacy = args.abi in ('armeabi-v7a', 'x86')" in legacy_line and "if legacy else []" in feature_line
+    require((armv7_only or legacy_abis) and "audio,android5-low-memory" in feature_line,
+            "android_build.py must enable the low-memory policy for the Android 5 ARMv7 target (and its x86 emulator target)")
+    require("arm64-v8a" not in legacy_line and "android5-low-memory" not in feature_line.split("else", 1)[-1],
             "modern Android ABI feature selection must remain unchanged")
 
     require("MAX_GLES2_PACKED_ATLAS_BYTES: usize = 2 * 1024 * 1024" in native_patcher

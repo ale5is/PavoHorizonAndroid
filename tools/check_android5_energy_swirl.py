@@ -9,6 +9,7 @@ HEADER = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_energy_swirl_
 BRIDGE_H = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.h").read_text(encoding="utf-8")
 BRIDGE_CPP = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
 FRAME_HEADER = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
+PREFIX_HEADER = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
 TEST = (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_energy_swirl_contract_test.cpp").read_text(encoding="utf-8")
 WGSL = (ROOT / "upstream/horizon-078/crates/horizon-client-render/src/entity.wgsl").read_text(encoding="utf-8")
 GFX = (ROOT / "upstream/horizon-078/crates/horizon-client-render/src/gfx.rs").read_text(encoding="utf-8")
@@ -89,8 +90,6 @@ if "v_glint_uv = a_material;" in CPP:
 require(PATCHER, (
     "pub(crate) fn energy_swirl_layers_supported(",
     "vertex.color != quad[0].color || vertex.light != quad[0].light",
-    "NativeFrameEntityPassV1::EnergySwirl",
-    "EnergySwirlLayer is a separate unlit ONE/ONE pass",
 ), "Frame v1 preflight, packed metadata conversion and dedicated pass")
 require(FRAME_HEADER, (
     "const bool energy_swirl = overlay == 34u;",
@@ -101,7 +100,15 @@ require(FRAME_HEADER, (
 require(BRIDGE_CPP, (
     "const bool energy_supported = atlas_ready &&",
     "handle->renderer.supports_energy_swirl(atlas_width, atlas_height)",
+    "case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:",
+    "case PAVO_FRAME_ENTITY_PASS_ADDITIVE:",
 ), "native pre-clear EnergySwirl highp/atlas capability gate")
+require(PREFIX_HEADER, (
+    "Lightning = 12u,", "EnergySwirl = 13u,", "Additive = 14u,",
+    "if (!draw_pass(12u)) return fail(FrameSubmitPrefixStageV1::Lightning);",
+    "if (!draw_pass(6u)) return fail(FrameSubmitPrefixStageV1::EnergySwirl);",
+    "if (!draw_pass(9u)) return fail(FrameSubmitPrefixStageV1::Additive);",
+), "synchronous native prefix lightning -> EnergySwirl -> additive ordering")
 
 render = PATCHER[PATCHER.find("pub(crate) fn render_terrain_and_hud("):]
 preflight = render.find("energy_swirl_layers_supported(")
@@ -110,11 +117,11 @@ clear = render.find("self.begin_frame(generation, frame_clear)?")
 if min(preflight, native_validation, clear) < 0 or not preflight < native_validation < clear:
     raise SystemExit("FAIL: energy-swirl metadata and precision must be rejected before GLES2 frame clear")
 
-lightning = PATCHER.find("if !self.lightning_scratch.is_empty()")
-swirl = PATCHER.find("// EnergySwirlLayer is a separate unlit ONE/ONE pass")
-additive = PATCHER.find("// Ordinary additive entities follow the vanilla energy-swirl pass.")
+lightning = PREFIX_HEADER.find("if (!draw_pass(12u))")
+swirl = PREFIX_HEADER.find("if (!draw_pass(6u))")
+additive = PREFIX_HEADER.find("if (!draw_pass(9u))")
 if min(lightning, swirl, additive) < 0 or not lightning < swirl < additive:
-    raise SystemExit("FAIL: native entity pass order must be lightning -> EnergySwirlLayer -> ordinary additive")
+    raise SystemExit("FAIL: native Frame v1 prefix must execute lightning -> EnergySwirlLayer -> ordinary additive")
 
 wgsl_lightning = GFX.find("if !frame.lightning.bolts.is_empty() && !oit_on")
 wgsl_swirl = GFX.find("if swirl_quads > 0 && !oit_on")

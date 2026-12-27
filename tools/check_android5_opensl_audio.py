@@ -31,8 +31,9 @@ def validate_installed_source(root: Path) -> None:
     package_manifest_path = root / "packaging/android/AndroidManifest.xml"
     documents_provider_path = root / "packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java"
     android_build_path = root / "tools/android_build.py"
+    game_path = root / "crates/horizon-client/src/game.rs"
     for path in (audio_path, rust_path, cpp_path, build_path, manifest_path, lock_path,
-                 package_manifest_path, documents_provider_path, android_build_path):
+                 package_manifest_path, documents_provider_path, android_build_path, game_path):
         require(path.is_file(), f"patched source root is missing {path.relative_to(root)}")
     audio = audio_path.read_text(encoding="utf-8")
     rust = rust_path.read_text(encoding="utf-8")
@@ -44,10 +45,14 @@ def validate_installed_source(root: Path) -> None:
     package_manifest = package_manifest_path.read_text(encoding="utf-8")
     documents_provider = documents_provider_path.read_text(encoding="utf-8")
     android_build = android_build_path.read_text(encoding="utf-8")
+    game = game_path.read_text(encoding="utf-8")
     require('<uses-feature android:glEsVersion="0x00020000" android:required="true" />' in package_manifest
             and 'android:glEsVersion="0x00030000"' not in package_manifest,
             "patched Android manifest must require GLES2, not GLES3 or optional GLES2")
-    require("min_sdk = 22 if args.abi == 'armeabi-v7a'" in android_build,
+    require(
+        "min_sdk = 22 if args.abi == 'armeabi-v7a'" in android_build
+        or ("legacy = args.abi in ('armeabi-v7a', 'x86')" in android_build
+            and "min_sdk = 22 if legacy else 28" in android_build),
             "patched Android packaging must set the ARMv7 minimum SDK to API 22")
     require("DocumentsContract.Path" not in documents_provider and "findDocumentPath" not in documents_provider,
             "patched DocumentsProvider still references the API-26-only DocumentsContract.Path")
@@ -58,6 +63,19 @@ def validate_installed_source(root: Path) -> None:
             and "output_requested: false" in audio and "if !self.output_requested" in audio
             and "pavo_opensl_is_healthy" in rust,
             "workflow source root does not connect OpenSL output selection and retryable Audio state")
+    require("pub fn pause_output(&mut self)" in audio and "pub fn resume_output(&mut self)" in audio
+            and "self.engine.pause_all_except(" in audio and "self.engine.resume(&mut self.backend)" in audio,
+            "OpenSL output pause/resume must remain separate from channel pause/resume semantics")
+    require('#[cfg(any(all(feature = "audio", target_os = "android"), test))]' in audio,
+            "OpenSL lifecycle regression tests must compile on the host without enabling Android FFI")
+    require("let failed = self._stream.as_mut().is_some_and(|stream| stream.pause_output().is_err());" in audio
+            and "self.output_requested && self._stream.is_none()" in audio
+            and "Self::open_named(self.backend.mixer.clone(), &self.device_name)" in audio,
+            "failed native pause/resume must destroy the uncertain queue and recreate with a fresh ring on resume")
+    require("self.audio.pause_output();" in game and "self.audio.resume_output();" in game
+            and game.count('#[cfg(all(feature = "audio", target_os = "android"))]') >= 2
+            and "Game output lifecycle hooks" in game,
+            "Game suspend/resume does not pause and restart the Android hardware output")
     require("cpal" not in manifest.get("dependencies", {})
             and manifest["target"]["cfg(not(target_os = \"android\"))"]["dependencies"]["cpal"]["optional"] is True,
             "workflow source root still exposes CPAL to Android or loses the desktop CPAL dependency")
@@ -71,15 +89,42 @@ def validate_installed_source(root: Path) -> None:
             "workflow source root Cargo.lock does not include the OpenSL C++ build dependency")
 
     for marker in (
-        "pavo_opensl_create", "pavo_opensl_destroy", "Arc<Mutex<Mixer>>",
+        "pavo_opensl_create", "pavo_opensl_destroy", "pavo_opensl_pause", "pavo_opensl_resume", "Arc<Mutex<Mixer>>",
         "pavo_opensl_is_healthy", "pub(super) fn is_healthy(&self)",
         "PcmRing", "UnsafeCell<[i16; RING_SAMPLES]>", "AtomicUsize",
+        '#[cfg(any(target_os = "android", test))]\n    fn free(&self) -> usize {',
         "fn mixer_worker", "mix(&mut state", "callback.ring.pop(output)",
         "RING_SAMPLES: usize = 16_384", "BUFFER_SAMPLES: usize = 2048",
         "preserves_order_across_wraparound", "rejects_overflow_without_publishing_partial_pcm",
         "partial_pop_reports_only_published_samples",
+        "pause_discards_queued_pcm_and_resume_uses_fresh_frames",
+        "recreated_device_gets_a_fresh_ring_without_old_pcm",
+        "destroy_waits_until_an_in_flight_callback_exits",
+        "pub(super) fn pause_output(&mut self)", "pub(super) fn resume_output(&mut self)",
+        "self.ring.discard()", "self.ring.available() >= BUFFER_SAMPLES * 2",
+        "self._callback.tracker.wait_idle()",
     ):
         require(marker in rust, f"patched source root Rust integration omits {marker}")
+    pause_start = rust.find("pub(super) fn pause_output(&mut self)")
+    pause_end = rust.find("\n    pub(super) fn resume_output", pause_start)
+    pause_body = rust[pause_start:pause_end] if pause_start >= 0 and pause_end > pause_start else ""
+    resume_start = rust.find("pub(super) fn resume_output(&mut self)")
+    resume_end = rust.find("\n    }", resume_start)
+    resume_body = rust[resume_start:resume_end] if resume_start >= 0 and resume_end > resume_start else ""
+    require(bool(pause_body) and
+            pause_body.find("self.ring.paused.store(true") < pause_body.find("while !self.ring.worker_idle") <
+            pause_body.find("pavo_opensl_pause") < pause_body.find("self.ring.discard()") and
+            bool(resume_body) and
+            resume_body.find("self.ring.paused.store(false") < resume_body.find("self.ring.available()") <
+            resume_body.find("pavo_opensl_resume"),
+            "OpenSL output pause/resume must park the producer, stop and clear native output, discard stale PCM, then queue fresh frames")
+    drop_start = rust.find("impl Drop for OpenSlStream")
+    drop_end = rust.find("\n}", drop_start)
+    drop_body = rust[drop_start:drop_end] if drop_start >= 0 and drop_end > drop_start else ""
+    require(bool(drop_body) and
+            drop_body.find("pavo_opensl_destroy") < drop_body.find("self._callback.tracker.wait_idle()") <
+            drop_body.find("self.ring.stopped.store(true"),
+            "Rust callback state must remain alive through native destroy and callback quiescence")
     callback_start = rust.find('unsafe extern "C" fn render(')
     callback_end = rust.find("\n}\n", callback_start)
     callback = rust[callback_start:callback_end] if callback_start >= 0 and callback_end > callback_start else ""
@@ -89,12 +134,23 @@ def validate_installed_source(root: Path) -> None:
     require("fn push(&self, input: &[i16])" in rust and "fn pop(&self, output: &mut [i16])" in rust
             and "Ordering::Release" in rust and "Ordering::Acquire" in rust,
             "patched source root SPSC ring is missing publication ordering")
+    require('#[cfg(target_os = "android")]\nunsafe extern "C"' in rust
+            and '#[cfg(target_os = "android")]\npub(super) struct OpenSlStream' in rust
+            and '#[cfg(target_os = "android")]\nunsafe extern "C" fn render' in rust,
+            "host lifecycle tests must compile the ring/callback tracker without Android FFI or native stream symbols")
     for marker in (
-        "<SLES/OpenSLES.h>", "<SLES/OpenSLES_Android.h>", "slCreateEngine",
+        "<SLES/OpenSLES.h>", "<SLES/OpenSLES_Android.h>", "<thread>", "slCreateEngine",
         "CreateOutputMix", "SLDataLocator_AndroidSimpleBufferQueue", "SLDataFormat_PCM",
         "SL_IID_ANDROIDSIMPLEBUFFERQUEUE", "SL_PCMSAMPLEFORMAT_FIXED_16", "RegisterCallback",
         "Enqueue", "SL_PLAYSTATE_PLAYING", "SL_PLAYSTATE_STOPPED", "Clear",
         "RegisterCallback(s->queue, nullptr, nullptr)", "pavo_opensl_destroy",
+        "static bool pause_stream(PavoOpenSl *s)", "pavo_opensl_pause", "pavo_opensl_resume",
+        "callbacks_in_flight", "accepting_callbacks",
+        "struct CallbackContext", "callback_contexts", "active_context->active.store(false",
+        "callback->active.load(std::memory_order_acquire)", "register_callback(s)",
+        "while (s->callbacks_in_flight.load(std::memory_order_acquire) != 0)",
+        "static void wait_callbacks(PavoOpenSl *s)", "wait_callbacks(s);",
+        "std::this_thread::yield()", "if (s->queue && (*s->queue)->Clear(s->queue) != SL_RESULT_SUCCESS) success = false;",
         "failed.store(true, std::memory_order_release)",
         "const SLInterfaceID ids[] = { SL_IID_ENGINE };",
         "const SLInterfaceID player_ids[] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE };",
@@ -108,8 +164,24 @@ def validate_installed_source(root: Path) -> None:
     callback_cpp_start = cpp.find("static void enqueue_callback(")
     callback_cpp_end = cpp.find("\n}\n", callback_cpp_start)
     callback_cpp = cpp[callback_cpp_start:callback_cpp_end] if callback_cpp_start >= 0 and callback_cpp_end > callback_cpp_start else ""
-    require(bool(callback_cpp) and "SetPlayState" not in callback_cpp and "failed.store(true" in callback_cpp,
+    require(bool(callback_cpp) and "SetPlayState" not in callback_cpp and "failed.store(true" in callback_cpp
+            and all(marker not in callback_cpp for marker in ("mutex", "condition_variable", "yield", "wait(")),
             "patched source root OpenSL callback performs recovery instead of reporting failure")
+    require(callback_cpp.find("callbacks_in_flight.fetch_add") < callback_cpp.find("callback->active.load") <
+            callback_cpp.find("fill(s, index)"),
+            "stale OpenSL callback generations must be rejected before accessing the Rust render context")
+    pause_start = cpp.find("static bool pause_stream(PavoOpenSl *s)")
+    pause_end = cpp.find("\n}\n", pause_start)
+    pause_body = cpp[pause_start:pause_end] if pause_start >= 0 and pause_end > pause_start else ""
+    destroy_start = cpp.find("static void destroy(PavoOpenSl *s)")
+    destroy_end = cpp.find("\n}\n", destroy_start)
+    destroy_body = cpp[destroy_start:destroy_end] if destroy_start >= 0 and destroy_end > destroy_start else ""
+    require(bool(pause_body) and
+            pause_body.find("SL_PLAYSTATE_STOPPED") < pause_body.find("RegisterCallback(s->queue, nullptr, nullptr)") <
+            pause_body.find("wait_callbacks(s);") < pause_body.rfind("Clear(s->queue)") and
+            bool(destroy_body) and destroy_body.find("pause_stream(s);") < destroy_body.find("player_object)->Destroy") <
+            destroy_body.find("wait_callbacks(s);") < destroy_body.find("delete context;") < destroy_body.find("delete s;"),
+            "OpenSL pause/destroy must stop, unregister, drain callbacks, clear late queue entries and wait again after player destruction")
     require('CARGO_CFG_TARGET_OS' in build and 'cargo:rustc-link-lib=OpenSLES' in build
             and 'cc::Build::new().cpp(true)' in build,
             "patched source root build.rs does not compile/link OpenSL for Android")
@@ -172,6 +244,7 @@ def main() -> None:
             "crates/horizon-client-render/src/hud.rs",
             "crates/horizon-client/src/android/catalog.rs",
             "crates/horizon-client/src/android/launcher.rs",
+            "crates/horizon-client/src/game.rs",
             "crates/horizon-friends/Cargo.toml",
             "crates/horizon-friends/src/reach.rs",
             "crates/horizon-narrator/src/speech.rs",
@@ -221,15 +294,41 @@ def main() -> None:
         lock = (root / "Cargo.lock").read_text(encoding="utf-8")
 
         for marker in (
-            "pavo_opensl_create", "pavo_opensl_destroy", "Arc<Mutex<Mixer>>",
+        "pavo_opensl_create", "pavo_opensl_destroy", "pavo_opensl_pause", "pavo_opensl_resume", "Arc<Mutex<Mixer>>",
             "pavo_opensl_is_healthy", "pub(super) fn is_healthy(&self)",
             "PcmRing", "UnsafeCell<[i16; RING_SAMPLES]>", "AtomicUsize",
             "fn mixer_worker", "mix(&mut state", "callback.ring.pop(output)",
             "RING_SAMPLES: usize = 16_384", "BUFFER_SAMPLES: usize = 2048",
             "preserves_order_across_wraparound", "rejects_overflow_without_publishing_partial_pcm",
             "partial_pop_reports_only_published_samples",
+            "pause_discards_queued_pcm_and_resume_uses_fresh_frames",
+            "recreated_device_gets_a_fresh_ring_without_old_pcm",
+            "destroy_waits_until_an_in_flight_callback_exits",
+            "pub(super) fn pause_output(&mut self)", "pub(super) fn resume_output(&mut self)",
+            "self.ring.discard()", "self.ring.available() >= BUFFER_SAMPLES * 2",
+            "self._callback.tracker.wait_idle()",
         ):
             require(marker in rust, f"Rust integration omits {marker}")
+        pause_start = rust.find("pub(super) fn pause_output(&mut self)")
+        pause_end = rust.find("\n    pub(super) fn resume_output", pause_start)
+        pause_body = rust[pause_start:pause_end] if pause_start >= 0 and pause_end > pause_start else ""
+        resume_start = rust.find("pub(super) fn resume_output(&mut self)")
+        resume_end = rust.find("\n    }", resume_start)
+        resume_body = rust[resume_start:resume_end] if resume_start >= 0 and resume_end > resume_start else ""
+        require(bool(pause_body) and
+                pause_body.find("self.ring.paused.store(true") < pause_body.find("while !self.ring.worker_idle") <
+                pause_body.find("pavo_opensl_pause") < pause_body.find("self.ring.discard()") and
+                bool(resume_body) and
+                resume_body.find("self.ring.paused.store(false") < resume_body.find("self.ring.available()") <
+                resume_body.find("pavo_opensl_resume"),
+                "OpenSL output pause/resume ordering is incomplete")
+        drop_start = rust.find("impl Drop for OpenSlStream")
+        drop_end = rust.find("\n}", drop_start)
+        drop_body = rust[drop_start:drop_end] if drop_start >= 0 and drop_end > drop_start else ""
+        require(bool(drop_body) and
+                drop_body.find("pavo_opensl_destroy") < drop_body.find("self._callback.tracker.wait_idle()") <
+                drop_body.find("self.ring.stopped.store(true"),
+                "Rust callback state must remain alive until native callbacks are drained")
         callback_start = rust.find('unsafe extern "C" fn render(')
         callback_end = rust.find("\n}\n", callback_start)
         callback = rust[callback_start:callback_end] if callback_start >= 0 and callback_end > callback_start else ""
@@ -238,11 +337,22 @@ def main() -> None:
         require("fn push(&self, input: &[i16])" in rust and "fn pop(&self, output: &mut [i16])" in rust
                 and "Ordering::Release" in rust and "Ordering::Acquire" in rust,
                 "SPSC PCM ring is missing bounded producer/consumer publication ordering")
+        require('#[cfg(target_os = "android")]\nunsafe extern "C"' in rust
+                and '#[cfg(target_os = "android")]\npub(super) struct OpenSlStream' in rust
+                and '#[cfg(target_os = "android")]\nunsafe extern "C" fn render' in rust,
+                "host lifecycle test module must exclude Android-only FFI and stream symbols")
         for marker in (
             "<SLES/OpenSLES.h>", "<SLES/OpenSLES_Android.h>", "slCreateEngine",
             "CreateOutputMix", "SLDataLocator_AndroidSimpleBufferQueue",
-            "SLDataFormat_PCM", "SL_IID_ANDROIDSIMPLEBUFFERQUEUE",
+            "SLDataFormat_PCM", "SL_IID_ANDROIDSIMPLEBUFFERQUEUE", "<thread>",
             "SL_PCMSAMPLEFORMAT_FIXED_16", "RegisterCallback", "Enqueue",
+            "static bool pause_stream(PavoOpenSl *s)", "pavo_opensl_pause", "pavo_opensl_resume",
+            "callbacks_in_flight", "accepting_callbacks",
+            "struct CallbackContext", "callback_contexts", "active_context->active.store(false",
+            "callback->active.load(std::memory_order_acquire)", "register_callback(s)",
+            "while (s->callbacks_in_flight.load(std::memory_order_acquire) != 0)",
+            "static void wait_callbacks(PavoOpenSl *s)", "wait_callbacks(s);",
+            "std::this_thread::yield()", "if (s->queue && (*s->queue)->Clear(s->queue) != SL_RESULT_SUCCESS) success = false;",
             "SL_PLAYSTATE_PLAYING", "SL_PLAYSTATE_STOPPED", "Clear", "RegisterCallback(s->queue, nullptr, nullptr)",
             "pavo_opensl_destroy", "failed.store(true, std::memory_order_release)",
         ):
@@ -253,8 +363,24 @@ def main() -> None:
         callback_cpp_start = cpp.find("static void enqueue_callback(")
         callback_cpp_end = cpp.find("\n}\n", callback_cpp_start)
         callback_cpp = cpp[callback_cpp_start:callback_cpp_end] if callback_cpp_start >= 0 and callback_cpp_end > callback_cpp_start else ""
-        require(bool(callback_cpp) and "SetPlayState" not in callback_cpp and "failed.store(true" in callback_cpp,
+        require(bool(callback_cpp) and "SetPlayState" not in callback_cpp and "failed.store(true" in callback_cpp
+                and all(marker not in callback_cpp for marker in ("mutex", "condition_variable", "yield", "wait(")),
                 "OpenSL callback must only enqueue and publish failure; recovery belongs on the game thread")
+        require(callback_cpp.find("callbacks_in_flight.fetch_add") < callback_cpp.find("callback->active.load") <
+                callback_cpp.find("fill(s, index)"),
+                "stale callback generations must be rejected before reading the Rust callback context")
+        pause_start = cpp.find("static bool pause_stream(PavoOpenSl *s)")
+        pause_end = cpp.find("\n}\n", pause_start)
+        pause_body = cpp[pause_start:pause_end] if pause_start >= 0 and pause_end > pause_start else ""
+        destroy_start = cpp.find("static void destroy(PavoOpenSl *s)")
+        destroy_end = cpp.find("\n}\n", destroy_start)
+        destroy_body = cpp[destroy_start:destroy_end] if destroy_start >= 0 and destroy_end > destroy_start else ""
+        require(bool(pause_body) and
+                pause_body.find("SL_PLAYSTATE_STOPPED") < pause_body.find("RegisterCallback(s->queue, nullptr, nullptr)") <
+                pause_body.find("wait_callbacks(s);") < pause_body.rfind("Clear(s->queue)") and
+                bool(destroy_body) and destroy_body.find("pause_stream(s);") < destroy_body.find("player_object)->Destroy") <
+                destroy_body.find("wait_callbacks(s);") < destroy_body.find("delete context;") < destroy_body.find("delete s;"),
+                "OpenSL pause/destroy callback quiescence order is incomplete")
         require('CARGO_CFG_TARGET_OS' in build and 'cargo:rustc-link-lib=OpenSLES' in build and 'cc::Build::new().cpp(true)' in build,
                 "build.rs does not compile the C++ backend and link libOpenSLES for Android")
         require('target_os = "android"' in audio and 'opensl::OpenSlStream' in audio,
@@ -314,11 +440,29 @@ def main() -> None:
                 any(p["name"] == "cc" for p in parsed_lock["package"]),
                 "Cargo.lock TOML does not resolve the cc build dependency")
 
-        before = {path: path.read_bytes() for path in [crate / "src/audio.rs", crate / "src/lib.rs", crate / "Cargo.toml", root / "Cargo.lock", *generated.values()]}
+        before = {path: path.read_bytes() for path in [crate / "src/audio.rs", crate / "src/lib.rs", crate / "Cargo.toml", root / "Cargo.lock", root / "crates/horizon-client/src/game.rs", *generated.values()]}
         second = run()
         require(second.returncode == 0, f"patcher replay failed:\n{second.stdout}\n{second.stderr}")
         require(all(path.read_bytes() == content for path, content in before.items()),
                 "patcher is not byte-for-byte idempotent")
+
+        # The full clean-source workflow runs the Game active-backend and
+        # Runtime-handoff patchers before OpenSL. Exercise those transformed
+        # suspend/resume anchors as well as the pristine Game fixture above.
+        game_path = root / "crates/horizon-client/src/game.rs"
+        active_game = (UPSTREAM / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+        suspend_old = "if let Some(renderer) = &mut self.renderer {\n            horizon_render_api::RenderBackend::suspend_surface(renderer);"
+        suspend_new = "if let Some(renderer) = Self::game_backend_mut_from(&mut self.renderer, &mut self.native_backend) {\n            horizon_render_api::RenderBackend::suspend_surface(renderer);"
+        resume_old = "            self.surface_lost = false;\n            self.sync_server_pause();\n"
+        resume_new = "                self.surface_lost = false;\n                self.sync_server_pause();\n"
+        require(active_game.count(suspend_old) == 1 and active_game.count(resume_old) == 1,
+                "pinned Game fixture no longer exposes the active-surface transformation anchors")
+        active_game = active_game.replace(suspend_old, suspend_new, 1).replace(resume_old, resume_new, 1)
+        game_path.write_text(active_game, encoding="utf-8", newline="\n")
+        active_replay = run()
+        require(active_replay.returncode == 0,
+                f"OpenSL patcher failed after Game active-surface/Runtime handoff transformations:\n{active_replay.stdout}\n{active_replay.stderr}")
+        validate_installed_source(root)
 
         bad = crate / "src/audio_opensl.cpp"
         bad.write_text("unowned content", encoding="utf-8")

@@ -9,6 +9,8 @@ if len(sys.argv) != 2:
 root = Path(sys.argv[1]).resolve()
 game = (root / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
 egl = (root / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
+frame = (root / "crates/horizon-client-render/src/frame.rs").read_text(encoding="utf-8")
+gfx = (root / "crates/horizon-client-render/src/gfx.rs").read_text(encoding="utf-8")
 backend = (root / "crates/horizon-client/src/android/gles2_game_backend.rs").read_text(encoding="utf-8")
 runtime_adapter = (root / "crates/horizon-client/src/android/gles2_game_runtime_adapter.rs").read_text(encoding="utf-8")
 render_api = (root / "crates/horizon-render-api/src/lib.rs").read_text(encoding="utf-8")
@@ -18,6 +20,10 @@ required = (
     (game, 'include!("android/gles2_game_backend.rs");', "Game backend include"),
     (game, "renderer.render_game_frame(\n                    &frame, &hud, &self.gui.atlas, self.settings.gamma,", "live Game settings dispatch"),
     (game, "self.settings.extras.fullbright", "live fullbright setting"),
+    (game, "end_sky: self.dim == Dim::End && self.settings.horizon.sky,", "active End sky frame flag"),
+    (game, "end_sky_sprite: (self.dim == Dim::End && self.settings.horizon.sky)", "End sky sprite scoped to the active End dimension"),
+    (game, '.then(|| self.gui.atlas.sprites.get("environment/end_sky"))', "lazy End sky atlas lookup"),
+    (frame, "present only when the End sky is active and the sprite is resident", "End sky sprite residency documentation"),
     (game, "fn screen_size(&self) -> [u32; 2];", "backend screen-size method"),
     (game, "fn camera_frustum(", "shared CPU camera-frustum method"),
     (game, "fn display_changed(&mut self) -> bool;", "backend display-change method"),
@@ -114,6 +120,18 @@ required = (
 missing = [label for source, marker, label in required if marker not in source]
 if missing:
     raise SystemExit("GLES2 Game backend contract is incomplete: " + ", ".join(missing))
+if "frame.end_sky_sprite.is_some() && !frame.end_sky" not in egl:
+    raise SystemExit("GLES2 must retain the fail-closed rejection for an inconsistent active End sky frame")
+if "if frame_end_sky && !frame_underwater && !frame_sky_blocked {" not in egl:
+    raise SystemExit("GLES2 End sky draw must remain gated by the active End sky frame flag")
+if "self.draw_end_sky(uv, &native_mvp)?;" not in egl:
+    raise SystemExit("GLES2 active End sky frame must retain its actual draw path")
+if gfx.count("pub fn camera_frustum_for_screen(") != 1:
+    raise SystemExit("Shared camera-frustum helper must be present exactly once")
+if "Frustum::new((frustum(views.cull().view_proj(bob))).map(|plane| plane.to_array()))" not in gfx:
+    raise SystemExit("Shared camera-frustum helper must use the current array-backed Frustum constructor")
+if "Frustum { planes: frustum(" in gfx:
+    raise SystemExit("Shared camera-frustum helper contains the obsolete Vec4-backed Frustum construction")
 if '"pub mod occlusion;\\n"' not in game_patcher or "Expose Horizon's exact cave-occlusion graph to the native Runtime" not in game_patcher:
     raise SystemExit("GLES2 Game backend patcher must expose the exact upstream Occlusion implementation")
 
@@ -159,12 +177,15 @@ for marker in (
     "pub(crate) fn active_animated_layers(&self) -> Vec<u32>",
     "fn window_generation(&self) -> WindowGeneration",
     "self.renderer.draw_hud(frame, framebuffer_size)?;",
-    "self.draw_hud(generation, &frame_hud, framebuffer_size)?;",
+    "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
     "chunk_fade_ms: u64,",
     "let frame_chunk_fade = super::gles2_native::decode_frame_v1_f32(native_frame_fields.field(70)?, 70)?;",
     "let chunk_fade_ms = (f64::from(frame_chunk_fade) * 1000.0).floor().max(0.0) as u64;",
-    "frame_section_distance, chunk_fade_ms, true, false",
-    "frame_section_distance, chunk_fade_ms, false, true",
+    "max_section_distance: frame_section_distance,",
+    "context.max_section_distance,",
+    "context.chunk_fade_ms,",
+    "true, false,",
+    "false, true,",
     "cloud_mesh: horizon_client_render::clouds::Gles2Mesh",
     "cloud_vbo: horizon_client_render::clouds::CloudVboResidency",
     "cloud_vbo: horizon_client_render::clouds::CloudVboResidency::default(),",
@@ -174,8 +195,8 @@ for marker in (
     "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
     "self.renderer.prepare_clouds(&self.cloud_mesh.vertices)",
     "})?;",
-    "self.renderer.draw_clouds(",
-    "frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)",
+    "renderer.draw_clouds(",
+    "frame_fog_data.map_or(2048.0, |fog| fog.cloud_end)",
     "pub(crate) fn visible_block_entities(",
     "block_entity_revision: u64,",
     "block_entity_revision: 0,",

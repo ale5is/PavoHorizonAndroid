@@ -1297,6 +1297,9 @@ inline FrameEntityDecodeError validate_frame_entity_batch_v1(
             frame_entity_snorm8(first_normal[3]) < 0.5f;
         for (std::size_t vertex = 0; vertex < 4u; ++vertex) {
             const std::uint8_t* record = first + vertex * 44u;
+            const float position_x = frame_entity_read_f32_le(record, 0u);
+            const float position_y = frame_entity_read_f32_le(record, 4u);
+            const float position_z = frame_entity_read_f32_le(record, 8u);
             const std::uint32_t vertex_layer = read_u32_le(record, 20u);
             const std::uint32_t color = read_u32_le(record, 24u);
             const std::uint32_t light = read_u32_le(record, 28u);
@@ -1311,7 +1314,9 @@ inline FrameEntityDecodeError validate_frame_entity_batch_v1(
             const float v = frame_entity_read_f32_le(record, 16u);
             const float gu = frame_entity_read_f32_le(record, 36u);
             const float gv = frame_entity_read_f32_le(record, 40u);
-            if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(gu) || !std::isfinite(gv))
+            if (!std::isfinite(position_x) || !std::isfinite(position_y) ||
+                !std::isfinite(position_z) || !std::isfinite(u) || !std::isfinite(v) ||
+                !std::isfinite(gu) || !std::isfinite(gv))
                 return FrameEntityDecodeError::NonFinite;
 
             if (entity_field_id == 52u) {
@@ -1585,6 +1590,9 @@ inline FrameEntityDecodeError decode_frame_entity_quad_v1(
         const bool crumbling = overlay == 11u || overlay == 12u;
         const bool energy_swirl = overlay == 34u;
         const bool packed_uv_metadata = beacon || end_portal || crumbling || energy_swirl;
+        // Dynamic block light is a per-quad decision. End Portal quads share
+        // the default batch with ordinary entities, but must keep zero light.
+        const bool suppress_dynamic_block_light = packed_uv_metadata;
         if (beacon && (normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0 ||
                        color != quad_color || packed_light != quad_light))
             return FrameEntityDecodeError::InvalidBeaconMetadata;
@@ -1604,7 +1612,7 @@ inline FrameEntityDecodeError decode_frame_entity_quad_v1(
             return FrameEntityDecodeError::InvalidBeaconMetadata;
 
         float dynamic_block_light = 0.0f;
-        if (!packed_uv_metadata) {
+        if (!suppress_dynamic_block_light) {
             for (std::size_t light = 0; light < context.dynamic_light_count; ++light) {
                 const auto& light_record = context.dynamic_lights[light];
                 const float dx = position[0] - light_record[0];
