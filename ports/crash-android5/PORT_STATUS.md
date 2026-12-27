@@ -3,6 +3,24 @@
 Last verified: 2026-12-25
 Target: Philips QM152E class device, Android 5.1/API 22, `armeabi-v7a`, Mali-450, OpenGL ES 2.0, 1 GiB RAM.
 
+## GitHub Actions incremental-build optimization — staged, not yet validated
+
+Branch: `perf/crash1-actions-incremental`, based on source commit
+`3a96efc6c2815dd366c08d1a905ae9ecc51bc076`.
+
+- Added separate Ccache stores for LLVM/Clang/LLD, PS1Recomp analyzer/generator,
+  and the Android runtime. Cache keys are per workflow/job/commit, with
+  compatible restore prefixes; Ccache still verifies compiler identity and
+  command inputs before reusing objects.
+- Added Gradle's `setup-gradle@v6` with the fully open-source `basic`
+  cache provider, and enabled Gradle's local build cache for APK assembly.
+- Made the API 22 emulator smoke job opt-in (`run-smoke`, default false);
+  the bootstrap packaging workflow explicitly disables it. The build-only
+  workflow should therefore no longer boot an emulator as a side effect.
+- These workflow changes are staged on the performance branch. They have not
+  yet been run through GitHub Actions; timing improvements and YAML/runtime
+  correctness remain to be measured before merging into the work branch.
+
 ## Repository safety
 
 - Work branch: `port/crash-trilogy-android5-armv7`.
