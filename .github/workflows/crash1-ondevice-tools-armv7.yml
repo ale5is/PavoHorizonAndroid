@@ -37,6 +37,9 @@ jobs:
           restore-keys: |
             crash1-ccache-${{ runner.os }}-ps1recomp-49c4a516-api22-armv7-
 
+      - name: Reset Ccache statistics for this build
+        run: ccache --zero-stats
+
       - name: Checkout pinned PS1Recomp source and dependencies
         uses: actions/checkout@v7
         with:
