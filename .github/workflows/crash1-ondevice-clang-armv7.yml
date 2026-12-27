@@ -48,8 +48,10 @@ jobs:
           grep -q 'LLD_ANDROID_ELF_ONLY' build/llvm-project/lld/CMakeLists.txt
           grep -q 'if(NOT LLD_ANDROID_ELF_ONLY)' build/llvm-project/lld/CMakeLists.txt
 
-      - name: Restore reusable Android 5.1 environment
+      - name: Restore reusable Android 5.1 SDK without booting QEMU1
         uses: ./.github/actions/crash1-android22-env
+        with:
+          boot-emulator: 'false'
 
       - name: Configure Clang and LLD to run natively on Android ARMv7 API 22
         if: steps.clang-cache.outputs.cache-hit != 'true'
@@ -316,8 +318,10 @@ jobs:
           name: crash1-selfhosted-clang-api22-armv7
           path: out/compiler
 
-      - name: Restore reusable Android 5.1 environment
+      - name: Restore reusable Android 5.1 SDK without booting QEMU1
         uses: ./.github/actions/crash1-android22-env
+        with:
+          boot-emulator: 'false'
 
       - name: Boot API 22 ARMv7 AVD with verified QEMU1 classic engine
         run: |

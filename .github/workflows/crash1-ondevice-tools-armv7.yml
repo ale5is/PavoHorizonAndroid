@@ -47,8 +47,10 @@ jobs:
           path.write_text(source)
           PY
 
-      - name: Restore reusable Android 5.1 environment
+      - name: Restore reusable Android 5.1 SDK without booting QEMU1
         uses: ./.github/actions/crash1-android22-env
+        with:
+          boot-emulator: 'false'
 
       - name: Configure PS1Recomp host tools for Android ARMv7 API 22
         run: |
