@@ -3912,7 +3912,7 @@ diff --git a/ps1Test/recompiler/test_instruction_emitter.cpp b/ps1Test/recompile
 diff --git a/ps1Test/recompiler/test_hle_emission.cpp b/ps1Test/recompiler/test_hle_emission.cpp
 --- a/ps1Test/recompiler/test_hle_emission.cpp
 +++ b/ps1Test/recompiler/test_hle_emission.cpp
-@@ -40,6 +40,7 @@ TEST(HleEmitter, StubBodyLibapiVSync) {
+@@ -48,6 +48,7 @@ TEST(HleEmitter, StubBodyLibapiVSync) {
    EXPECT_NE(body.find("0x801ABCDE"), std::string::npos);
    EXPECT_NE(body.find("void func_801ABCDE(uint8_t* rdram, recomp_context* ctx)"),
              std::string::npos);
