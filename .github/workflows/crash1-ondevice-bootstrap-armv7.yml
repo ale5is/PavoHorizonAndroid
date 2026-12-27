@@ -78,6 +78,7 @@ jobs:
               root = "ports/crash-android5/crash1-sdl2-android/"
               return (
                   path == ".github/workflows/crash1-ondevice-bootstrap-armv7.yml"
+                  or path == "ports/crash-android5/PORT_STATUS.md"
                   or path.startswith(root + "app/src/main/java/")
                   or path.startswith(root + "app/src/main/res/")
                   or path.startswith(root + "gradle/")
