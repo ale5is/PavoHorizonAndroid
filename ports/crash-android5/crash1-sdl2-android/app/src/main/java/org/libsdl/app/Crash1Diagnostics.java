@@ -203,8 +203,10 @@ final class Crash1Diagnostics {
     }
 
     private String readPresentedFps(long now) {
-        if (runtimeLog.isFile()) {
-            try (RandomAccessFile input = new RandomAccessFile(runtimeLog, "r")) {
+        File sourceLog = runtimeLog.isFile()
+                ? runtimeLog : new File(activity.getFilesDir(), "Crash1-runtime.log");
+        if (sourceLog.isFile()) {
+            try (RandomAccessFile input = new RandomAccessFile(sourceLog, "r")) {
                 long length = input.length();
                 int count = (int)Math.min(4096L, length);
                 byte[] bytes = new byte[count];
