@@ -327,7 +327,7 @@ new file mode 100644
 index 0000000..6bbf7f0
 --- /dev/null
 +++ b/ps1Runtime/include/runtime/caller_address.h
-@@ -0,0 +1,11 @@
+@@ -0,0 +0,11 @@
 +#pragma once
 +
 +// Portable call-site address helper for opt-in runtime diagnostics.
@@ -524,7 +524,7 @@ new file mode 100644
 index 0000000..0750e2d
 --- /dev/null
 +++ b/ps1Runtime/include/runtime/pavo_recomp_api.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +0,90 @@
 +#ifndef PAVO_RECOMP_API_H
 +#define PAVO_RECOMP_API_H
 +
@@ -1921,7 +1921,7 @@ new file mode 100644
 index 0000000..6bbe595
 --- /dev/null
 +++ b/ps1Runtime/src/gpu/renderer_android.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +0,162 @@
 +#include "runtime/gpu/renderer_opengl.h"
 +
 +#include <algorithm>
@@ -2567,7 +2567,7 @@ index a5925f0..d0802c2 100644
        ps1::psyq::psyq_state().vblankPending.store(
            true, std::memory_order_release);
        ps1::psyq::applyRootCounterTicks(&ctx, 1);
-@@ -1330,6 +1528,85 @@ int main(int argc, char *argv[]) {
+@@ -1330,6 +1528,76 @@ int main(int argc, char *argv[]) {
                     poke[1], poke[2]);
        }
        gpu.snapshotDisplayBuffer();
@@ -2589,11 +2589,8 @@ index a5925f0..d0802c2 100644
 +        fmt::print(stderr,
 +                   "[AndroidBoot] vsync={} gp0_words={} gpustat=0x{:08X} "
 +                   "display_enabled={} mode_set={} area_set={} area=({}, {}) "
-+                   "nonblack_320x240={} guest_func_entry=0x{:08X} cpu_v0=0x{:08X} cpu_a0=0x{:08X} "
-+                   "cpu_sp=0x{:08X} cpu_ra=0x{:08X} cpu_s1=0x{:08X} "
-+                   "game_wait_limit={} game_wait_elapsed={} guest_caller_ra=0x{:08X} "
-+                   "guest_caller2_ra=0x{:08X} guest_s0=0x{:08X} guest_s2=0x{:08X} "
-+                   "guest_s3=0x{:08X} guest_gp=0x{:08X} wait_state=0x{:08X} "
++                   "nonblack_320x240={} game_wait_limit={} game_wait_elapsed={} "
++                   "wait_state=0x{:08X} "
 +                   "sound_cb=0x{:08X} intr_cb0=0x{:08X} dma_cb4=0x{:08X} "
 +                   "spu_dpcr=0x{:08X} spu_madr=0x{:08X} spu_bcr=0x{:08X} "
 +                   "spu_chcr=0x{:08X} rcnt_addr=0x{:08X} rcnt_step={} "
@@ -2603,13 +2600,7 @@ index a5925f0..d0802c2 100644
 +                   newCount, gpu.gp0WordCount(), gpu.readGPUSTAT(),
 +                   gpu.isDisplayEnabled(), gpu.isDisplayModeSet(),
 +                   gpu.isDisplayAreaSet(), displayX, displayY, nonBlack,
-+                   ctx.pc, ctx.r[ps1::V0], ctx.r[ps1::A0], ctx.r[ps1::SP],
-+                   ctx.r[ps1::RA], ctx.r[ps1::S1],
 +                   memory.read32(0x800571B0u), memory.read32(0x800571B4u),
-+                   memory.read32(ctx.r[ps1::SP] + 52u),
-+                   memory.read32(ctx.r[ps1::SP] + 72u),
-+                   ctx.r[16], ctx.r[18], ctx.r[19], ctx.r[28],
-+                   memory.read32(ctx.r[28] + 20u),
 +                   memory.read32(0x80055918u),
 +                   ps1::psyq::psyq_state().intrCallback[0],
 +                   ps1::psyq::psyq_state().dmaCallback[4],
@@ -2653,7 +2644,7 @@ index a5925f0..d0802c2 100644
        input.latchFrame();
        bios.updatePadBuffers();
      }
-@@ -1349,7 +1626,22 @@ int main(int argc, char *argv[]) {
+@@ -1349,7 +1617,22 @@ int main(int argc, char *argv[]) {
      bios.setGameThreadId(std::this_thread::get_id());
      try {
        ctx.pc = entryPoint;
@@ -2676,7 +2667,7 @@ index a5925f0..d0802c2 100644
      } catch (const ps1::CpuException &e) {
        fmt::print("[Game] CPU Exception {} at PC=0x{:08X}\n",
                   static_cast<uint32_t>(e.cause), ctx.pc);
-@@ -1362,6 +1654,7 @@ int main(int argc, char *argv[]) {
+@@ -1362,6 +1645,7 @@ int main(int argc, char *argv[]) {
      gameThreadDone.store(true, std::memory_order_release);
    });
  
@@ -2684,7 +2675,7 @@ index a5925f0..d0802c2 100644
    if (const char *everyMs = std::getenv("PS1_STALL_SAMPLE")) {
      struct sigaction sa {};
      sa.sa_handler = stallSampler;
-@@ -1388,11 +1681,15 @@ int main(int argc, char *argv[]) {
+@@ -1388,11 +1672,15 @@ int main(int argc, char *argv[]) {
        }
      }).detach();
    }
@@ -2700,7 +2691,7 @@ index a5925f0..d0802c2 100644
    uint32_t presentedVBlank = 0;
    // `PS1_PACING_LOG=<file>`: one line per presented frame -- host ms, guest
    // VBlank, display start X.  The X flips when the game shows a new frame, so
-@@ -1446,7 +1743,9 @@ int main(int argc, char *argv[]) {
+@@ -1446,7 +1734,9 @@ int main(int argc, char *argv[]) {
            SDL_GameControllerClose(gamepad);
            gamepad = nullptr;
            fmt::print("[Input] GameController disconnected\n");
@@ -2710,7 +2701,7 @@ index a5925f0..d0802c2 100644
          }
          break;
        }
-@@ -1596,6 +1895,10 @@ int main(int argc, char *argv[]) {
+@@ -1596,6 +1886,10 @@ int main(int argc, char *argv[]) {
      }
    }
  
@@ -2726,7 +2717,7 @@ new file mode 100644
 index 0000000..f0e53f5
 --- /dev/null
 +++ b/ps1Runtime/src/pavo_recomp_api.cpp
-@@ -0,0 +1,213 @@
+@@ -0,0 +0,213 @@
 +#include "runtime/pavo_recomp_api.h"
 +
 +#include "runtime/bios/bios.h"
@@ -3480,7 +3471,7 @@ new file mode 100644
 index 0000000..2995456
 --- /dev/null
 +++ b/ps1Runtime/src/recomp_game_module.cpp
-@@ -0,0 +1,41 @@
+@@ -0,0 +0,41 @@
 +#include "runtime/cpu_context.h"
 +#include "runtime/pavo_recomp_api.h"
 +
@@ -3527,7 +3518,7 @@ new file mode 100644
 index 0000000..d92e826
 --- /dev/null
 +++ b/ps1Runtime/src/recomp_game_module_stub.cpp
-@@ -0,0 +1,15 @@
+@@ -0,0 +0,15 @@
 +#include "runtime/pavo_recomp_api.h"
 +
 +namespace {
@@ -3548,7 +3539,7 @@ new file mode 100644
 index 0000000..4504fac
 --- /dev/null
 +++ b/ps1Runtime/src/recomp_module_android.cpp
-@@ -0,0 +1,73 @@
+@@ -0,0 +0,73 @@
 +#include "runtime/cpu_context.h"
 +#include "runtime/pavo_recomp_api.h"
 +
@@ -3868,7 +3859,7 @@ index 0167a3c..eaa6b23 100644
 diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
 --- a/ps1Recomp/src/instruction_emitter.cpp
 +++ b/ps1Recomp/src/instruction_emitter.cpp
-@@ -485,7 +485,11 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
+@@ -485,6 +485,10 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
    // Function signature
    result += fmt::format("void {}(uint8_t* rdram, recomp_context* ctx) {{\n",
                          func.name);
