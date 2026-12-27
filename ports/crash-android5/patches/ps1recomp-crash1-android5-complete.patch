@@ -3883,7 +3883,8 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 diff --git a/ps1Recomp/src/hle_emitter.cpp b/ps1Recomp/src/hle_emitter.cpp
 --- a/ps1Recomp/src/hle_emitter.cpp
 +++ b/ps1Recomp/src/hle_emitter.cpp
-@@ -14,7 +14,10 @@ std::string emitHleStub(const HleStub &stub) {
+@@ -13,8 +13,11 @@ std::string emitHleStub(const HleStub &stub) {
+ std::string emitHleStub(const HleStub &stub) {
    return fmt::format(
        "// HLE stub for 0x{:08X} -> psyq_dispatch(\"{}\")\n"
        "void {}(uint8_t* rdram, recomp_context* ctx) {\n"
