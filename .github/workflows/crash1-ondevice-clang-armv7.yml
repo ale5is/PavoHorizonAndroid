@@ -49,6 +49,9 @@ jobs:
           restore-keys: |
             crash1-ccache-${{ runner.os }}-clang-llvm20.1.8-ndk28.2.13676358-
 
+      - name: Reset Ccache statistics for this build
+        run: ccache --zero-stats
+
       - name: Restore cached Android ARMv7 compiler toolchain
         id: clang-cache
         uses: actions/cache/restore@v6
