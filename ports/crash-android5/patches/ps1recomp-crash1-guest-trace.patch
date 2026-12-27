@@ -1,7 +1,7 @@
 diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
 --- a/ps1Recomp/src/instruction_emitter.cpp
 +++ b/ps1Recomp/src/instruction_emitter.cpp
-@@ -491,0 +492,14 @@
+@@ -491,0 +492,51 @@
 +  const bool pavoTraceTarget = func.address == 0x80013970u || func.address == 0x80013B30u;
 +  const char *pavoTraceName = func.address == 0x80013970u ? "Ns_PageDecompress" : "Ns_PageTranslate";
 +  if (pavoTraceTarget) {
@@ -15,8 +15,45 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +    }}
 +#endif
 +)CPP", func.address, pavoTraceName);
++    if (func.address == 0x80013970u) {
++      result += fmt::format(R"CPP(
++#if defined(__ANDROID__)
++    const uint32_t pavo_src_{0:08X} = ctx->r[4];
++    const uint32_t pavo_dst_{0:08X} = ctx->r[5];
++    const bool pavo_src_valid_{0:08X} = ctx->mem != nullptr &&
++        ((pavo_src_{0:08X} >= 0x80000000u && pavo_src_{0:08X} <= 0x801FFFF4u) ||
++         (pavo_src_{0:08X} >= 0xA0000000u && pavo_src_{0:08X} <= 0xA01FFFF4u));
++    const bool pavo_dst_valid_{0:08X} = ctx->mem != nullptr &&
++        ((pavo_dst_{0:08X} >= 0x80000000u && pavo_dst_{0:08X} <= 0x801FFFF4u) ||
++         (pavo_dst_{0:08X} >= 0xA0000000u && pavo_dst_{0:08X} <= 0xA01FFFF4u));
++    const uint32_t pavo_src_w0_{0:08X} = pavo_src_valid_{0:08X} ? ctx->mem->read32(pavo_src_{0:08X}) : 0xFFFFFFFFu;
++    const uint32_t pavo_src_w1_{0:08X} = pavo_src_valid_{0:08X} ? ctx->mem->read32(pavo_src_{0:08X} + 4u) : 0xFFFFFFFFu;
++    const uint32_t pavo_src_w2_{0:08X} = pavo_src_valid_{0:08X} ? ctx->mem->read32(pavo_src_{0:08X} + 8u) : 0xFFFFFFFFu;
++    const uint32_t pavo_dst_w0_{0:08X} = pavo_dst_valid_{0:08X} ? ctx->mem->read32(pavo_dst_{0:08X}) : 0xFFFFFFFFu;
++    const uint32_t pavo_dst_w1_{0:08X} = pavo_dst_valid_{0:08X} ? ctx->mem->read32(pavo_dst_{0:08X} + 4u) : 0xFFFFFFFFu;
++    const uint32_t pavo_dst_w2_{0:08X} = pavo_dst_valid_{0:08X} ? ctx->mem->read32(pavo_dst_{0:08X} + 8u) : 0xFFFFFFFFu;
++    fmt::print(stderr, "[AndroidGuestMemory] function=Ns_PageDecompress src=0x{:08X} dst=0x{:08X} src_header=0x{:08X}/0x{:08X}/0x{:08X} dst_header=0x{:08X}/0x{:08X}/0x{:08X}\n", pavo_src_{0:08X}, pavo_dst_{0:08X}, pavo_src_w0_{0:08X}, pavo_src_w1_{0:08X}, pavo_src_w2_{0:08X}, pavo_dst_w0_{0:08X}, pavo_dst_w1_{0:08X}, pavo_dst_w2_{0:08X});
++#endif
++)CPP", func.address);
++    } else {
++      result += fmt::format(R"CPP(
++#if defined(__ANDROID__)
++    const uint32_t pavo_slot_{0:08X} = ctx->r[4];
++    const bool pavo_slot_valid_{0:08X} = ctx->mem != nullptr &&
++        ((pavo_slot_{0:08X} >= 0x80000000u && pavo_slot_{0:08X} <= 0x801FFFD8u) ||
++         (pavo_slot_{0:08X} >= 0xA0000000u && pavo_slot_{0:08X} <= 0xA01FFFD8u));
++    const uint32_t pavo_slot_header_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read32(pavo_slot_{0:08X}) : 0xFFFFFFFFu;
++    const uint32_t pavo_slot_state_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read16(pavo_slot_{0:08X} + 4u) : 0xFFFFFFFFu;
++    const uint32_t pavo_slot_word0c_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read16(pavo_slot_{0:08X} + 12u) : 0xFFFFFFFFu;
++    const uint32_t pavo_slot_word0e_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read16(pavo_slot_{0:08X} + 14u) : 0xFFFFFFFFu;
++    const uint32_t pavo_slot_id_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read32(pavo_slot_{0:08X} + 20u) : 0xFFFFFFFFu;
++    const uint32_t pavo_slot_word1c_{0:08X} = pavo_slot_valid_{0:08X} ? ctx->mem->read32(pavo_slot_{0:08X} + 28u) : 0xFFFFFFFFu;
++    fmt::print(stderr, "[AndroidGuestMemory] function=Ns_PageTranslate slot=0x{:08X} valid={} header=0x{:08X} state=0x{:04X} word0c=0x{:04X} word0e=0x{:04X} id=0x{:08X} word1c=0x{:08X}\n", pavo_slot_{0:08X}, pavo_slot_valid_{0:08X}, pavo_slot_header_{0:08X}, pavo_slot_state_{0:08X}, pavo_slot_word0c_{0:08X}, pavo_slot_word0e_{0:08X}, pavo_slot_id_{0:08X}, pavo_slot_word1c_{0:08X});
++#endif
++)CPP", func.address);
++    }
 +  }
-@@ -614,0 +629,9 @@
+@@ -614,0 +666,9 @@
 +    if (pavoTraceTarget && inst.id == InstrId::JR && inst.rs == 31 &&
 +        raResume.empty()) {
 +      code = fmt::format(R"CPP(
@@ -26,7 +63,7 @@ diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_e
 +return;
 +)CPP", func.address, pavoTraceName);
 +    }
-@@ -719,0 +743,16 @@
+@@ -719,0 +780,16 @@
 +      if (pavoTraceTarget &&
 +          ((inst.isBranch() && inst.branchTarget(addr) <= addr) ||
 +           (inst.id == InstrId::J && inst.jumpTarget(addr) <= addr))) {
