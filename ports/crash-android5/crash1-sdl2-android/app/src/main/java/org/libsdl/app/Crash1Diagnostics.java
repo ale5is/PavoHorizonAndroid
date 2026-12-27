@@ -14,6 +14,8 @@ import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.view.ViewGroup;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -53,13 +55,13 @@ final class Crash1Diagnostics {
             writePrivate(report);
             long now = System.currentTimeMillis();
             if (now - lastDownloadsWrite >= 15000L) {
-                if (exportDownloads(report)) lastDownloadsWrite = now;
+                if (exportDownloads(report) != null) lastDownloadsWrite = now;
             }
             handler.postDelayed(this, 1200L);
         }
     };
 
-    static Crash1Diagnostics attach(Crash1Activity activity, RelativeLayout root) {
+    static Crash1Diagnostics attach(Crash1Activity activity, ViewGroup root) {
         Crash1Diagnostics diagnostics = new Crash1Diagnostics(activity);
         TextView button = new TextView(activity);
         button.setText("LOG");
@@ -72,12 +74,27 @@ final class Crash1Diagnostics {
         button.setFocusable(true);
         button.setClickable(true);
         button.setElevation(dp(activity, 8));
-        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
-                RelativeLayout.LayoutParams.WRAP_CONTENT,
-                RelativeLayout.LayoutParams.WRAP_CONTENT);
-        params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        params.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
-        params.setMargins(0, dp(activity, 8), dp(activity, 8), 0);
+        ViewGroup.LayoutParams params;
+        if (root instanceof RelativeLayout) {
+            RelativeLayout.LayoutParams relative = new RelativeLayout.LayoutParams(
+                    RelativeLayout.LayoutParams.WRAP_CONTENT,
+                    RelativeLayout.LayoutParams.WRAP_CONTENT);
+            relative.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            relative.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            relative.setMargins(0, dp(activity, 8), dp(activity, 8), 0);
+            params = relative;
+        } else if (root instanceof FrameLayout) {
+            FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.RIGHT);
+            frame.setMargins(0, dp(activity, 8), dp(activity, 8), 0);
+            params = frame;
+        } else {
+            params = new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
         root.addView(button, params);
         button.bringToFront();
         button.setOnClickListener(new View.OnClickListener() {
