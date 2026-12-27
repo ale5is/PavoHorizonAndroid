@@ -97,6 +97,7 @@ final class Crash1Diagnostics {
         this.liveText = new TextView(activity);
         this.liveText.setTextSize(11.0f);
         this.liveText.setTextColor(0xFFE8EDF2);
+        this.liveText.setBackgroundColor(0xFF101820);
         this.liveText.setTextIsSelectable(true);
         this.liveText.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
     }
