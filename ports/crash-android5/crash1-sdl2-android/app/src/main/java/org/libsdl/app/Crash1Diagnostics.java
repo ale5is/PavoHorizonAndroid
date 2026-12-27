@@ -8,6 +8,9 @@ import android.content.DialogInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Debug;
+import android.os.Process;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
@@ -15,7 +18,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.view.ViewGroup;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,9 +45,23 @@ final class Crash1Diagnostics {
     private final File runtimeMarker;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final TextView liveText;
+    private final TextView perfText;
+    private long previousCpuTimeMs = -1L;
+    private long previousWallTimeMs = -1L;
+    private long lastPerfFrameCount = -1L;
+    private long lastPerfUpdateElapsedMs;
+    private String lastPerfFps = "--";
     private AlertDialog dialog;
     private long lastDownloadsWrite;
     private boolean destroyed;
+
+    private final Runnable perfRefresh = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            updatePerfOverlay();
+            handler.postDelayed(this, 1000L);
+        }
+    };
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -100,6 +116,35 @@ final class Crash1Diagnostics {
         button.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) { diagnostics.openPanel(); }
         });
+
+        TextView hud = diagnostics.perfText;
+        ViewGroup.LayoutParams hudParams;
+        if (root instanceof RelativeLayout) {
+            RelativeLayout.LayoutParams relative = new RelativeLayout.LayoutParams(
+                    RelativeLayout.LayoutParams.WRAP_CONTENT,
+                    RelativeLayout.LayoutParams.WRAP_CONTENT);
+            relative.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            relative.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+            relative.setMargins(dp(activity, 8), dp(activity, 8), 0, 0);
+            hudParams = relative;
+        } else if (root instanceof FrameLayout) {
+            FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.LEFT);
+            frame.setMargins(dp(activity, 8), dp(activity, 8), 0, 0);
+            hudParams = frame;
+        } else {
+            hudParams = new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        root.addView(hud, hudParams);
+        hud.bringToFront();
+        button.bringToFront();
+        diagnostics.lastPerfUpdateElapsedMs = SystemClock.elapsedRealtime();
+        diagnostics.handler.post(diagnostics.perfRefresh);
+
         String initial = diagnostics.buildReport();
         diagnostics.writePrivate(initial);
         diagnostics.exportDownloads(initial);
@@ -117,6 +162,87 @@ final class Crash1Diagnostics {
         this.liveText.setBackgroundColor(0xFF101820);
         this.liveText.setTextIsSelectable(true);
         this.liveText.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+
+        this.perfText = new TextView(activity);
+        this.perfText.setText("FPS --   RAM -- MB   CPU --%");
+        this.perfText.setTextSize(10.0f);
+        this.perfText.setTextColor(0xFFFFFFFF);
+        this.perfText.setBackgroundColor(0xCC101820);
+        this.perfText.setPadding(dp(activity, 7), dp(activity, 5), dp(activity, 7), dp(activity, 5));
+        this.perfText.setSingleLine(true);
+        this.perfText.setClickable(false);
+        this.perfText.setFocusable(false);
+    }
+
+    private void updatePerfOverlay() {
+        final long wallNow = SystemClock.elapsedRealtime();
+        final long cpuNow = Process.getElapsedCpuTime();
+        String cpuLabel = "--";
+        if (previousWallTimeMs >= 0L && previousCpuTimeMs >= 0L) {
+            long wallDelta = wallNow - previousWallTimeMs;
+            long cpuDelta = cpuNow - previousCpuTimeMs;
+            if (wallDelta > 0L && cpuDelta >= 0L) {
+                int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+                double percent = (cpuDelta * 100.0) / (wallDelta * cores);
+                cpuLabel = String.valueOf(Math.max(0, Math.min(100,
+                        (int)Math.round(percent))));
+            }
+        }
+        previousWallTimeMs = wallNow;
+        previousCpuTimeMs = cpuNow;
+
+        String ramLabel = "--";
+        try {
+            Debug.MemoryInfo memory = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(memory);
+            ramLabel = String.valueOf(Math.max(0, memory.getTotalPss() / 1024));
+        } catch (Exception ignored) { }
+
+        String fpsLabel = readPresentedFps(wallNow);
+        perfText.setText("FPS " + fpsLabel + "   RAM " + ramLabel + " MB   CPU " + cpuLabel + "%");
+    }
+
+    private String readPresentedFps(long now) {
+        if (runtimeLog.isFile()) {
+            try (RandomAccessFile input = new RandomAccessFile(runtimeLog, "r")) {
+                long length = input.length();
+                int count = (int)Math.min(4096L, length);
+                byte[] bytes = new byte[count];
+                input.seek(length - count);
+                input.readFully(bytes);
+                String tail = new String(bytes, StandardCharsets.UTF_8);
+                int marker = tail.lastIndexOf("[PavoPerf] ");
+                if (marker >= 0) {
+                    int end = tail.indexOf('\n', marker);
+                    String line = end >= 0 ? tail.substring(marker, end) : tail.substring(marker);
+                    long frames = parseLongField(line, "frames_total=", -1L);
+                    String fps = parseStringField(line, "fps=");
+                    if (frames >= 0L && fps != null && frames != lastPerfFrameCount) {
+                        lastPerfFrameCount = frames;
+                        lastPerfFps = fps;
+                        lastPerfUpdateElapsedMs = now;
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        if (now - lastPerfUpdateElapsedMs > 2500L) return "0.0";
+        return lastPerfFps;
+    }
+
+    private static long parseLongField(String line, String key, long fallback) {
+        String value = parseStringField(line, key);
+        if (value == null) return fallback;
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException ignored) { return fallback; }
+    }
+
+    private static String parseStringField(String line, String key) {
+        int start = line.indexOf(key);
+        if (start < 0) return null;
+        start += key.length();
+        int end = start;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) end++;
+        return end == start ? null : line.substring(start, end);
     }
 
     private static int dp(Crash1Activity activity, int value) {
@@ -269,6 +395,7 @@ final class Crash1Diagnostics {
     void destroy() {
         destroyed = true;
         handler.removeCallbacks(refresh);
+        handler.removeCallbacks(perfRefresh);
         if (dialog != null && dialog.isShowing()) dialog.dismiss();
         dialog = null;
     }
