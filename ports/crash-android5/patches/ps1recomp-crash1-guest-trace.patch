@@ -45,12 +45,12 @@ diff --git a/ps1Runtime/src/main_host.cpp b/ps1Runtime/src/main_host.cpp
 +                   ramWord(ctx.r[5]), ramWord(ctx.r[5] + 4u), ramWord(ctx.r[5] + 8u));
 +        fmt::print(stderr,
 +                   "[AndroidGuestTraceExtra] v1=0x{:08X} a2=0x{:08X} a3=0x{:08X} "
-+                   "hi=0x{:08X} lo=0x{:08X} gp=0x{:08X} fp=0x{:08X} code_words=112\\n",
++                   "hi=0x{:08X} lo=0x{:08X} gp=0x{:08X} fp=0x{:08X} code_words=112\n",
 +                   ctx.r[3], ctx.r[6], ctx.r[7], ctx.hi, ctx.lo, ctx.r[28], ctx.r[30]);
 +        for (uint32_t offset = 0; offset < 64u; offset += 16u) {
 +          if (sp >= 0x80000000u && sp <= 0x801FFFC0u) {
 +            fmt::print(stderr,
-+                       "[AndroidGuestStack] sp+0x{:02X}=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\\n",
++                       "[AndroidGuestStack] sp+0x{:02X}=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\n",
 +                       offset, memory.read32(sp + offset), memory.read32(sp + offset + 4u),
 +                       memory.read32(sp + offset + 8u), memory.read32(sp + offset + 12u));
 +          }
@@ -63,12 +63,12 @@ diff --git a/ps1Runtime/src/main_host.cpp b/ps1Runtime/src/main_host.cpp
 +          const uint32_t address = candidateAddresses[index];
 +          if (address >= 0x80000000u && address <= 0x801FFFF0u) {
 +            fmt::print(stderr,
-+                       "[AndroidGuestPointers] {}=0x{:08X} words=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\\n",
++                       "[AndroidGuestPointers] {}=0x{:08X} words=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\n",
 +                       candidateNames[index], address, memory.read32(address),
 +                       memory.read32(address + 4u), memory.read32(address + 8u),
 +                       memory.read32(address + 12u));
 +          } else {
-+            fmt::print(stderr, "[AndroidGuestPointers] {}=0x{:08X} invalid-or-non-RAM\\n",
++            fmt::print(stderr, "[AndroidGuestPointers] {}=0x{:08X} invalid-or-non-RAM\n",
 +                       candidateNames[index], address);
 +          }
 +        }
