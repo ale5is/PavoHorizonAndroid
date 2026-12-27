@@ -1,7 +1,7 @@
 diff --git a/ps1Runtime/src/main_host.cpp b/ps1Runtime/src/main_host.cpp
 --- a/ps1Runtime/src/main_host.cpp
 +++ b/ps1Runtime/src/main_host.cpp
-@@ -1608,3 +1608,44 @@ int main(int argc, char *argv[]) {
+@@ -1608,3 +1608,73 @@
                     memory.read32(0x80057194u));
 +      if (ctx.pc == 0x80013970u) {
 +        // 0x80013970 is Ns_PageDecompress in the matching SCUS-94900 map.
@@ -20,11 +20,11 @@ diff --git a/ps1Runtime/src/main_host.cpp b/ps1Runtime/src/main_host.cpp
 +        }
 +        const uint32_t sp = ctx.r[ps1::SP];
 +        const auto stackWord = [&](uint32_t offset) -> uint32_t {
-+          return sp >= 0x80010000u && sp <= 0x801FFFE0u
++          return sp >= 0x80000000u && sp <= 0x801FFFC0u
 +                     ? memory.read32(sp + offset) : 0xFFFFFFFFu;
 +        };
 +        const auto ramWord = [&](uint32_t address) -> uint32_t {
-+          return address >= 0x80010000u && address <= 0x801FFFFCu
++          return address >= 0x80000000u && address <= 0x801FFFFCu
 +                     ? memory.read32(address) : 0xFFFFFFFFu;
 +        };
 +        fmt::print(stderr,
@@ -43,6 +43,35 @@ diff --git a/ps1Runtime/src/main_host.cpp b/ps1Runtime/src/main_host.cpp
 +                   stackWord(0), stackWord(4), stackWord(8), stackWord(12),
 +                   ramWord(ctx.r[4]), ramWord(ctx.r[4] + 4u), ramWord(ctx.r[4] + 8u),
 +                   ramWord(ctx.r[5]), ramWord(ctx.r[5] + 4u), ramWord(ctx.r[5] + 8u));
++        fmt::print(stderr,
++                   "[AndroidGuestTraceExtra] v1=0x{:08X} a2=0x{:08X} a3=0x{:08X} "
++                   "hi=0x{:08X} lo=0x{:08X} gp=0x{:08X} fp=0x{:08X} code_words=112\\n",
++                   ctx.r[3], ctx.r[6], ctx.r[7], ctx.hi, ctx.lo, ctx.r[28], ctx.r[30]);
++        for (uint32_t offset = 0; offset < 64u; offset += 16u) {
++          if (sp >= 0x80000000u && sp <= 0x801FFFC0u) {
++            fmt::print(stderr,
++                       "[AndroidGuestStack] sp+0x{:02X}=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\\n",
++                       offset, memory.read32(sp + offset), memory.read32(sp + offset + 4u),
++                       memory.read32(sp + offset + 8u), memory.read32(sp + offset + 12u));
++          }
++        }
++        const uint32_t candidateAddresses[] = {
++            ctx.r[4], ctx.r[5], ctx.r[6], ctx.r[7],
++            ctx.r[16], ctx.r[17], ctx.r[18], ctx.r[19]};
++        const char *candidateNames[] = {"a0", "a1", "a2", "a3", "s0", "s1", "s2", "s3"};
++        for (uint32_t index = 0; index < 8u; ++index) {
++          const uint32_t address = candidateAddresses[index];
++          if (address >= 0x80000000u && address <= 0x801FFFF0u) {
++            fmt::print(stderr,
++                       "[AndroidGuestPointers] {}=0x{:08X} words=0x{:08X}/0x{:08X}/0x{:08X}/0x{:08X}\\n",
++                       candidateNames[index], address, memory.read32(address),
++                       memory.read32(address + 4u), memory.read32(address + 8u),
++                       memory.read32(address + 12u));
++          } else {
++            fmt::print(stderr, "[AndroidGuestPointers] {}=0x{:08X} invalid-or-non-RAM\\n",
++                       candidateNames[index], address);
++          }
++        }
 +      }
        }
  #endif
