@@ -51,7 +51,7 @@ public final class BootstrapActivity extends Activity {
     private static final String BIN_NAME = "Crash Bandicoot (USA).bin";
     private static final String CUE_NAME = "Crash Bandicoot (USA).cue";
     private static final String BOOT_EXE_NAME = BIN_NAME + ".boot.exe";
-    private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v3-guest-thread-loop-trace";
+    private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v4-indirect-irq-8001280c";
     private static final String RUNTIME_CONFIG_VERSION = "crash1-runtime-config-v4";
     private static final String CLANG_VERSION = "llvmorg-20.1.8-ndk28.2.13676358-armv7-api22-elf-only-v4";
     private static final String MODULE_BUILD_VERSION = "pavo-module-v3-cxx20-o0-fmt-header-only-bsymbolic-functions-runtime-fingerprint";
@@ -502,6 +502,15 @@ public final class BootstrapActivity extends Activity {
         }
     }
 
+    private boolean hasRecompiledFunction(File config, String address) throws Exception {
+        String toml = readText(config);
+        Pattern functionEntry = Pattern.compile(
+            "(?ims)^\\\\[\\\\[functions\\\\]\\\\](?:(?!^\\\\[\\\\[).)*?^\\\\s*address\\\\s*=\\\\s*\\\"0x"
+                + Pattern.quote(address) + "\\"\\\\s*$"
+        );
+        return functionEntry.matcher(toml).find();
+    }
+
     private String runOnDeviceRecompiler() throws Exception {
         File staging = new File(gameRoot, "generated.importing");
         deleteTree(staging);
@@ -518,8 +527,12 @@ public final class BootstrapActivity extends Activity {
         if (gameRoot.getUsableSpace() < bin.length() + (128L * 1024L * 1024L))
             return "There is not enough free private storage to analyze this disc safely. Free at least another 128 MB and retry.";
 
-        int analyzerExit = runTool(analyzer, new String[]{bin.getAbsolutePath(), analyzerToml.getAbsolutePath()}, analyzerLog);
+        int analyzerExit = runTool(analyzer,
+            new String[]{bin.getAbsolutePath(), analyzerToml.getAbsolutePath(), "--add-func", "8001280C"},
+            analyzerLog);
         if (analyzerExit != 0) return "ps1Analyzer failed (exit " + analyzerExit + "). Log: " + analyzerLog.getAbsolutePath();
+        if (!hasRecompiledFunction(analyzerToml, "8001280C"))
+            return "ps1Analyzer did not emit the required Crash 1 indirect IRQ callback 0x8001280C as a recompiled function; refusing to generate an incomplete game module.";
         String analyzerOutput = readText(analyzerLog);
         if (!analyzerOutput.contains("SCUS_949.00"))
             return "The selected image does not identify itself as Crash Bandicoot 1 USA (SCUS-94900).";
