@@ -49,8 +49,9 @@ it does not reuse an old final executable or APK without normal verification.
 CMake configures C and C++ compiler launchers through Ccache for the host
 TableGen tools, Android Clang/LLD, PS1Recomp analyzer/generator, and Android
 runtime. The Gradle packaging job uses gradle/actions/setup-gradle@v6 with
-cache-provider: basic (the open-source GitHub Actions cache backend) and
-enables Gradle's local build cache. These caches are independent of the
+cache-provider: basic (the open-source GitHub Actions cache backend),
+sets cache-read-only: false so the non-default Crash work branch can write its
+own cache, and enables Gradle's local build cache. These caches are independent of the
 SDK/AVD cache and published toolchain artifacts. Ccache reports hit/miss
 statistics in each build job for cold-versus-incremental comparisons.
 
