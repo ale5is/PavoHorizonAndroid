@@ -56,8 +56,24 @@ require(runtime, (
     "MAX_GLES2_ATLAS_PEAK_BYTES", "assets.forcefield_levels",
     "&assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height,",
 ), "Runtime forcefield retention, mip generation and EGL recovery")
-if runtime.count("self.renderer.initialize_border(") < 3:
-    blockers.append("Runtime must initialize the retained forcefield texture on initial load, EGL recovery and resume")
+if runtime.count("self.renderer.initialize_border(") < 1:
+    blockers.append("Runtime must initialize the retained forcefield texture during the initial atlas/resource upload")
+replay_helper_start = runtime.find("fn replay_cached_resources<T: ReplayTarget>(")
+replay_helper_end = runtime.find("\n}\n", replay_helper_start)
+replay_helper = runtime[replay_helper_start:replay_helper_end] if replay_helper_start >= 0 and replay_helper_end >= 0 else ""
+if ("target.init_forcefield(" not in replay_helper
+        or "&assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height, assets.forcefield_levels" not in replay_helper):
+    blockers.append("Transactional resource replay must restore the retained forcefield mip chain")
+ensure_start = runtime.find("fn ensure_context_current(")
+initialize_start = runtime.find("pub(crate) fn initialize(", ensure_start)
+ensure_context = runtime[ensure_start:initialize_start] if ensure_start >= 0 and initialize_start >= 0 else ""
+resume_start = runtime.find("pub(crate) fn resume(")
+resume_end = runtime.find("pub(crate) fn is_initialized(", resume_start)
+resume = runtime[resume_start:resume_end] if resume_start >= 0 and resume_end >= 0 else ""
+for name, method in (("EGL context recovery", ensure_context), ("Android resume", resume)):
+    if ("replay_cached_resources(" not in method
+            or "self.cached_assets.as_ref()" not in method):
+        blockers.append(f"{name} must replay the retained forcefield mip chain from cached assets")
 prepare_at = runtime.find("self.renderer.prepare_border(&border.vertices, border.rebuilt)?;")
 clear_at = runtime.find("self.begin_frame(generation, frame_clear)?", prepare_at)
 barrier_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
