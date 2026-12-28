@@ -21,7 +21,7 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     if (
         "build_armv7_library:" not in diagnostic_workflow
         or diagnostic_workflow.count("inputs.run_validation && inputs.build_armv7_library") != 5
-        or diagnostic_workflow.count(armv7_push_build_condition) != 4
+        or diagnostic_workflow.count(armv7_push_build_condition) != 3
     ):
         blockers.append("ARMv7 compilation must require either the explicit manual input or the one-shot [armv7-validation] commit marker")
     sdk_setup_start = diagnostic_workflow.find(android_sdk_setup_step)
@@ -29,6 +29,11 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     sdk_setup = diagnostic_workflow[sdk_setup_start:sdk_setup_end if sdk_setup_end >= 0 else len(diagnostic_workflow)]
     if apk_push_build_condition not in sdk_setup or "uses: android-actions/setup-android@v3" not in sdk_setup:
         blockers.append("The public APK push path must install Android SDK command-line tools before invoking sdkmanager")
+    configure_start = diagnostic_workflow.find("- name: Configure ARMv7 Android API-22 cross-compilation")
+    configure_end = diagnostic_workflow.find("\n      - ", configure_start + 1) if configure_start >= 0 else -1
+    configure_step = diagnostic_workflow[configure_start:configure_end if configure_end >= 0 else len(diagnostic_workflow)]
+    if apk_push_build_condition not in configure_step:
+        blockers.append("The public APK push path must install the pinned ARMv7 Rust target and API-22 linker before Cargo packaging")
     if diagnostic_workflow.count(armv7_build_command) != 1:
         blockers.append("The workflow must contain exactly one optimized release-profile API-22 ARMv7 native-library build command with the low-memory Android feature")
     if (

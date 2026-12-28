@@ -597,7 +597,7 @@
       "id": "android-input-hud-routing",
       "scope": "baseline",
       "state": "partial",
-      "blocker": "Game touch begin/move/end/cancel, touch UI ownership, controller, keyboard and IME routes remain in the Game input path; the Frame v1 HUD adapter now carries ordered HUD vertices, blend/scissor runs, glyph patches and animated atlas updates to GLES2, and the API-22 input source check passes. End-to-end multi-finger ownership, D-pad/gamepad reconnect, key-up/down, IME/focus-loss and visible HUD action behavior still need live Philips testing.",
+      "blocker": "All in-game Screen variants and common chat, tab-list, toast, sign/book/document and mod-browser overlays now have a verified Game::hud/hud_layers -> HudBatch -> Gles2GameBackend -> EGL event-12 draw path; atlas patches upload before clear and animation state commits only after HUD draw. Game touch begin/move/end/cancel, touch UI ownership, controller, keyboard and IME routes remain in the Game input path. End-to-end multi-finger ownership, D-pad/gamepad reconnect, key-up/down, IME/focus-loss and visible HUD action behavior still need live Philips testing.",
       "evidence": [
         "upstream/horizon-078/crates/horizon-client-render/src/touch.rs",
         "upstream/horizon-078/crates/horizon-client/src/game/android_input.rs",

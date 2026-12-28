@@ -184,6 +184,11 @@ REQUIRED_FILES = [
     "tools/check_android5_wgsl_core_interface.py",
     "tools/check_android5_frame_contract.py",
     "tools/check_android5_live_renderer_integration.py",
+    "tools/android5_game_screen_hud_contract.py",
+    "tools/check_android5_game_active_inventory_ui.py",
+    "tools/test_android5_game_active_inventory_ui_patcher.py",
+    "tools/android5_workflow_contract.py",
+    "tools/test_android5_live_renderer_workflow_contract.py",
     "tools/run_android5_native_runtime_tests.py",
     "tools/check_android5_loading_guard.py",
     "tools/check_android5_loading_game_handoff.py",
@@ -932,7 +937,7 @@ def main() -> None:
         fail("Android 5 API-22 source integration must run on pushes or explicit validation dispatches")
     if ("build_armv7_library:" not in workflow
             or workflow.count("inputs.run_validation && inputs.build_armv7_library") != 5
-            or workflow.count(armv7_push_build_gate) != 4
+            or workflow.count(armv7_push_build_gate) != 3
             or workflow.count(armv7_build_command) != 1):
         fail("ARMv7/API-22 build and artifact steps must all require the manual input or one-shot [armv7-validation] commit marker")
     sdk_setup_name = "- name: Install API-22 NDK and Rust ARMv7 target for the explicitly requested library build"
@@ -961,6 +966,11 @@ def main() -> None:
     ):
         if target_setup not in source_job:
             fail(f"ARMv7 build must install and verify the target for Horizon's pinned Rust toolchain: {target_setup}")
+    configure_start = source_job.find("- name: Configure ARMv7 Android API-22 cross-compilation")
+    configure_end = source_job.find("\n      - ", configure_start + 1) if configure_start >= 0 else -1
+    configure_step = source_job[configure_start:configure_end if configure_end >= 0 else len(source_job)]
+    if "[android5-apk-validation]" not in configure_step:
+        fail("the push APK marker must also run ARMv7 Rust-target and API-22 linker configuration before packaging")
     for target_setup in (
         'rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target i686-linux-android',
         'rustup target add --toolchain "$RUST_TOOLCHAIN" i686-linux-android',

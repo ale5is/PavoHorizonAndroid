@@ -110,11 +110,21 @@ class WorkflowContractTests(unittest.TestCase):
         setup_start = self.workflow.index("- name: Install API-22 NDK and Rust ARMv7 target")
         configure_start = self.workflow.index("- name: Configure ARMv7 Android API-22 cross-compilation")
         sdk_start = self.workflow.index("- name: Install Android 35 packaging SDK")
+        library_start = self.workflow.index("- name: Build the ARMv7 API-22 Android native library (no APK)")
         setup = self.workflow[setup_start:configure_start]
+        configure_end = self.workflow.index("\n      - name:", configure_start + 1)
+        configure = self.workflow[configure_start:configure_end]
+        library_end = self.workflow.index("\n      - name:", library_start + 1)
+        library_build = self.workflow[library_start:library_end]
         sdk_install = self.workflow[sdk_start:]
         apk_marker = "contains(github.event.head_commit.message, '[android5-apk-validation]')"
         self.assertIn(apk_marker, setup)
         self.assertIn("inputs.build_armv7_apk", setup)
+        self.assertIn(apk_marker, configure)
+        self.assertIn("rustup target add --toolchain \"$RUST_TOOLCHAIN\" armv7-linux-androideabi", configure)
+        self.assertIn("CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER", configure)
+        self.assertNotIn(apk_marker, library_build)
+        self.assertNotIn("inputs.build_armv7_apk", library_build)
         self.assertIn('sdkmanager --install "platforms;android-35"', sdk_install)
 
     def test_android5_emulator_smoke_uses_ps_not_unavailable_pidof(self):

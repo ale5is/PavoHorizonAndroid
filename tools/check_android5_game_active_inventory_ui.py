@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from android5_game_screen_hud_contract import game_screen_hud_blockers
 
-if len(sys.argv) != 2:
-    raise SystemExit("usage: check_android5_game_active_inventory_ui.py <horizon-source-root>")
+args = [arg for arg in sys.argv[1:] if arg != "--allow-missing-native-hud"]
+allow_missing_native_hud = "--allow-missing-native-hud" in sys.argv[1:]
+if len(args) != 1:
+    raise SystemExit("usage: check_android5_game_active_inventory_ui.py <horizon-source-root> [--allow-missing-native-hud]")
 
-game = (Path(sys.argv[1]).resolve() / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+source_root = Path(args[0]).resolve()
+game = (source_root / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
 game_modules = Path(sys.argv[1]).resolve() / "crates/horizon-client/src/game"
 start = game.index("    fn inventory_drag_move(&mut self) {")
 end = game.index("    fn screen_button(", start)
@@ -74,4 +79,21 @@ browser_batch = native_panel[browser_start:browser_end]
 if "self.renderer" in browser_batch or "self.game_backend()?" not in browser_batch:
     raise SystemExit("Native mod-panel framebuffer sizing must use the active backend")
 
-print("Inventory, menu, controller, recipe-book, debug-options and native-panel UI active backend sizing: PASS")
+backend_path = source_root / "crates/horizon-client/src/android/gles2_game_backend.rs"
+egl_path = source_root / "crates/horizon-client/src/android/gles2_egl.rs"
+screen_hud_checked = False
+if not backend_path.is_file() or not egl_path.is_file():
+    if not allow_missing_native_hud:
+        raise SystemExit("Generated Android GLES2 backend sources are required for the screen/HUD routing check")
+else:
+    backend = backend_path.read_text(encoding="utf-8")
+    egl = egl_path.read_text(encoding="utf-8")
+    screen_blockers = game_screen_hud_blockers(game, backend, egl)
+    if screen_blockers:
+        raise SystemExit("Native GLES2 screen/HUD routing is incomplete:\n- " + "\n- ".join(screen_blockers))
+    screen_hud_checked = True
+
+if screen_hud_checked:
+    print("Inventory, menu, controller, recipe-book, debug-options and native-panel sizing plus all Game screen-to-GLES2 HUD routes: PASS")
+else:
+    print("Inventory/menu active-backend sizing: PASS (native screen/HUD routing intentionally skipped for patcher-only fixture)")
