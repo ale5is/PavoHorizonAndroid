@@ -3107,41 +3107,16 @@ bool Gles2TerrainRenderer::draw_entity_batch(
         glColorMask(entity_gl_state.color_write, entity_gl_state.color_write,
                     entity_gl_state.color_write, entity_gl_state.color_write);
         if (entity_gl_state.disable_scissor) glDisable(GL_SCISSOR_TEST);
-        switch (entity_gl_state.blend_mode) {
-            case EntityBlendMode::EnergySwirl:
-                glEnable(GL_BLEND);
-                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-                glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
-                break;
-            case EntityBlendMode::Celestial:
-                glEnable(GL_BLEND);
-                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-                glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
-                break;
-            case EntityBlendMode::Crumbling:
-                glEnable(GL_BLEND);
-                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-                glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO);
-                break;
-            case EntityBlendMode::Disabled:
-                glDisable(GL_BLEND);
-                break;
-            case EntityBlendMode::Additive:
-                glEnable(GL_BLEND);
-                glBlendEquation(GL_FUNC_ADD);
-                // WGPU's additive entity pipeline uses SRC_ALPHA/ONE for both
-                // colour and alpha; keep the classic additive factors intact.
-                glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-                break;
-            case EntityBlendMode::Alpha:
-                glEnable(GL_BLEND);
-                glBlendEquation(GL_FUNC_ADD);
-                // WGPU ALPHA_BLENDING uses SrcAlpha/OneMinusSrcAlpha for RGB,
-                // but One/OneMinusSrcAlpha for alpha. glBlendFunc would apply
-                // SrcAlpha to alpha too, so match both components explicitly.
-                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
-                                    GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-                break;
+        if (entity_gl_state.blend_enabled) {
+            glEnable(GL_BLEND);
+            glBlendEquationSeparate(static_cast<GLenum>(entity_gl_state.blend_equation),
+                                    static_cast<GLenum>(entity_gl_state.blend_equation));
+            glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),
+                                static_cast<GLenum>(entity_gl_state.dst_rgb),
+                                static_cast<GLenum>(entity_gl_state.src_alpha),
+                                static_cast<GLenum>(entity_gl_state.dst_alpha));
+        } else {
+            glDisable(GL_BLEND);
         }
         const GLuint entity_program = water_mask ? water_mask_program_ :
             (entity_shadow ? entity_shadow_program_ :

@@ -485,7 +485,6 @@ required_source = [
     "uniform vec2 u_crumbling_sprite;",
     "CRUMBLING_UV_BEGIN",
     "floor(fract(v_uv) * extent)",
-    "glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO)",
     "texture2D(u_glint_item, v_glint_uv)",
     "uniform sampler2D u_glint_armor;",
     "uniform float u_glint_offset_u;",
@@ -528,13 +527,14 @@ required_source = [
     "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
     "glDepthMask(entity_gl_state.depth_write);",
     "glColorMask(entity_gl_state.color_write, entity_gl_state.color_write,",
-    "switch (entity_gl_state.blend_mode)",
+    "if (entity_gl_state.blend_enabled)",
+    "glBlendEquationSeparate(static_cast<GLenum>(entity_gl_state.blend_equation),",
+    "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),",
     "const GLuint entity_program = water_mask ? water_mask_program_ :",
     "(entity_shadow ? entity_shadow_program_ :\n             (has_energy_swirl ? energy_swirl_program_ : translucent_program_));",
     "bool Gles2TerrainRenderer::supports_energy_swirl(int atlas_width, int atlas_height) const",
     "fragment_highp_available_ || (atlas_width <= 512 && atlas_height <= 512)",
     "pavo::gles2_energy_swirl::valid_sprite_rect(",
-    "glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE)",
     "const char* kEnergySwirlFragmentShader = R\"GLSL(#version 100",
     "energy_swirl_program_ = link_program(energy_swirl_fragment.c_str(), fragment_highp_available_, error_, sizeof(error_));",
     "if (energy_swirl_program_) glDeleteProgram(energy_swirl_program_);",
@@ -1028,8 +1028,9 @@ for item in [
     "glBufferData(GL_ARRAY_BUFFER, required_bytes, upload_vertices, GL_STREAM_DRAW);",
     "glBufferData(GL_ARRAY_BUFFER,\n                         static_cast<GLsizeiptr>(entity_vbo_capacity_bytes_),\n                         nullptr, GL_STREAM_DRAW);",
     "glBufferSubData(GL_ARRAY_BUFFER, 0, required_bytes, upload_vertices);",
-    "case EntityBlendMode::Disabled:",
-    "glDisable(GL_BLEND);",
+    "if (entity_gl_state.blend_enabled)",
+    "glBlendEquationSeparate(static_cast<GLenum>(entity_gl_state.blend_equation),",
+    "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),",
     "draw_buffer_range(entity_program, entity_uniforms, entity_vbo_, 0,",
 ]:
     if item not in entity_draw:
@@ -1627,26 +1628,48 @@ if "static_cast<float>(entry.first[0]) * kSectionSize" in source or "static_cast
     raise SystemExit("FAIL: absolute section coordinates are narrowed to f32 before camera subtraction")
 print("PASS: near terrain and far LOD transform/cull relative to the live camera while preserving camera-relative spherical/cylindrical fog metrics")
 
-# Match WGPU's component-specific ALPHA_BLENDING factors for ordinary entity
-# materials. GLES2 glBlendFunc applies one factor pair to both RGB and alpha;
-# that is not equivalent because WGPU uses One for the source alpha component.
+# The pass-policy header is the single source of truth for complete GLES2
+# depth/blend state. Verify the renderer applies all four factors independently.
 entity_draw_start = source.find("bool Gles2TerrainRenderer::draw_entity_batch(")
 entity_draw_end = source.find("bool Gles2TerrainRenderer::clear_depth_for_hand()", entity_draw_start)
 if min(entity_draw_start, entity_draw_end) < 0:
     raise SystemExit("FAIL: could not isolate native entity material draw state")
 entity_draw = source[entity_draw_start:entity_draw_end]
-blend_switch = entity_draw.find("switch (entity_gl_state.blend_mode)")
-additive_branch = entity_draw.find("case EntityBlendMode::Additive:", blend_switch)
-additive_blend = entity_draw.find("glBlendFunc(GL_SRC_ALPHA, GL_ONE);", additive_branch)
-ordinary_branch = entity_draw.find("case EntityBlendMode::Alpha:", additive_blend)
-ordinary_blend = entity_draw.find(
-    "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,", ordinary_branch
+policy_blend_contract = (
+    "Gequal = 0x0206u, Always = 0x0207u",
+    "Add = 0x8006u",
+    "SrcColor = 0x0300u",
+    "SrcAlpha = 0x0302u",
+    "OneMinusSrcAlpha = 0x0303u",
+    "DstColor = 0x0306u",
+    "if (has_energy_swirl)",
+    "state.src_rgb = EntityBlendFactor::One;",
+    "state.dst_rgb = EntityBlendFactor::One;",
+    "state.src_alpha = EntityBlendFactor::Zero;",
+    "state.dst_alpha = EntityBlendFactor::OneMinusSrcAlpha;",
+    "state.src_rgb = EntityBlendFactor::DstColor;",
+    "state.dst_rgb = EntityBlendFactor::SrcColor;",
+    "state.dst_alpha = EntityBlendFactor::Zero;",
+    "state.src_alpha = EntityBlendFactor::SrcAlpha;",
+    "state.dst_alpha = EntityBlendFactor::One;",
+    "state.blend_enabled = false;",
 )
-ordinary_alpha = entity_draw.find("GL_ONE, GL_ONE_MINUS_SRC_ALPHA);", ordinary_blend)
-if min(blend_switch, additive_branch, additive_blend, ordinary_branch, ordinary_blend, ordinary_alpha) < 0 or not (
-    blend_switch < additive_branch < additive_blend < ordinary_branch < ordinary_blend < ordinary_alpha
-):
-    raise SystemExit("FAIL: ordinary entity alpha blending must match WGPU ALPHA_BLENDING while additive remains SRC_ALPHA/ONE")
+missing_policy_contract = [marker for marker in policy_blend_contract if marker not in pass_policy]
+renderer_blend_contract = (
+    "if (entity_gl_state.blend_enabled)",
+    "glBlendEquationSeparate(static_cast<GLenum>(entity_gl_state.blend_equation),",
+    "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),",
+    "static_cast<GLenum>(entity_gl_state.dst_rgb),",
+    "static_cast<GLenum>(entity_gl_state.src_alpha),",
+    "static_cast<GLenum>(entity_gl_state.dst_alpha));",
+    "glDisable(GL_BLEND);",
+)
+missing_renderer_contract = [marker for marker in renderer_blend_contract if marker not in entity_draw]
+if missing_policy_contract or missing_renderer_contract:
+    raise SystemExit(
+        "FAIL: entity pass policy must define complete GLES2 depth/blend factors and the renderer must apply them; "
+        f"policy missing={missing_policy_contract}, renderer missing={missing_renderer_contract}"
+    )
 if "let alpha_blend = wgpu::BlendState::ALPHA_BLENDING;" not in pinned_gfx:
     raise SystemExit("FAIL: pinned WGPU ordinary entity pipeline no longer uses ALPHA_BLENDING; re-audit native factors")
 additive_start = pinned_gfx.find("let additive_descriptor = wgpu::RenderPipelineDescriptor")

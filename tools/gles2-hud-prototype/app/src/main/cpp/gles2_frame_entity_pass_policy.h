@@ -18,8 +18,18 @@ enum class EntityOverlayFilter : std::uint8_t {
     TranslucentCrumbling,
 };
 
-enum class EntityDepthFunction : std::uint8_t { Gequal, Always };
-enum class EntityBlendMode : std::uint8_t { Alpha, Additive, EnergySwirl, Celestial, Crumbling, Disabled };
+// GLES2 enum values are part of the pure state contract. The renderer casts
+// these values directly to GLenum, so host tests verify the exact GL mapping.
+enum class EntityDepthFunction : std::uint32_t { Gequal = 0x0206u, Always = 0x0207u };
+enum class EntityBlendEquation : std::uint32_t { Add = 0x8006u };
+enum class EntityBlendFactor : std::uint32_t {
+    Zero = 0u,
+    One = 1u,
+    SrcColor = 0x0300u,
+    SrcAlpha = 0x0302u,
+    OneMinusSrcAlpha = 0x0303u,
+    DstColor = 0x0306u,
+};
 
 struct EntityPassPolicy {
     std::uint32_t field_id = 39u;
@@ -47,7 +57,12 @@ struct EntityGlState {
     bool color_write = true;
     bool disable_scissor = false;
     EntityDepthFunction depth_function = EntityDepthFunction::Gequal;
-    EntityBlendMode blend_mode = EntityBlendMode::Alpha;
+    bool blend_enabled = true;
+    EntityBlendEquation blend_equation = EntityBlendEquation::Add;
+    EntityBlendFactor src_rgb = EntityBlendFactor::SrcAlpha;
+    EntityBlendFactor dst_rgb = EntityBlendFactor::OneMinusSrcAlpha;
+    EntityBlendFactor src_alpha = EntityBlendFactor::One;
+    EntityBlendFactor dst_alpha = EntityBlendFactor::OneMinusSrcAlpha;
 };
 
 inline constexpr std::uint16_t kEntityDefaultOverlays[] = {
@@ -184,12 +199,29 @@ inline EntityGlState entity_gl_state_for(const EntityPassPolicy& policy, bool ha
     state.disable_scissor = policy.celestial;
     state.depth_function = (policy.see_through || policy.celestial)
         ? EntityDepthFunction::Always : EntityDepthFunction::Gequal;
-    if (has_energy_swirl) state.blend_mode = EntityBlendMode::EnergySwirl;
-    else if (policy.celestial) state.blend_mode = EntityBlendMode::Celestial;
-    else if (policy.crumbling) state.blend_mode = EntityBlendMode::Crumbling;
-    else if (policy.water_mask) state.blend_mode = EntityBlendMode::Disabled;
-    else if (policy.additive) state.blend_mode = EntityBlendMode::Additive;
-    else state.blend_mode = EntityBlendMode::Alpha;
+    if (has_energy_swirl) {
+        state.src_rgb = EntityBlendFactor::One;
+        state.dst_rgb = EntityBlendFactor::One;
+        state.src_alpha = EntityBlendFactor::One;
+        state.dst_alpha = EntityBlendFactor::One;
+    } else if (policy.celestial) {
+        state.src_rgb = EntityBlendFactor::One;
+        state.dst_rgb = EntityBlendFactor::One;
+        state.src_alpha = EntityBlendFactor::Zero;
+        state.dst_alpha = EntityBlendFactor::OneMinusSrcAlpha;
+    } else if (policy.crumbling) {
+        state.src_rgb = EntityBlendFactor::DstColor;
+        state.dst_rgb = EntityBlendFactor::SrcColor;
+        state.src_alpha = EntityBlendFactor::One;
+        state.dst_alpha = EntityBlendFactor::Zero;
+    } else if (policy.water_mask) {
+        state.blend_enabled = false;
+    } else if (policy.additive) {
+        state.src_rgb = EntityBlendFactor::SrcAlpha;
+        state.dst_rgb = EntityBlendFactor::One;
+        state.src_alpha = EntityBlendFactor::SrcAlpha;
+        state.dst_alpha = EntityBlendFactor::One;
+    }
     return state;
 }
 

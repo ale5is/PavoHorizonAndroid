@@ -9,7 +9,7 @@
 
 namespace {
 
-using pavo::EntityBlendMode;
+using pavo::EntityBlendFactor;
 using pavo::EntityDepthFunction;
 using pavo::EntityOverlayFilter;
 using pavo::EntityPassPolicy;
@@ -123,7 +123,9 @@ void test_dynamic_light_policy_and_default_overlay_exceptions() {
 
 void expect_state(std::uint32_t pass, bool energy_swirl, bool cull, bool polygon,
                   float polygon_factor, float polygon_units, bool depth_write,
-                  bool color_write, EntityDepthFunction depth, EntityBlendMode blend,
+                  bool color_write, EntityDepthFunction depth, bool blend_enabled,
+                  EntityBlendFactor src_rgb, EntityBlendFactor dst_rgb,
+                  EntityBlendFactor src_alpha, EntityBlendFactor dst_alpha,
                   bool disable_scissor) {
     const auto state = pavo::entity_gl_state_for(policy_for(pass), energy_swirl);
     assert(state.cull_back == cull);
@@ -133,42 +135,85 @@ void expect_state(std::uint32_t pass, bool energy_swirl, bool cull, bool polygon
     assert(state.depth_write == depth_write);
     assert(state.color_write == color_write);
     assert(state.depth_function == depth);
-    assert(state.blend_mode == blend);
+    assert(state.blend_enabled == blend_enabled);
+    assert(state.blend_equation == pavo::EntityBlendEquation::Add);
+    assert(state.src_rgb == src_rgb);
+    assert(state.dst_rgb == dst_rgb);
+    assert(state.src_alpha == src_alpha);
+    assert(state.dst_alpha == dst_alpha);
     assert(state.disable_scissor == disable_scissor);
 }
 
 void test_gl_state_table_for_all_vanilla_passes() {
     expect_state(0u, false, false, false, 1.0f, 10.0f, true, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(1u, false, true, true, 1.0f, 10.0f, true, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(2u, false, false, false, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(3u, false, true, true, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Crumbling, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::DstColor,
+                 EntityBlendFactor::SrcColor, EntityBlendFactor::One,
+                 EntityBlendFactor::Zero, false);
     expect_state(4u, false, true, true, 0.015f, 128.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(5u, false, false, false, 1.0f, 10.0f, true, false,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Disabled, false);
+                 EntityDepthFunction::Gequal, false, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(6u, true, false, false, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::EnergySwirl, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::One,
+                 EntityBlendFactor::One, EntityBlendFactor::One, EntityBlendFactor::One, false);
     expect_state(7u, false, false, false, 1.0f, 10.0f, true, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(8u, false, true, true, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Crumbling, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::DstColor,
+                 EntityBlendFactor::SrcColor, EntityBlendFactor::One,
+                 EntityBlendFactor::Zero, false);
     expect_state(9u, false, false, false, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Additive, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::One, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::One, false);
     expect_state(10u, false, true, false, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Always, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Always, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
     expect_state(11u, false, false, false, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Always, EntityBlendMode::Celestial, true);
+                 EntityDepthFunction::Always, true, EntityBlendFactor::One,
+                 EntityBlendFactor::One, EntityBlendFactor::Zero,
+                 EntityBlendFactor::OneMinusSrcAlpha, true);
     expect_state(12u, false, false, false, 1.0f, 10.0f, true, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::Alpha, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::SrcAlpha,
+                 EntityBlendFactor::OneMinusSrcAlpha, EntityBlendFactor::One,
+                 EntityBlendFactor::OneMinusSrcAlpha, false);
 }
 
 void test_energy_swirl_override_disables_depth_write_for_any_supported_pass() {
     expect_state(0u, true, false, false, 1.0f, 10.0f, false, true,
-                 EntityDepthFunction::Gequal, EntityBlendMode::EnergySwirl, false);
+                 EntityDepthFunction::Gequal, true, EntityBlendFactor::One,
+                 EntityBlendFactor::One, EntityBlendFactor::One, EntityBlendFactor::One, false);
+}
+
+void test_gl_enum_values_match_gles2() {
+    assert(static_cast<std::uint32_t>(EntityDepthFunction::Gequal) == 0x0206u);
+    assert(static_cast<std::uint32_t>(EntityDepthFunction::Always) == 0x0207u);
+    assert(static_cast<std::uint32_t>(pavo::EntityBlendEquation::Add) == 0x8006u);
+    assert(static_cast<std::uint32_t>(EntityBlendFactor::Zero) == 0u);
+    assert(static_cast<std::uint32_t>(EntityBlendFactor::One) == 1u);
+    assert(static_cast<std::uint32_t>(EntityBlendFactor::SrcColor) == 0x0300u);
+    assert(static_cast<std::uint32_t>(EntityBlendFactor::SrcAlpha) == 0x0302u);
+    assert(static_cast<std::uint32_t>(EntityBlendFactor::OneMinusSrcAlpha) == 0x0303u);
+    assert(static_cast<std::uint32_t>(EntityBlendFactor::DstColor) == 0x0306u);
 }
 
 }  // namespace
@@ -179,6 +224,7 @@ int main() {
     test_dynamic_light_policy_and_default_overlay_exceptions();
     test_gl_state_table_for_all_vanilla_passes();
     test_energy_swirl_override_disables_depth_write_for_any_supported_pass();
+    test_gl_enum_values_match_gles2();
     std::puts("PASS: Frame v1 entity pass/material/GL-state table (13 passes)");
     return 0;
 }

@@ -428,6 +428,10 @@ int main(int argc, char** argv) {
     if (!require(validate_modified_field(39u, unsupported_overlay) ==
                      FrameEntityDecodeError::UnsupportedMaterialBatch,
                  "default entity preflight must reject unsupported overlay IDs")) return 1;
+    const auto invalid_default_reserved = with_layer(39u, (1u << 25u) | 7u);
+    if (!require(validate_modified_field(39u, invalid_default_reserved) ==
+                     FrameEntityDecodeError::ReservedLayerBits,
+                 "default entity preflight must reject reserved layer bits")) return 1;
     auto invalid_beacon = with_layer(39u, 6u);
     for (std::size_t vertex = 0; vertex < 4u; ++vertex)
         invalid_beacon[vertex * 44u + 32u] = 1u;
