@@ -115,6 +115,23 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     if audio_patcher_at < 0 or audio_pipeline_test_at < audio_patcher_at or audio_pipeline_test_at > game_host_compile_at:
         blockers.append("The OpenSL mixer-to-PCM16 callback regression test must run after its patcher and before Android cross-compilation")
 
+    entity_policy_test = "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_v1_entity_pass_policy_test.cpp"
+    entity_policy_compile = (
+        "c++ -std=c++17 -Wall -Wextra -Werror -pedantic \\\n"
+        "            -I tools/gles2-hud-prototype/app/src/main/cpp \\\n"
+        "            " + entity_policy_test
+    )
+    entity_policy_test_at = diagnostic_workflow.find(entity_policy_test)
+    entity_policy_compile_at = diagnostic_workflow.find(entity_policy_compile)
+    if (
+        entity_policy_test_at < 0
+        or entity_policy_compile_at < 0
+        or entity_policy_test_at < entity_policy_compile_at
+        or entity_policy_compile_at > live_gate_at
+        or '"$RUNNER_TEMP/entity-pass-policy-test"' not in diagnostic_workflow[entity_policy_compile_at:live_gate_at]
+    ):
+        blockers.append("The vanilla Frame v1 entity pass table and GL-state policy must compile and run as a host C++ test before the live GLES2 gate")
+
     font_recovery_patcher = "patches/horizon-078/gles2-font-context-recovery.py"
     font_recovery_test = "tools/test_android5_gles2_font_context_recovery_patcher.py"
     font_recovery_checker = "tools/check_android5_gles2_font_context_recovery.py"

@@ -631,13 +631,63 @@ recovery_end = runtime_source.index("\n    pub(crate) fn initialize(", recovery_
 recovery_source = runtime_source[recovery_start:recovery_end]
 require_order(
     recovery_source,
-    "EGL generation is committed only after cached GPU resources restore successfully",
+    "EGL recovery replays into an unpublished candidate and commits only after every cached GPU resource succeeds",
     (
-        "self.renderer = super::gles2_native::Backend::new()?;",
-        "if let Some(assets) = self.cached_assets.as_ref()",
-        "if let Err(error) = restore",
-        "self.initialized = true;",
+        "if !context_changed && (self.initialized || self.cached_assets.is_none())",
+        "if context_changed {",
+        "self.renderer.abandon();",
+        "let mut candidate = super::gles2_native::Backend::new()?;",
+        "replay_cached_resources(",
+        "let old = std::mem::replace(&mut self.renderer, candidate);",
+        "self.initialized = self.cached_assets.is_some();",
         "self.context_generation = generation;",
+    ),
+)
+if any(marker in recovery_source for marker in (
+    "self.renderer.initialize(",
+    "self.renderer.initialize_border(",
+    "self.renderer.upload_section(",
+    "self.renderer.upload_lod(",
+)):
+    raise SystemExit("FAIL: EGL recovery must not mutate the published renderer in place")
+resume_start = runtime_source.index("pub(crate) fn resume(")
+resume_end = runtime_source.index("pub(crate) fn is_initialized(", resume_start)
+resume_source = runtime_source[resume_start:resume_end]
+require_order(
+    resume_source,
+    "Resume uses the same candidate replay transaction and supports same-generation retry",
+    (
+        "let context_changed = generation != self.context_generation;",
+        "if context_changed {",
+        "if !context_changed && (self.initialized || self.cached_assets.is_none())",
+        "self.renderer.abandon();",
+        "let mut candidate = super::gles2_native::Backend::new()?;",
+        "replay_cached_resources(",
+        "let old = std::mem::replace(&mut self.renderer, candidate);",
+        "self.initialized = self.cached_assets.is_some();",
+        "self.context_generation = generation;",
+    ),
+)
+if any(marker in resume_source for marker in (
+    "self.renderer.initialize(",
+    "self.renderer.initialize_border(",
+    "self.renderer.upload_section(",
+    "self.renderer.upload_lod(",
+)):
+    raise SystemExit("FAIL: Resume must not mutate the published renderer in place")
+require(
+    generator_text,
+    "Resource replay borrows the retained CPU snapshot without cloning or staging it",
+    (
+        'replay_runtime_anchor = "pub(crate) struct Runtime {"',
+        'egl_source = egl_source.replace(replay_runtime_anchor, replay_helper_source + "\\n" + replay_runtime_anchor, 1)',
+        "fn replay_cached_resources<T: ReplayTarget>(",
+        "for (&layer, pixels) in &assets.animated_layers",
+        "for (&key, section) in sections",
+        "for (&key, lod) in active_lods",
+        "for (&key, (lod, _)) in retiring_lods",
+        "target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;",
+        "target.remove_lod(key)?;",
     ),
 )
 for method in ("initialize", "suspend", "resume", "begin_frame", "upload_horizon_section", "upload_section", "upload_lod_mesh", "upload_lod", "remove_lod", "clear_lods", "remove_column", "clear_sections", "draw_sections", "draw_hud", "present", "update_lightmap", "update_atlas_layer"):
@@ -792,12 +842,15 @@ require_order(
 )
 require_order(
     resume_source,
-    "Resume commits a replacement EGL generation only after cached GPU restoration succeeds",
+    "Resume commits a replacement EGL generation only after candidate replay succeeds",
     (
         "if context_changed {",
+        "if !context_changed && (self.initialized || self.cached_assets.is_none())",
         "self.renderer.abandon();",
-        "if let Some(assets) = self.cached_assets.as_ref()",
-        "if let Err(error) = restore",
+        "let mut candidate = super::gles2_native::Backend::new()?;",
+        "replay_cached_resources(",
+        "let old = std::mem::replace(&mut self.renderer, candidate);",
+        "self.initialized = self.cached_assets.is_some();",
         "self.context_generation = generation;",
     ),
 )

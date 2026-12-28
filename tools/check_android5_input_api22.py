@@ -106,6 +106,14 @@ def main() -> None:
     require(src["game"], "WindowEvent::Focused(false)", "focus loss handling")
     require(src["game"], "self.android_release_touch_keys(true)", "focus loss releases held touch inputs")
     require(src["game"], "horizon_client::android_runtime::clear_gamepads()", "focus loss clears gamepads")
+    focus_start = src["game"].find("if let WindowEvent::Focused(false) = &event")
+    focus_end = src["game"].find("if let WindowEvent::ModifiersChanged", focus_start)
+    if focus_start < 0 or focus_end < 0:
+        raise SystemExit("FAIL: cannot isolate Game focus-loss input cleanup")
+    focus = src["game"][focus_start:focus_end]
+    require(focus, "horizon_client::android_runtime::clear_keypad();", "focus loss clears held virtual keypad keys")
+    if not (focus.index("clear_gamepads()") < focus.index("clear_keypad()") < focus.index("self.physical_keys.clear()")):
+        raise SystemExit("FAIL: focus-loss cleanup must clear gamepads and keypad before physical key state")
     require(src["game"], "WindowEvent::Occluded(backgrounded)", "background state handling")
     require(src["game"], "if *backgrounded {\n                self.android_release_touch_keys(true);", "occlusion releases held touch inputs")
     require(src["game"], "fn suspended(&mut self", "winit surface suspension")

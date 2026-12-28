@@ -24,6 +24,9 @@ frame = section(runtime, "let native_frame_fields = self.renderer.validate_frame
 animation = section(runtime, "fn update_sprite_animations(&mut self, tick: u64)", "pub(crate) fn update_atlas_layer")
 restore_current = section(runtime, "fn ensure_context_current(&mut self)", "pub(crate) fn initialize(")
 restore_resume = section(runtime, "pub(crate) fn resume(", "pub(crate) fn is_initialized(")
+replay_start = native.index("replay_helper_source = r'''")
+replay_end = native.index("\n'''\nreplay_runtime_anchor", replay_start)
+replay = native[replay_start:replay_end]
 atlas_update = section(runtime, "pub(crate) fn update_atlas_layer(", "fn frame_sequence_is_monotonic")
 
 checks = {
@@ -96,8 +99,10 @@ checks = {
         < initialize.find("GLES2 atlas replacement is unsupported")
     ),
     "EGL context recovery replays animated pixels without clearing their cache or tracker": (
-        restore_current.count("for (layer, pixels) in &assets.animated_layers") == 1
-        and restore_resume.count("for (layer, pixels) in &assets.animated_layers") == 1
+        "for (&layer, pixels) in &assets.animated_layers" in replay
+        and "target.update_animation(layer, pixels)?;" in replay
+        and "replay_cached_resources(" in restore_current
+        and "replay_cached_resources(" in restore_resume
         and "sprite_animation_tracker.reset" not in restore_current
         and "sprite_animation_tracker.reset" not in restore_resume
     ),

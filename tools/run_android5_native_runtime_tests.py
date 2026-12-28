@@ -61,6 +61,12 @@ def create_harness(root: Path) -> None:
         "\n}\n\nfn asset_recovery_bytes",
         "distant-terrain fog-culling tests",
     )
+    replay_helpers = extract_block(
+        egl_text,
+        "type ReplayVertex = super::gles2_native::HorizonTerrainVertex;",
+        "\n\npub(crate) struct Runtime {",
+        "transactional EGL resource replay helper and failure-injection tests",
+    )
 
     crate = root / MEMBER
     (crate / "src").mkdir(parents=True, exist_ok=True)
@@ -91,6 +97,45 @@ def create_harness(root: Path) -> None:
             "mod gles2_native;",
             fog_function,
             fog_tests,
+            """
+mod context_replay_harness {
+    use std::sync::Arc;
+    use std::time::Instant;
+    use horizon_render_api::WindowGeneration;
+
+    struct CachedAssets {
+        sprite_pixels: Arc<[u8]>,
+        sprite_animations: Vec<horizon_client_render::sprites::SpriteAnimation>,
+        forcefield_mips: Arc<[u8]>,
+        forcefield_width: u32,
+        forcefield_height: u32,
+        forcefield_levels: u32,
+        layers: usize,
+        sprite_size: i32,
+        lightmap: Arc<[u8]>,
+        lightmap_width: i32,
+        lightmap_height: i32,
+        uv_steps: f32,
+        animated_layers: std::collections::HashMap<u32, Arc<[u8]>>,
+    }
+    struct CachedSection {
+        solid: Vec<super::gles2_native::HorizonTerrainVertex>,
+        translucent: Vec<super::gles2_native::HorizonTerrainVertex>,
+        ranges: Vec<u32>,
+        sprite_layers: Vec<u16>,
+        block_entities: Vec<([i32; 3], u32)>,
+        visibility: u64,
+        uploaded_at: Instant,
+    }
+    struct CachedLod {
+        solid: Vec<super::gles2_native::HorizonTerrainVertex>,
+        translucent: Vec<super::gles2_native::HorizonTerrainVertex>,
+        sprite_layers: Vec<u16>,
+    }
+
+""",
+            replay_helpers,
+            "\n}\n",
             "",
         ]
     )
@@ -139,6 +184,9 @@ def main() -> int:
     required = (
         "player_camera_decoder_preserves_eye_rotation_and_first_person",
         "opaque_nether_fog_reduces_near_section_distance_conservatively",
+        "replay_failure_at_every_stage_preserves_snapshot_and_never_publishes",
+        "replay_retry_commits_only_after_all_stages",
+        "retiring_lod_is_uploaded_before_removal",
     )
     missing = [name for name in required if name not in result.stdout]
     if not counts or not any(count > 0 for count in counts) or missing:

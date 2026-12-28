@@ -268,6 +268,23 @@ pub fn remove_gamepad(id: i32) {
 """,
         "Game occlusion input release",
     )
+    game_source = replace_once(
+        game_source,
+        """                crate::device_runtime::suspend();
+                self.android_release_touch_keys(true);
+                horizon_client::android_runtime::clear_gamepads();
+            }
+            self.physical_keys.clear();
+""",
+        """                crate::device_runtime::suspend();
+                self.android_release_touch_keys(true);
+                horizon_client::android_runtime::clear_gamepads();
+                horizon_client::android_runtime::clear_keypad();
+            }
+            self.physical_keys.clear();
+""",
+        "Game focus-loss virtual keypad release",
+    )
     platform_source = replace_once(
         platform_source,
         """    with_vibrator(|env, service| {

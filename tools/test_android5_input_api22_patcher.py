@@ -113,12 +113,25 @@ pub fn clear_gamepads() {
         // Preserve the text session; Android hides its window on real backgrounding.
         self.android_release_touch_keys(true);
         self.capture(false);
+        if let WindowEvent::Focused(false) = &event {
+            #[cfg(target_os = "android")]
+            {
+                self.os_mouse_captured = false;
+                let _ = crate::platform::capture_mouse(false);
+                crate::device_runtime::suspend();
+                self.android_release_touch_keys(true);
+                horizon_client::android_runtime::clear_gamepads();
+            }
+            self.physical_keys.clear();
+            self.physical_buttons.clear();
+        }
         if let WindowEvent::Occluded(backgrounded) = &event {
             self.backgrounded = *backgrounded;
             if *backgrounded && self.title.is_none() && self.screen == Screen::Playing {
                 self.screen = Screen::Paused;
             }
         }
+        if let WindowEvent::ModifiersChanged(m) = &event { let _ = m; }
 ''', encoding="utf-8")
         platform.write_text('''    with_vibrator(|env, service| {
         let effect = env
@@ -247,6 +260,12 @@ pub fn clear_gamepads() {
         assert "pub fn remove_gamepad(id: i32)" in runtime.read_text(encoding="utf-8")
         assert "remove_gamepad(" in game.read_text(encoding="utf-8")
         assert "self.android_release_touch_keys(true);\n        horizon_client::android_runtime::clear_gamepads();" in game.read_text(encoding="utf-8")
+        patched_game = game.read_text(encoding="utf-8")
+        focus_start = patched_game.index("if let WindowEvent::Focused(false) = &event")
+        focus_end = patched_game.index("if let WindowEvent::ModifiersChanged", focus_start)
+        focus_block = patched_game[focus_start:focus_end]
+        assert "horizon_client::android_runtime::clear_keypad();" in focus_block
+        assert focus_block.index("clear_gamepads()") < focus_block.index("clear_keypad()") < focus_block.index("self.physical_keys.clear()")
         assert "if *backgrounded {\n                self.android_release_touch_keys(true);" in game.read_text(encoding="utf-8")
         assert "if sdk >= 26" in platform.read_text(encoding="utf-8")
         assert platform.read_text(encoding="utf-8").count('"(J)V"') == 2

@@ -6,6 +6,7 @@
 #include "gles2_lightning_batch_contract.h"
 #include "gles2_terrain_partition.h"
 #include "gles2_frame_submit_prefix.h"
+#include "gles2_frame_entity_pass_policy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2843,6 +2844,17 @@ bool Gles2TerrainRenderer::draw_entity_batch(
             }
         }
     }
+    EntityPassPolicy entity_policy{};
+    entity_policy.additive = additive;
+    entity_policy.see_through = see_through;
+    entity_policy.polygon_offset = polygon_offset;
+    entity_policy.water_mask = water_mask;
+    entity_policy.entity_shadow = entity_shadow;
+    entity_policy.translucent_item = translucent_item;
+    entity_policy.celestial = celestial;
+    entity_policy.crumbling = crumbling;
+    entity_policy.translucent_crumbling = translucent_crumbling;
+    const EntityGlState entity_gl_state = entity_gl_state_for(entity_policy, has_energy_swirl);
     bool has_end_portal = false;
     for (std::size_t index = 0; index < count; ++index) {
         if (gles2_end_portal::layer_count(vertices[index].opaque_layer) != 0) {
@@ -3077,52 +3089,59 @@ bool Gles2TerrainRenderer::draw_entity_batch(
         TerrainDrawBindings draw_bindings;
         VertexAttribState vertex_attrib_state;
         clear_gl_errors();
-        if (see_through || polygon_offset || entity_shadow || crumbling) {
+        if (entity_gl_state.cull_back) {
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
         } else {
             glDisable(GL_CULL_FACE);
         }
-        if (polygon_offset || entity_shadow || crumbling) {
+        if (entity_gl_state.polygon_offset) {
             glEnable(GL_POLYGON_OFFSET_FILL);
-            if (entity_shadow) glPolygonOffset(0.015f, 128.0f);
-            else glPolygonOffset(1.0f, 10.0f);
+            glPolygonOffset(entity_gl_state.polygon_factor, entity_gl_state.polygon_units);
         } else {
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
         glEnable(GL_DEPTH_TEST);
-        glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);
-        glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);
-        glColorMask(!water_mask, !water_mask, !water_mask, !water_mask);
-        if (has_energy_swirl) {
-            glEnable(GL_BLEND);
-            glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-            glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
-        } else if (celestial) {
-            glDisable(GL_SCISSOR_TEST);
-            glEnable(GL_BLEND);
-            glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-            glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
-        } else if (crumbling) {
-            glEnable(GL_BLEND);
-            glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-            glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO);
-        } else if (water_mask) {
-            glDisable(GL_BLEND);
-        } else {
-            glEnable(GL_BLEND);
-            glBlendEquation(GL_FUNC_ADD);
-            if (additive) {
+        glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);
+        glDepthMask(entity_gl_state.depth_write);
+        glColorMask(entity_gl_state.color_write, entity_gl_state.color_write,
+                    entity_gl_state.color_write, entity_gl_state.color_write);
+        if (entity_gl_state.disable_scissor) glDisable(GL_SCISSOR_TEST);
+        switch (entity_gl_state.blend_mode) {
+            case EntityBlendMode::EnergySwirl:
+                glEnable(GL_BLEND);
+                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+                glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
+                break;
+            case EntityBlendMode::Celestial:
+                glEnable(GL_BLEND);
+                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+                glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+                break;
+            case EntityBlendMode::Crumbling:
+                glEnable(GL_BLEND);
+                glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+                glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO);
+                break;
+            case EntityBlendMode::Disabled:
+                glDisable(GL_BLEND);
+                break;
+            case EntityBlendMode::Additive:
+                glEnable(GL_BLEND);
+                glBlendEquation(GL_FUNC_ADD);
                 // WGPU's additive entity pipeline uses SRC_ALPHA/ONE for both
                 // colour and alpha; keep the classic additive factors intact.
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-            } else {
+                break;
+            case EntityBlendMode::Alpha:
+                glEnable(GL_BLEND);
+                glBlendEquation(GL_FUNC_ADD);
                 // WGPU ALPHA_BLENDING uses SrcAlpha/OneMinusSrcAlpha for RGB,
                 // but One/OneMinusSrcAlpha for alpha. glBlendFunc would apply
                 // SrcAlpha to alpha too, so match both components explicitly.
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
                                     GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            }
+                break;
         }
         const GLuint entity_program = water_mask ? water_mask_program_ :
             (entity_shadow ? entity_shadow_program_ :

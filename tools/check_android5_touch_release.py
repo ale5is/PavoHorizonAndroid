@@ -23,6 +23,7 @@ def main() -> None:
     require(touch, "keys.extend(std::mem::take(&mut self.latched_modifiers));", "release drains latched modifier ownership")
     require(touch, "keys.sort();\n        keys.dedup();", "release edges are deterministic and unique")
     require(touch, "release_keys_drains_latched_modifiers_and_held_keys_once", "behavioral idempotence regression test")
+    require(touch, "shared_key_release_waits_for_last_pointer_in_both_orders", "multi-touch shared-key ownership regression test")
     if "pub fn clear_modifiers(" in touch or "clear_modifiers()" in android_input:
         raise SystemExit("FAIL: lossy modifier clear remains and can discard a pending release")
 

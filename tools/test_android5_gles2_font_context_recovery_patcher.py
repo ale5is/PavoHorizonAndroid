@@ -181,6 +181,7 @@ impl Runtime {
         }
         self.egl.present()
     }
+    fn prepare_end_sky(&mut self) -> Result<(), String> { Ok(()) }
 }
 """)
     files["adapter"] = write(root, "crates/horizon-client/src/android/gles2_game_runtime_adapter.rs", """\
@@ -251,6 +252,13 @@ def main() -> None:
         assert "Result<bool, String>" in patched["runtime"]
         assert "hud_font_recovery.invalidate();" in patched["runtime"]
         assert patched["runtime"].index("self.hud_font_recovery.take_invalidated()") < patched["runtime"].index("self.title_panorama.is_some()") < patched["runtime"].index("self.egl.begin_frame")
+        present_start = patched["runtime"].index("pub(crate) fn present(")
+        present_end = patched["runtime"].index("fn prepare_end_sky(", present_start)
+        present = patched["runtime"][present_start:present_end]
+        assert "let result = (|| -> Result<(), String> {" in present
+        assert "self.hud_ready = false;" in present
+        assert "self.hud_font_recovery.invalidate();" in present
+        assert present.index("self.egl.present()?") < present.index("if result.is_err()")
         assert "atlas.font.reset_cache();" in patched["adapter"]
         assert "Ok(false)" in patched["adapter"]
         assert "if drawn { r.present(generation)" in patched["launcher"]

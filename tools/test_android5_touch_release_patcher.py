@@ -21,6 +21,7 @@ def fixture(root: Path) -> tuple[Path, Path]:
     touch_ui.write_text(
         """use std::collections::{BTreeMap, HashSet};
 use winit::keyboard::KeyCode;
+#[derive(Default)]
 pub struct TouchUi {
     held_keys: BTreeMap<u64, KeyCode>,
     latched_modifiers: HashSet<KeyCode>,
@@ -39,6 +40,10 @@ impl TouchUi {
         let first = !self.held_keys.values().any(|held| *held == key);
         self.held_keys.insert(id, key);
         first
+    }
+    pub fn key_up(&mut self, id: u64) -> Option<KeyCode> {
+        let key = self.held_keys.remove(&id)?;
+        (!self.key_held(key)).then_some(key)
     }
     pub fn key_held(&self, key: KeyCode) -> bool {
         (key == KeyCode::F3 && self.f3_latched) || self.held_keys.values().any(|held| *held == key)
@@ -96,6 +101,7 @@ def main() -> None:
         input_after = android_input.read_text(encoding="utf-8")
         assert "keys.extend(std::mem::take(&mut self.latched_modifiers));" in touch_after
         assert "release_keys_drains_latched_modifiers_and_held_keys_once" in touch_after
+        assert "shared_key_release_waits_for_last_pointer_in_both_orders" in touch_after
         assert "    #[test]\n    fn release_keys_drains_latched_modifiers_and_held_keys_once()" in touch_after
         assert "    #[test]\n    fn simultaneous_f3_f4_and_f6_release_independently()" in touch_after
         assert "clear_modifiers" not in touch_after

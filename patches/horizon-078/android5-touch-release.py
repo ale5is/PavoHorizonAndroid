@@ -86,6 +86,22 @@ def main() -> None:
         assert!(ui.release_keys().is_empty());
     }
 
+    #[test]
+    fn shared_key_release_waits_for_last_pointer_in_both_orders() {
+        for (first, second) in [(10, 11), (11, 10)] {
+            let mut ui = TouchUi::default();
+            assert!(ui.key_down(10, KeyCode::KeyE));
+            assert!(!ui.key_down(11, KeyCode::KeyE));
+            assert!(ui.key_held(KeyCode::KeyE));
+            assert_eq!(ui.key_up(first), None);
+            assert!(ui.key_held(KeyCode::KeyE));
+            assert_eq!(ui.key_up(second), Some(KeyCode::KeyE));
+            assert!(!ui.key_held(KeyCode::KeyE));
+            assert!(!ui.owns_key(10));
+            assert!(!ui.owns_key(11));
+        }
+    }
+
 """
     touch_source = replace_once(
         touch_source,

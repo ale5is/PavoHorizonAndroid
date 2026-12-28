@@ -64,7 +64,7 @@ def main() -> None:
     draw_pages = runtime[draw_pages_start:draw_pages_end] if draw_pages_start >= 0 and draw_pages_end > draw_pages_start else ""
     require(") -> Result<bool, String>" in draw_pages,
             "draw_pages must propagate the stale-frame skip result")
-    present_start = runtime.find("pub(crate) fn present(")
+    present_start = runtime.find("pub(crate) fn present(&mut self, generation: WindowGeneration)")
     present_end = runtime.find("\n    }", present_start)
     present = runtime[present_start:present_end] if present_start >= 0 and present_end > present_start else ""
     require("self.hud_font_recovery.invalidate();" in present,

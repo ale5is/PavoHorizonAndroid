@@ -74,7 +74,20 @@ def main() -> None:
             "bridge must reject layout drift between preflight and materialization")
     require("handle->initialized || !handle->atlas.pixels.empty()" in bridge_cpp
             and "!atlas->pixels.empty()" in adapter_cpp,
-            "preflight and packer must fail closed while an old CPU atlas remains, including after abandon")
+            "preflight and packer must fail closed while the same handle still owns a packed CPU atlas")
+    abandon_start = bridge_cpp.index('extern "C" void pavo_gles2_abandon(')
+    abandon_end = bridge_cpp.index('extern "C" int pavo_gles2_atlas_preflight(', abandon_start)
+    abandon = bridge_cpp[abandon_start:abandon_end]
+    abandon_order = (
+        "handle->renderer.abandon_context();",
+        "handle->hud_renderer.abandon_context();",
+        "handle->cloud_renderer.abandon_context();",
+        "handle->atlas = pavo::Gles2TerrainAtlas{};",
+        "handle->initialized = false;",
+    )
+    positions = [abandon.find(marker) for marker in abandon_order]
+    require(all(position >= 0 for position in positions) and positions == sorted(positions),
+            "EGL abandon must invalidate every GL renderer before freeing only the derived packed CPU atlas")
     require("GLES2 atlas replacement is unsupported" in bridge_cpp,
             "native handle must fail closed on atlas replacement")
     require("!atlas->pixels.empty()" in adapter_cpp,

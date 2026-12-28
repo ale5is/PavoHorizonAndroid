@@ -6,6 +6,7 @@
 #include "gles2_weather_renderer.h"
 #include "gles2_frame_submit_prefix.h"
 #include "gles2_frame_v1_lightning.h"
+#include "gles2_frame_entity_pass_policy.h"
 
 #include <GLES2/gl2.h>
 #include <algorithm>
@@ -17,6 +18,20 @@
 #include <new>
 #include <string>
 
+static_assert(static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_DEFAULT) == 0u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_TEXT) == 1u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_ITEM) == 2u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_CRUMBLING_OPAQUE) == 3u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_SHADOW) == 4u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_WATER_MASK) == 5u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL) == 6u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_PARTICLE) == 7u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_CRUMBLING_TRANSLUCENT) == 8u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_ADDITIVE) == 9u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_SEE_THROUGH) == 10u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_CELESTIAL) == 11u &&
+              static_cast<std::uint32_t>(PAVO_FRAME_ENTITY_PASS_HAND) == 12u,
+              "Frame v1 entity pass policy table must match the stable pass ID ABI");
 static_assert(sizeof(pavo::gles2::abi_v1::FrameEntityVertexV1Native) == sizeof(PavoGles2EntityVertex),
     "Frame v1 native entity decoder must match the GLES2 renderer vertex ABI");
 static_assert(offsetof(PavoGles2EntityVertex, glint_uv) ==
@@ -218,102 +233,24 @@ extern "C" int pavo_gles2_draw_frame_entity_pass_v1(
         return 0;
     }
 
-    static constexpr std::uint16_t kDefaultOverlays[] = {
-        0u, 1u, 5u, 6u, 7u, 8u, 9u, 10u,
-        16u, 17u, 18u, 19u, 20u, 21u, 22u, 23u,
-        24u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 36u,
-    };
-    static constexpr std::uint16_t kTextOverlay[] = {35u};
-    static constexpr std::uint16_t kTranslucentItemOverlays[] = {32u, 33u};
-    static constexpr std::uint16_t kOpaqueCrumblingOverlay[] = {11u};
-    static constexpr std::uint16_t kShadowOverlay[] = {14u};
-    static constexpr std::uint16_t kWaterMaskOverlay[] = {13u};
-    static constexpr std::uint16_t kEnergySwirlOverlay[] = {34u};
-    static constexpr std::uint16_t kTranslucentParticleOverlay[] = {15u};
-    static constexpr std::uint16_t kTranslucentCrumblingOverlay[] = {12u};
-
-    std::uint32_t entity_field_id = 39u;
-    const std::uint16_t* overlay_filter = nullptr;
-    std::size_t overlay_filter_count = 0u;
-    bool use_dynamic_lights = true;
-    bool additive = false;
-    bool see_through = false;
-    bool polygon_offset = false;
-    bool water_mask = false;
-    bool entity_shadow = false;
-    bool translucent_item = false;
-    bool celestial = false;
-    bool crumbling = false;
-    bool translucent_crumbling = false;
-
-    switch (pass_id) {
-        case PAVO_FRAME_ENTITY_PASS_DEFAULT:
-            overlay_filter = kDefaultOverlays;
-            overlay_filter_count = std::size(kDefaultOverlays);
-            break;
-        case PAVO_FRAME_ENTITY_PASS_TEXT:
-            overlay_filter = kTextOverlay;
-            overlay_filter_count = std::size(kTextOverlay);
-            polygon_offset = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_ITEM:
-            overlay_filter = kTranslucentItemOverlays;
-            overlay_filter_count = std::size(kTranslucentItemOverlays);
-            translucent_item = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_CRUMBLING_OPAQUE:
-            overlay_filter = kOpaqueCrumblingOverlay;
-            overlay_filter_count = std::size(kOpaqueCrumblingOverlay);
-            use_dynamic_lights = false;
-            crumbling = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_SHADOW:
-            overlay_filter = kShadowOverlay;
-            overlay_filter_count = std::size(kShadowOverlay);
-            entity_shadow = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_WATER_MASK:
-            overlay_filter = kWaterMaskOverlay;
-            overlay_filter_count = std::size(kWaterMaskOverlay);
-            water_mask = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:
-            overlay_filter = kEnergySwirlOverlay;
-            overlay_filter_count = std::size(kEnergySwirlOverlay);
-            use_dynamic_lights = false;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_PARTICLE:
-            overlay_filter = kTranslucentParticleOverlay;
-            overlay_filter_count = std::size(kTranslucentParticleOverlay);
-            break;
-        case PAVO_FRAME_ENTITY_PASS_CRUMBLING_TRANSLUCENT:
-            overlay_filter = kTranslucentCrumblingOverlay;
-            overlay_filter_count = std::size(kTranslucentCrumblingOverlay);
-            use_dynamic_lights = false;
-            crumbling = true;
-            translucent_crumbling = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_ADDITIVE:
-            entity_field_id = 49u;
-            additive = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_SEE_THROUGH:
-            entity_field_id = 50u;
-            see_through = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_CELESTIAL:
-            entity_field_id = 52u;
-            use_dynamic_lights = false;
-            celestial = true;
-            break;
-        case PAVO_FRAME_ENTITY_PASS_HAND:
-            entity_field_id = 54u;
-            use_dynamic_lights = true;
-            break;
-        default:
-            set_error(handle, "Unknown vanilla Frame v1 entity material pass");
-            return 0;
+    pavo::EntityPassPolicy pass_policy{};
+    if (!pavo::entity_pass_policy(pass_id, &pass_policy)) {
+        set_error(handle, "Unknown vanilla Frame v1 entity material pass");
+        return 0;
     }
+    const std::uint32_t entity_field_id = pass_policy.field_id;
+    const std::uint16_t* overlay_filter = pass_policy.overlays;
+    const std::size_t overlay_filter_count = pass_policy.overlay_count;
+    const bool use_dynamic_lights = pass_policy.use_dynamic_lights;
+    const bool additive = pass_policy.additive;
+    const bool see_through = pass_policy.see_through;
+    const bool polygon_offset = pass_policy.polygon_offset;
+    const bool water_mask = pass_policy.water_mask;
+    const bool entity_shadow = pass_policy.entity_shadow;
+    const bool translucent_item = pass_policy.translucent_item;
+    const bool celestial = pass_policy.celestial;
+    const bool crumbling = pass_policy.crumbling;
+    const bool translucent_crumbling = pass_policy.translucent_crumbling;
 
     const auto& entity_field = fields[entity_field_id - 1u];
     if (entity_field.field_id != entity_field_id || entity_field.element_stride != 44u ||
@@ -379,9 +316,8 @@ extern "C" int pavo_gles2_draw_frame_entity_pass_v1(
         }
         std::array<FrameEntityVertexV1Native, kDecodedVerticesPerQuad> decoded{};
         bool included = false;
-        const auto& quad_context = (pass_id == PAVO_FRAME_ENTITY_PASS_DEFAULT &&
-                                    (overlay == 9u || overlay == 10u))
-            ? no_dynamic_lights : context;
+        const auto& quad_context = pavo::entity_quad_uses_dynamic_lights(pass_policy, overlay)
+            ? context : no_dynamic_lights;
         const auto result = decode_frame_entity_quad_v1(
             entity_field.data, entity_field.payload_bytes, quad, quad_context,
             overlay_filter, overlay_filter_count, &decoded, &included);
@@ -803,6 +739,10 @@ extern "C" void pavo_gles2_abandon(PavoGles2Handle* handle) {
     handle->weather_renderer.abandon_context();
     handle->border_renderer.abandon_context();
     handle->cloud_renderer.abandon_context();
+    // The packed atlas is derived from Rust's retained source pixels. EGL
+    // context loss invalidates its GL residency, so release this CPU copy too;
+    // the transactional candidate backend will repack from CachedAssets.
+    handle->atlas = pavo::Gles2TerrainAtlas{};
     handle->initialized = false;
     // Keep the opaque handle alive. Rust still owns it and will call
     // pavo_gles2_destroy() from Backend::drop(), which can now free the

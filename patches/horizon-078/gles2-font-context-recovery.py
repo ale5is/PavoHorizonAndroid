@@ -60,53 +60,33 @@ def wrap_page_transaction(source: str) -> str:
 
 
 def wrap_present_transaction(source: str) -> str:
-    marker = "pub(crate) fn present(&mut self, generation: WindowGeneration) -> Result<(), String> {\n        let result = (|| -> Result<(), String> {"
-    if marker in source:
+    start = source.find("    pub(crate) fn present(&mut self, generation: WindowGeneration)")
+    end = source.find("\n    }\n", start)
+    if start < 0 or end < 0:
+        raise SystemExit("Could not isolate Runtime::present for failure-safe glyph recovery")
+    end += len("\n    }\n")
+    method = source[start:end]
+    marker = "let result = (|| -> Result<(), String> {"
+    if marker in method:
         return source
-    return replace_once(
-        source,
-        """    pub(crate) fn present(&mut self, generation: WindowGeneration) -> Result<(), String> {
-        self.ensure_window_generation(generation)?;
-        self.ensure_surface_attached()?;
-        if !self.hud_ready {
-            return Err("GLES2 frame has no successfully drawn HUD; refusing to present a stale or incomplete back buffer".to_owned());
-        }
-        self.hud_ready = false;
-        self.ensure_context_current()?;
-        // Compare with the generation recorded when this frame's back buffer
-        // was cleared, not merely the generation at entry to present(). Recovery
-        // may already have happened during an upload or draw earlier this frame.
-        if self.context_generation != self.frame_context_generation {
-            return Err("GLES2 context changed before presentation; redraw the complete frame on the restored context".to_owned());
-        }
-        self.egl.present()
-    }
-""",
-        """    pub(crate) fn present(&mut self, generation: WindowGeneration) -> Result<(), String> {
-        let result = (|| -> Result<(), String> {
-            self.ensure_window_generation(generation)?;
-            self.ensure_surface_attached()?;
-            if !self.hud_ready {
-                return Err("GLES2 frame has no successfully drawn HUD; refusing to present a stale or incomplete back buffer".to_owned());
-            }
-            self.hud_ready = false;
-            self.ensure_context_current()?;
-            // Compare with the generation recorded when this frame's back buffer
-            // was cleared, not merely the generation at entry to present(). Recovery
-            // may already have happened during an upload or draw earlier this frame.
-            if self.context_generation != self.frame_context_generation {
-                return Err("GLES2 context changed before presentation; redraw the complete frame on the restored context".to_owned());
-            }
-            self.egl.present()
-        })();
-        if result.is_err() {
-            self.hud_font_recovery.invalidate();
-        }
-        result
-    }
-""",
-        "wrap EGL presentation so every failed swap schedules dynamic glyph replay",
+    signature = ") -> Result<(), String> {"
+    if method.count(signature) != 1:
+        raise SystemExit(f"present return signature: expected one anchor, found {method.count(signature)}")
+    method = method.replace(signature, ") -> Result<(), String> {\n        let result = (|| -> Result<(), String> {", 1)
+    finish = "        self.egl.present()\n    }\n"
+    if method.count(finish) != 1:
+        raise SystemExit(f"present completion anchor: expected one source anchor, found {method.count(finish)}")
+    method = method.replace(
+        finish,
+        "        self.egl.present()?;\n        Ok(())\n        })();\n        if result.is_err() {\n            self.hud_ready = false;\n            self.hud_font_recovery.invalidate();\n        }\n        result\n    }\n",
+        1,
     )
+    body_start = method.index("        let result = (|| -> Result<(), String> {\n") + len("        let result = (|| -> Result<(), String> {\n")
+    body_end = method.index("        })();\n        if result.is_err()", body_start)
+    body = method[body_start:body_end]
+    body = "".join(("    " + line if line.strip() else line) for line in body.splitlines(keepends=True))
+    method = method[:body_start] + body + method[body_end:]
+    return source[:start] + method + source[end:]
 
 
 def main() -> None:

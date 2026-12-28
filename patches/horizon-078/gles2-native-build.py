@@ -38,6 +38,7 @@ for name in (
     "horizon_terrain_adapter.h",
     "horizon_terrain_adapter.cpp",
     "horizon_gles2_bridge.h",
+    "gles2_frame_entity_pass_policy.h",
     "gles2_frame_submit_prefix.h",
     "gles2_frame_v1_lightning.h",
     "horizon_gles2_frame_v1.h",
@@ -170,6 +171,7 @@ mod tests {
     }
 }
 '''
+
 if lightmap_module.exists() and lightmap_module.read_text(encoding="utf-8") != lightmap_source:
     raise SystemExit("Existing GLES2 lightmap module differs; refusing to overwrite")
 if not lightmap_module.exists():
@@ -239,6 +241,7 @@ fn main() {
         "horizon_terrain_adapter.h",
         "horizon_terrain_adapter.cpp",
         "horizon_gles2_bridge.h",
+        "gles2_frame_entity_pass_policy.h",
         "horizon_gles2_frame_v1.h",
         "horizon_gles2_bridge.cpp",
         "horizon_egl_owner.h",
@@ -302,6 +305,14 @@ if build_rs.exists():
             existing_build = existing_build.replace(anchor, anchor + header_marker, 1)
         if existing_build.count(header_marker) != 1:
             raise SystemExit("Frame v1 header appears more than once in Cargo rerun tracking")
+        entity_policy_marker = '        "gles2_frame_entity_pass_policy.h",\n'
+        if entity_policy_marker not in existing_build:
+            anchor = '        "horizon_gles2_bridge.h",\n'
+            if existing_build.count(anchor) != 1:
+                raise SystemExit("Could not uniquely add the entity-pass policy header to the existing Cargo rerun list")
+            existing_build = existing_build.replace(anchor, anchor + entity_policy_marker, 1)
+        if existing_build.count(entity_policy_marker) != 1:
+            raise SystemExit("Entity-pass policy header appears more than once in Cargo rerun tracking")
         hud_runs_marker = '        "gles2_hud_runs.h",\n'
         if hud_runs_marker not in existing_build:
             anchor = '        "gles2_hud_renderer.cpp",\n'
@@ -4724,56 +4735,46 @@ impl Runtime {
     /// while the native window remained attached.
     fn ensure_context_current(&mut self) -> Result<(), String> {
         let generation = self.egl.make_current()?;
-        if generation == self.context_generation {
+        let context_changed = generation != self.context_generation;
+        if !context_changed && (self.initialized || self.cached_assets.is_none()) {
             return Ok(());
         }
-        self.renderer.abandon();
-        self.renderer = super::gles2_native::Backend::new()?;
-        self.initialized = false;
-        self.hud_ready = false;
-        self.hud_animation_states.clear();
-        // The CPU mesh and source bitmap survive EGL loss. Only the GL VBOs
-        // were abandoned, so force their upload in the newly current context.
-        self.cloud_vbo.abandon_context();
-        if let Some(assets) = self.cached_assets.as_ref() {
-            let restore = (|| -> Result<(), String> {
-                self.renderer.initialize(
-                    self.window_generation.active(), &assets.sprite_pixels, assets.layers, assets.sprite_size,
-                    &assets.lightmap, assets.lightmap_width, assets.lightmap_height, assets.uv_steps,
-                )?;
-                self.renderer.initialize_border(
-                    &assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height,
-                    assets.forcefield_levels,
-                )?;
-                for (layer, pixels) in &assets.animated_layers {
-                    self.renderer.update_atlas_layer(*layer, pixels)?;
-                }
-                for (key, section) in &self.cached_sections {
-                    self.renderer.upload_section(*key, &section.solid, &section.translucent, &section.ranges)?;
-                }
-                for (key, tile) in &self.cached_lods {
-                    self.renderer.upload_lod(*key, &tile.solid, &tile.translucent)?;
-                }
-                for (key, (tile, _)) in &self.retiring_lods {
-                    self.renderer.upload_lod(*key, &tile.solid, &tile.translucent)?;
-                    self.renderer.remove_lod(*key)?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = restore {
-                self.renderer.abandon();
-                self.renderer = super::gles2_native::Backend::new()
-                    .map_err(|reset| format!("{error}; additionally failed to reset GLES2 backend: {reset}"))?;
-                return Err(error);
-            }
-            self.initialized = true;
+        if context_changed {
+            self.initialized = false;
+            self.hud_ready = false;
+            self.hud_animation_states.clear();
+            // The CPU mesh and source bitmap survive EGL loss. Only the GL VBOs
+            // were abandoned, so force their upload in the newly current context.
+            self.cloud_vbo.abandon_context();
         }
-        // Commit the new generation only after every cached GPU resource has
-        // been restored. On failure, the next frame must retry recovery.
-        self.context_generation = generation;
-        let restored_at = Instant::now();
-        for (_, retired_at) in self.retiring_lods.values_mut() {
-            *retired_at = restored_at;
+        // Build and replay into a private candidate. The currently published
+        // backend and EGL generation are not changed until every resource pass
+        // succeeds; a failed candidate is dropped and the next frame retries.
+        // Abandon the old backend on same-generation retries too, because an
+        // earlier initial/replay failure may have left partial GL allocations.
+        self.renderer.abandon();
+        let mut candidate = super::gles2_native::Backend::new()?;
+        if let Some(assets) = self.cached_assets.as_ref() {
+            replay_cached_resources(
+                &mut candidate,
+                self.window_generation.active(),
+                assets,
+                &self.cached_sections,
+                &self.cached_lods,
+                &self.retiring_lods,
+            )?;
+        }
+        let old = std::mem::replace(&mut self.renderer, candidate);
+        drop(old);
+        self.initialized = self.cached_assets.is_some();
+        if context_changed {
+            // Commit the new generation only after every cached GPU resource
+            // has been restored. Same-generation retries leave this untouched.
+            self.context_generation = generation;
+            let restored_at = Instant::now();
+            for (_, retired_at) in self.retiring_lods.values_mut() {
+                *retired_at = restored_at;
+            }
         }
         Ok(())
     }
@@ -4954,8 +4955,6 @@ impl Runtime {
         self.surface_attached = true;
         let context_changed = generation != self.context_generation;
         if context_changed {
-            self.renderer.abandon();
-            self.renderer = super::gles2_native::Backend::new()?;
             // Do not commit context_generation yet. If cached GPU restoration
             // fails, the next frame must still detect the generation mismatch
             // and retry recovery instead of remaining permanently uninitialized.
@@ -4966,43 +4965,26 @@ impl Runtime {
             // bitmap, but require its upload in the new context generation.
             self.cloud_vbo.abandon_context();
         }
-        if self.initialized {
+        if !context_changed && (self.initialized || self.cached_assets.is_none()) {
             return Ok(context_changed);
         }
+        // A failed prior replay can leave partial allocations even when the
+        // EGL generation did not change. Clear them before every retry.
+        self.renderer.abandon();
+        let mut candidate = super::gles2_native::Backend::new()?;
         if let Some(assets) = self.cached_assets.as_ref() {
-            let restore = (|| -> Result<(), String> {
-                self.renderer.initialize(
-                    self.window_generation.active(), &assets.sprite_pixels, assets.layers, assets.sprite_size,
-                    &assets.lightmap, assets.lightmap_width, assets.lightmap_height, assets.uv_steps,
-                )?;
-                self.renderer.initialize_border(
-                    &assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height,
-                    assets.forcefield_levels,
-                )?;
-                for (layer, pixels) in &assets.animated_layers {
-                    self.renderer.update_atlas_layer(*layer, pixels)?;
-                }
-                for (key, section) in &self.cached_sections {
-                    self.renderer.upload_section(
-                        *key, &section.solid, &section.translucent, &section.ranges,
-                    )?;
-                }
-                for (key, tile) in &self.cached_lods {
-                    self.renderer.upload_lod(*key, &tile.solid, &tile.translucent)?;
-                }
-                for (key, (tile, _)) in &self.retiring_lods {
-                    self.renderer.upload_lod(*key, &tile.solid, &tile.translucent)?;
-                    self.renderer.remove_lod(*key)?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = restore {
-                self.renderer = super::gles2_native::Backend::new()
-                    .map_err(|reset| format!("{error}; additionally failed to reset GLES2 backend: {reset}"))?;
-                return Err(error);
-            }
-            self.initialized = true;
+            replay_cached_resources(
+                &mut candidate,
+                self.window_generation.active(),
+                assets,
+                &self.cached_sections,
+                &self.cached_lods,
+                &self.retiring_lods,
+            )?;
         }
+        let old = std::mem::replace(&mut self.renderer, candidate);
+        drop(old);
+        self.initialized = self.cached_assets.is_some();
         if context_changed {
             // Commit only after all cached assets, sections and LODs have
             // restored successfully. With no cached assets, the empty context
@@ -6701,6 +6683,300 @@ impl Drop for Runtime {
     }
 }
 '''
+replay_helper_source = r'''type ReplayVertex = super::gles2_native::HorizonTerrainVertex;
+
+/// Operations needed to reconstruct a complete GLES2 resource generation.
+/// Separate active/retiring LOD calls let host tests inject failures at each stage.
+trait ReplayTarget {
+    fn init_atlas_lightmap(
+        &mut self, generation: WindowGeneration, pixels: &[u8], layers: usize,
+        sprite_size: i32, lightmap: &[u8], lightmap_width: i32,
+        lightmap_height: i32, uv_steps: f32,
+    ) -> Result<(), String>;
+    fn init_forcefield(&mut self, mips: &[u8], width: u32, height: u32, levels: u32) -> Result<(), String>;
+    fn update_animation(&mut self, layer: u32, rgba: &[u8]) -> Result<(), String>;
+    fn upload_section(
+        &mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex], ranges: &[u32],
+    ) -> Result<(), String>;
+    fn upload_active_lod(&mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex]) -> Result<(), String>;
+    fn upload_retiring_lod(&mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex]) -> Result<(), String>;
+    fn remove_lod(&mut self, key: [i32; 3]) -> Result<(), String>;
+}
+
+impl ReplayTarget for super::gles2_native::Backend {
+    fn init_atlas_lightmap(
+        &mut self, generation: WindowGeneration, pixels: &[u8], layers: usize,
+        sprite_size: i32, lightmap: &[u8], lightmap_width: i32,
+        lightmap_height: i32, uv_steps: f32,
+    ) -> Result<(), String> {
+        self.initialize(generation, pixels, layers, sprite_size, lightmap, lightmap_width, lightmap_height, uv_steps)
+    }
+    fn init_forcefield(&mut self, mips: &[u8], width: u32, height: u32, levels: u32) -> Result<(), String> {
+        self.initialize_border(mips, width, height, levels)
+    }
+    fn update_animation(&mut self, layer: u32, rgba: &[u8]) -> Result<(), String> {
+        self.update_atlas_layer(layer, rgba)
+    }
+    fn upload_section(
+        &mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex], ranges: &[u32],
+    ) -> Result<(), String> {
+        super::gles2_native::Backend::upload_section(self, key, solid, translucent, ranges)
+    }
+    fn upload_active_lod(&mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex]) -> Result<(), String> {
+        super::gles2_native::Backend::upload_lod(self, key, solid, translucent)
+    }
+    fn upload_retiring_lod(&mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex]) -> Result<(), String> {
+        super::gles2_native::Backend::upload_lod(self, key, solid, translucent)
+    }
+    fn remove_lod(&mut self, key: [i32; 3]) -> Result<(), String> {
+        super::gles2_native::Backend::remove_lod(self, key)
+    }
+}
+
+/// Replay from immutable CPU snapshots into an unpublished candidate backend.
+/// Any error drops the candidate at the caller; the cached source remains intact.
+fn replay_cached_resources<T: ReplayTarget>(
+    target: &mut T,
+    generation: WindowGeneration,
+    assets: &CachedAssets,
+    sections: &std::collections::HashMap<[i32; 3], CachedSection>,
+    active_lods: &std::collections::HashMap<[i32; 3], CachedLod>,
+    retiring_lods: &std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
+) -> Result<(), String> {
+    target.init_atlas_lightmap(
+        generation, &assets.sprite_pixels, assets.layers, assets.sprite_size,
+        &assets.lightmap, assets.lightmap_width, assets.lightmap_height, assets.uv_steps,
+    )?;
+    target.init_forcefield(
+        &assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height, assets.forcefield_levels,
+    )?;
+    for (&layer, pixels) in &assets.animated_layers {
+        target.update_animation(layer, pixels)?;
+    }
+    for (&key, section) in sections {
+        target.upload_section(key, &section.solid, &section.translucent, &section.ranges)?;
+    }
+    for (&key, lod) in active_lods {
+        target.upload_active_lod(key, &lod.solid, &lod.translucent)?;
+    }
+    for (&key, (lod, _)) in retiring_lods {
+        target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;
+        target.remove_lod(key)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod context_replay_transaction_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum ReplayCall {
+        AtlasLightmap,
+        Forcefield,
+        Animation(u32),
+        Section([i32; 3]),
+        ActiveLod([i32; 3]),
+        RetiringUpload([i32; 3]),
+        RetiringRemove([i32; 3]),
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum FailurePoint {
+        AtlasLightmap,
+        Forcefield,
+        Animation(usize),
+        Section(usize),
+        ActiveLod(usize),
+        RetiringUpload(usize),
+        RetiringRemove(usize),
+    }
+
+    struct FakeReplayTarget {
+        calls: Vec<ReplayCall>,
+        fail_at: Option<FailurePoint>,
+        counts: [usize; 5],
+        candidate_id: u32,
+    }
+
+    impl FakeReplayTarget {
+        fn new(fail_at: Option<FailurePoint>) -> Self {
+            Self { calls: Vec::new(), fail_at, counts: [0; 5], candidate_id: 42 }
+        }
+
+        fn record(&mut self, call: ReplayCall, point: FailurePoint) -> Result<(), String> {
+            self.calls.push(call);
+            if self.fail_at == Some(point) {
+                Err(format!("injected replay failure at {point:?}"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl ReplayTarget for FakeReplayTarget {
+        fn init_atlas_lightmap(&mut self, _: WindowGeneration, _: &[u8], _: usize, _: i32, _: &[u8], _: i32, _: i32, _: f32) -> Result<(), String> {
+            self.record(ReplayCall::AtlasLightmap, FailurePoint::AtlasLightmap)
+        }
+        fn init_forcefield(&mut self, _: &[u8], _: u32, _: u32, _: u32) -> Result<(), String> {
+            self.record(ReplayCall::Forcefield, FailurePoint::Forcefield)
+        }
+        fn update_animation(&mut self, layer: u32, _: &[u8]) -> Result<(), String> {
+            let index = self.counts[0];
+            self.counts[0] += 1;
+            self.record(ReplayCall::Animation(layer), FailurePoint::Animation(index))
+        }
+        fn upload_section(&mut self, key: [i32; 3], _: &[ReplayVertex], _: &[ReplayVertex], _: &[u32]) -> Result<(), String> {
+            let index = self.counts[1];
+            self.counts[1] += 1;
+            self.record(ReplayCall::Section(key), FailurePoint::Section(index))
+        }
+        fn upload_active_lod(&mut self, key: [i32; 3], _: &[ReplayVertex], _: &[ReplayVertex]) -> Result<(), String> {
+            let index = self.counts[2];
+            self.counts[2] += 1;
+            self.record(ReplayCall::ActiveLod(key), FailurePoint::ActiveLod(index))
+        }
+        fn upload_retiring_lod(&mut self, key: [i32; 3], _: &[ReplayVertex], _: &[ReplayVertex]) -> Result<(), String> {
+            let index = self.counts[3];
+            self.counts[3] += 1;
+            self.record(ReplayCall::RetiringUpload(key), FailurePoint::RetiringUpload(index))
+        }
+        fn remove_lod(&mut self, key: [i32; 3]) -> Result<(), String> {
+            let index = self.counts[4];
+            self.counts[4] += 1;
+            self.record(ReplayCall::RetiringRemove(key), FailurePoint::RetiringRemove(index))
+        }
+    }
+
+    fn fixture() -> (
+        CachedAssets,
+        std::collections::HashMap<[i32; 3], CachedSection>,
+        std::collections::HashMap<[i32; 3], CachedLod>,
+        std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
+    ) {
+        let mut animated_layers = std::collections::HashMap::new();
+        animated_layers.insert(1, Arc::<[u8]>::from(vec![1; 4]));
+        animated_layers.insert(2, Arc::<[u8]>::from(vec![2; 4]));
+        let assets = CachedAssets {
+            sprite_pixels: Arc::<[u8]>::from(vec![0; 4]),
+            sprite_animations: Vec::new(),
+            forcefield_mips: Arc::<[u8]>::from(vec![0; 4]),
+            forcefield_width: 1,
+            forcefield_height: 1,
+            forcefield_levels: 1,
+            layers: 1,
+            sprite_size: 1,
+            lightmap: Arc::<[u8]>::from(vec![0; 16 * 16 * 4]),
+            lightmap_width: 16,
+            lightmap_height: 16,
+            uv_steps: 1.0,
+            animated_layers,
+        };
+        let mut sections = std::collections::HashMap::new();
+        let mut active_lods = std::collections::HashMap::new();
+        let mut retiring_lods = std::collections::HashMap::new();
+        for x in 0..2 {
+            let key = [x, 0, 0];
+            sections.insert(key, CachedSection {
+                solid: Vec::new(), translucent: Vec::new(), ranges: Vec::new(),
+                sprite_layers: Vec::new(), block_entities: Vec::new(), visibility: 0, uploaded_at: Instant::now(),
+            });
+            let lod = CachedLod { solid: Vec::new(), translucent: Vec::new(), sprite_layers: Vec::new() };
+            active_lods.insert(key, lod);
+            retiring_lods.insert([x, 1, 0], (CachedLod { solid: Vec::new(), translucent: Vec::new(), sprite_layers: Vec::new() }, Instant::now()));
+        }
+        (assets, sections, active_lods, retiring_lods)
+    }
+
+    #[test]
+    fn replay_failure_at_every_stage_preserves_snapshot_and_never_publishes() {
+        let failures = [
+            FailurePoint::AtlasLightmap, FailurePoint::Forcefield,
+            FailurePoint::Animation(0), FailurePoint::Animation(1),
+            FailurePoint::Section(0), FailurePoint::Section(1),
+            FailurePoint::ActiveLod(0), FailurePoint::ActiveLod(1),
+            FailurePoint::RetiringUpload(0), FailurePoint::RetiringUpload(1),
+            FailurePoint::RetiringRemove(0), FailurePoint::RetiringRemove(1),
+        ];
+        for failure in failures {
+            let (assets, sections, active_lods, retiring_lods) = fixture();
+            let sprite_ptr = Arc::as_ptr(&assets.sprite_pixels);
+            let sprite_refs = Arc::strong_count(&assets.sprite_pixels);
+            let animation_ptrs = assets.animated_layers.iter().map(|(key, pixels)| (*key, Arc::as_ptr(pixels), Arc::strong_count(pixels))).collect::<Vec<_>>();
+            let section_keys = sections.keys().copied().collect::<std::collections::HashSet<_>>();
+            let active_keys = active_lods.keys().copied().collect::<std::collections::HashSet<_>>();
+            let retiring_keys = retiring_lods.keys().copied().collect::<std::collections::HashSet<_>>();
+            let section_capacity = sections.capacity();
+            let active_capacity = active_lods.capacity();
+            let retiring_capacity = retiring_lods.capacity();
+            let generation = WindowGeneration::new(2).expect("non-zero test generation");
+            let mut target = FakeReplayTarget::new(Some(failure));
+            let mut published = (7u32, 1u64);
+            let result = replay_cached_resources(&mut target, generation, &assets, &sections, &active_lods, &retiring_lods);
+            if result.is_ok() { published = (target.candidate_id, generation.get()); }
+            assert!(result.is_err(), "failure point {failure:?} unexpectedly succeeded");
+            assert_eq!(published, (7, 1), "failed candidate was published at {failure:?}");
+            assert!(!target.calls.is_empty());
+            assert_eq!(Arc::as_ptr(&assets.sprite_pixels), sprite_ptr);
+            assert_eq!(Arc::strong_count(&assets.sprite_pixels), sprite_refs);
+            assert_eq!(assets.animated_layers.iter().map(|(key, pixels)| (*key, Arc::as_ptr(pixels), Arc::strong_count(pixels))).collect::<std::collections::HashSet<_>>(), animation_ptrs.into_iter().collect());
+            assert_eq!(sections.keys().copied().collect::<std::collections::HashSet<_>>(), section_keys);
+            assert_eq!(active_lods.keys().copied().collect::<std::collections::HashSet<_>>(), active_keys);
+            assert_eq!(retiring_lods.keys().copied().collect::<std::collections::HashSet<_>>(), retiring_keys);
+            assert_eq!(sections.capacity(), section_capacity);
+            assert_eq!(active_lods.capacity(), active_capacity);
+            assert_eq!(retiring_lods.capacity(), retiring_capacity);
+            if let FailurePoint::RetiringRemove(_) = failure {
+                let pair = &target.calls[target.calls.len() - 2..];
+                match pair {
+                    [ReplayCall::RetiringUpload(uploaded), ReplayCall::RetiringRemove(removed)] => assert_eq!(uploaded, removed),
+                    other => panic!("retiring remove failure must follow its matching upload: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn replay_retry_commits_only_after_all_stages() {
+        let (assets, sections, active_lods, retiring_lods) = fixture();
+        let generation = WindowGeneration::new(2).expect("non-zero test generation");
+        let mut published_generation = 1u64;
+        let mut failed = FakeReplayTarget::new(Some(FailurePoint::Animation(1)));
+        if replay_cached_resources(&mut failed, generation, &assets, &sections, &active_lods, &retiring_lods).is_ok() {
+            published_generation = generation.get();
+        }
+        assert_eq!(published_generation, 1, "failed replay committed its generation");
+        let mut retry = FakeReplayTarget::new(None);
+        replay_cached_resources(&mut retry, generation, &assets, &sections, &active_lods, &retiring_lods)
+            .expect("fresh candidate should replay every cached resource");
+        published_generation = generation.get();
+        assert_eq!(published_generation, 2);
+        assert_eq!(retry.counts, [2, 2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn retiring_lod_is_uploaded_before_removal() {
+        let (assets, sections, active_lods, retiring_lods) = fixture();
+        let mut target = FakeReplayTarget::new(None);
+        replay_cached_resources(
+            &mut target,
+            WindowGeneration::new(1).expect("non-zero test generation"),
+            &assets, &sections, &active_lods, &retiring_lods,
+        ).expect("complete replay");
+        for (index, call) in target.calls.iter().enumerate() {
+            if let ReplayCall::RetiringRemove(key) = call {
+                assert_eq!(target.calls.get(index.wrapping_sub(1)), Some(&ReplayCall::RetiringUpload(*key)));
+            }
+        }
+    }
+}
+'''
+replay_runtime_anchor = "pub(crate) struct Runtime {"
+if egl_source.count(replay_runtime_anchor) != 1:
+    raise SystemExit("Could not uniquely locate Runtime insertion point for transactional resource replay")
+egl_source = egl_source.replace(replay_runtime_anchor, replay_helper_source + "\n" + replay_runtime_anchor, 1)
+
 if egl_module.exists() and egl_module.read_text(encoding="utf-8") != egl_source:
     existing_egl = egl_module.read_text(encoding="utf-8")
     required_border_runtime = (

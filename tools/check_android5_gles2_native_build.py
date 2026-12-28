@@ -28,6 +28,7 @@ def main() -> None:
         "gles2_end_portal_contract.h",
         "gles2_energy_swirl_contract.h",
         "gles2_terrain_partition.h",
+        "gles2_frame_entity_pass_policy.h",
     )
     for header in required_headers:
         source = SOURCE / header
@@ -40,7 +41,7 @@ def main() -> None:
         require("native.join(file).display()" in build, "build.rs must track every copied native header with rerun-if-changed")
 
     require('.include(&native)' in build, "cc-rs must search the vendored native directory for included headers")
-    print("PASS: lightning, End portal, energy-swirl and terrain-partition headers are copied byte-identically and tracked by build.rs")
+    print("PASS: lightning, End portal, energy-swirl, terrain-partition and entity-pass policy headers are copied byte-identically and tracked by build.rs")
 
 
 if __name__ == "__main__":
