@@ -53,11 +53,11 @@ public final class BootstrapActivity extends Activity {
     private static final String BIN_NAME = "Crash Bandicoot (USA).bin";
     private static final String CUE_NAME = "Crash Bandicoot (USA).cue";
     private static final String BOOT_EXE_NAME = BIN_NAME + ".boot.exe";
-    private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v5-indirect-irq-8001280c-epilogue-80012810";
+    private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v10-indirect-irq-8001280c-epilogue-80012810-task-overlap-v2-drawotag-80040800-task-queue-probe-v1-task-queue-dispatch-probe-v1-a1-preserve-v2";
     private static final String RUNTIME_CONFIG_VERSION = "crash1-runtime-config-v5";
-    private static final String GENERATED_SOURCE_PATCH_VERSION = "crash1-task-input-overlap-v1";
+    private static final String GENERATED_SOURCE_PATCH_VERSION = "crash1-task-input-overlap-v2-drawotag-continuation-80040800-v2-task-queue-probe-v1-task-queue-dispatch-probe-v1";
     private static final String CLANG_VERSION = "llvmorg-20.1.8-ndk28.2.13676358-armv7-api22-elf-only-v4";
-    private static final String MODULE_BUILD_VERSION = "pavo-module-v4-cxx20-o3-fmt-header-only-bsymbolic-functions-pavoperf-v1-runtime-fingerprint";
+    private static final String MODULE_BUILD_VERSION = "pavo-module-v9-cxx20-o3-fmt-header-only-bsymbolic-functions-pavoperf-v1-runtime-fingerprint-task-overlap-v2-drawotag-80040800-task-queue-probe-v1-task-queue-dispatch-probe-v1-a1-preserve-v2";
     private static final Pattern CUE_FILE = Pattern.compile(
         "(?im)^\\s*FILE\\s+(?:\\\"([^\\\"]+)\\\"|([^\\s]+))\\s+(?:BINARY|MOTOROLA|WAVE)\\b"
     );
@@ -257,7 +257,7 @@ public final class BootstrapActivity extends Activity {
         if (pickerActive) return;
         new AlertDialog.Builder(this)
             .setTitle("Select your Crash 1 disc")
-            .setMessage("Choose your own BIN, matching CUE, and every track file referenced by the CUE. The app will analyze the BIN and generate the C++ on this phone. No game data is included in the APK.")
+            .setMessage("Choose your own BIN, matching CUE, and every track file referenced by the CUE. This APK installs the locally built ARMv7 game module; it does not compile the game on the phone. No game data is included in the APK.")
             .setCancelable(false)
             .setPositiveButton("Choose disc files", (dialog, which) -> {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -555,7 +555,7 @@ public final class BootstrapActivity extends Activity {
         if (!generatedCpp.isFile() || generatedCpp.length() < 1024) return "The recompiler output is missing or unexpectedly small.";
         String sourcePatchError = Crash1GeneratedCodePatcher.apply(generatedCpp);
         if (sourcePatchError != null)
-            return "Could not safely apply the Crash 1 CD/DMA task dependency guard: " + sourcePatchError;
+            return "Could not safely apply the Crash 1 generated-code patches: " + sourcePatchError;
         try (OutputStreamWriter writer = new OutputStreamWriter(
                 new FileOutputStream(new File(staging, "TOOL-VERSION.txt")), StandardCharsets.UTF_8)) {
             writer.write(TOOL_VERSION);

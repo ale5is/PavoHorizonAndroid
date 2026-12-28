@@ -15,17 +15,21 @@ public final class Crash1GeneratedCodePatcher {
     private static final String FUNCTION_SIGNATURE =
             "void func_80013D48(uint8_t* rdram, recomp_context* ctx) {";
     private static final String PATCH_MARKER =
+            "// PAVO_CRASH1_TASK_INPUT_OVERLAP_GUARD_V2";
+    private static final String LEGACY_PATCH_MARKER =
             "// PAVO_CRASH1_TASK_INPUT_OVERLAP_GUARD_V1";
     private static final String GUARD_CONDITION =
+            "currentType == 3u &&";
+    private static final String LEGACY_GUARD_CONDITION =
             "currentType == 3u || currentType == 0x0Du";
 
     private static final String[] GUARD_LINES = {
-        "    // PAVO_CRASH1_TASK_INPUT_OVERLAP_GUARD_V1",
+        "    // PAVO_CRASH1_TASK_INPUT_OVERLAP_GUARD_V2",
         "#if defined(__ANDROID__)",
         "    {",
         "        const uint32_t currentItem = static_cast<uint32_t>(ctx->r4);",
         "        const uint32_t currentType = MEM_READ16(ctx, static_cast<int32_t>(currentItem + 4u));",
-        "        if ((currentType == 3u || currentType == 0x0Du) &&",
+        "        if (currentType == 3u &&",
         "            currentItem >= 0x8005C554u && currentItem <= 0x8005C898u &&",
         "            ((currentItem - 0x8005C554u) % 44u) == 0u) {",
         "            const uint64_t outputBegin = MEM_READ32(ctx, static_cast<int32_t>(currentItem));",
@@ -70,6 +74,18 @@ public final class Crash1GeneratedCodePatcher {
 
     /** Returns null on success, otherwise a fail-closed explanation. */
     public static String apply(File generatedCpp) {
+        String taskQueuePreflight = Crash1TaskQueueProbePatcher.validate(generatedCpp);
+        if (taskQueuePreflight != null) return taskQueuePreflight;
+        String drawOtagPreflight = Crash1DrawOtagContinuationPatcher.validate(generatedCpp);
+        if (drawOtagPreflight != null) return drawOtagPreflight;
+        String overlapError = applyTaskInputOverlapGuard(generatedCpp);
+        if (overlapError != null) return overlapError;
+        String taskQueueError = Crash1TaskQueueProbePatcher.apply(generatedCpp);
+        if (taskQueueError != null) return taskQueueError;
+        return Crash1DrawOtagContinuationPatcher.apply(generatedCpp);
+    }
+
+    private static String applyTaskInputOverlapGuard(File generatedCpp) {
         if (generatedCpp == null || !generatedCpp.isFile() || generatedCpp.length() == 0) {
             return "generated recompiled_out.cpp is missing or empty";
         }
@@ -82,11 +98,15 @@ public final class Crash1GeneratedCodePatcher {
         }
 
         if (original.markerCount == 1) {
-            return original.functionCount == 1 && original.hasCompleteGuard()
-                    ? null
-                    : "the Crash 1 task-overlap marker exists but its function or guard is incomplete";
+            if (original.functionCount == 1 && original.legacyMarkerCount == 0
+                    && original.hasCompleteGuard()) return null;
+            return "the Crash 1 task-overlap marker exists but its function or guard is incomplete";
         }
-        if (original.markerCount != 0) {
+        if (original.markerCount == 0 && original.legacyMarkerCount == 1
+                && original.functionCount == 1 && original.hasLegacyCompleteGuard()) {
+            return migrateLegacyGuard(generatedCpp);
+        }
+        if (original.markerCount != 0 || original.legacyMarkerCount != 0) {
             return "generated C++ contains duplicate Crash 1 task-overlap markers";
         }
         if (original.hasLegacyGuard) {
@@ -175,6 +195,81 @@ public final class Crash1GeneratedCodePatcher {
         return null;
     }
 
+    private static String migrateLegacyGuard(File generatedCpp) {
+        try {
+            String source = readText(generatedCpp);
+            String migrated = replaceOnce(source, LEGACY_PATCH_MARKER, PATCH_MARKER);
+            if (migrated == null) return "could not version the legacy task-overlap guard";
+            migrated = replaceOnce(migrated,
+                    "if ((currentType == 3u || currentType == 0x0Du) &&",
+                    "if (currentType == 3u &&");
+            if (migrated == null) return "could not narrow the task-overlap guard to output tasks";
+            return writePatchedSourceAtomically(generatedCpp, migrated);
+        } catch (IOException error) {
+            return "could not migrate the legacy task-overlap guard: " + error.getMessage();
+        }
+    }
+
+    private static String writePatchedSourceAtomically(File generatedCpp, String patched) throws IOException {
+        File parent = generatedCpp.getParentFile();
+        if (parent == null) return "generated C++ has no parent directory";
+        File temporary = new File(parent, generatedCpp.getName() + ".pavo-overlap.tmp");
+        File backup = new File(parent, generatedCpp.getName() + ".pavo-overlap.previous");
+        if (temporary.exists() || backup.exists()) {
+            return "a previous Crash 1 source-patch staging file already exists";
+        }
+        writeText(temporary, patched);
+        Scan verified = scan(temporary);
+        if (verified.functionCount != 1 || verified.markerCount != 1
+                || verified.legacyMarkerCount != 0 || !verified.hasCompleteGuard()) {
+            temporary.delete();
+            return "migrated Crash 1 task-overlap guard failed post-write verification";
+        }
+        if (!generatedCpp.renameTo(backup)) {
+            temporary.delete();
+            return "could not preserve the original generated C++ before task-guard migration";
+        }
+        if (!temporary.renameTo(generatedCpp)) {
+            if (!backup.renameTo(generatedCpp)) {
+                return "task-guard migration failed and original source remains in " + backup.getName();
+            }
+            temporary.delete();
+            return "could not commit task-guard migration; original source was restored";
+        }
+        if (!backup.delete()) {
+            generatedCpp.delete();
+            if (!backup.renameTo(generatedCpp)) {
+                return "task-guard backup could not be removed or restored: " + backup.getName();
+            }
+            return "could not remove task-guard source backup; original source was restored";
+        }
+        return null;
+    }
+
+    private static String readText(File file) throws IOException {
+        StringBuilder result = new StringBuilder((int) Math.min(file.length(), 8L * 1024L * 1024L));
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) result.append(line).append('\n');
+        }
+        return result.toString();
+    }
+
+    private static void writeText(File file, String text) throws IOException {
+        try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+                new FileOutputStream(file), StandardCharsets.UTF_8))) {
+            writer.write(text);
+        }
+    }
+
+    private static String replaceOnce(String source, String target, String replacement) {
+        int offset = source.indexOf(target);
+        if (offset < 0 || source.indexOf(target, offset + target.length()) >= 0) return null;
+        return source.substring(0, offset) + replacement
+                + source.substring(offset + target.length());
+    }
+
     private static Scan scan(File file) throws IOException {
         Scan result = new Scan();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
@@ -184,7 +279,9 @@ public final class Crash1GeneratedCodePatcher {
                 String trimmed = line.trim();
                 if (trimmed.equals(FUNCTION_SIGNATURE)) result.functionCount++;
                 if (trimmed.equals(PATCH_MARKER)) result.markerCount++;
+                if (trimmed.equals(LEGACY_PATCH_MARKER)) result.legacyMarkerCount++;
                 if (line.contains(GUARD_CONDITION)) result.hasGuardCondition = true;
+                if (line.contains(LEGACY_GUARD_CONDITION)) result.hasLegacyGuardCondition = true;
                 if (line.contains("CrashTaskInputOverlapDefer") || line.contains("CrashTaskBufferDefer"))
                     result.hasLegacyGuard = true;
                 if (trimmed.equals("#include <cstdint>")) result.hasCstdint = true;
@@ -206,7 +303,9 @@ public final class Crash1GeneratedCodePatcher {
     private static final class Scan {
         int functionCount;
         int markerCount;
+        int legacyMarkerCount;
         boolean hasGuardCondition;
+        boolean hasLegacyGuardCondition;
         boolean hasLegacyGuard;
         boolean hasCstdint;
         boolean hasFmt;
@@ -219,6 +318,11 @@ public final class Crash1GeneratedCodePatcher {
 
         boolean hasCompleteGuard() {
             return hasGuardCondition && hasCandidateSource && hasCompressedLengthCheck
+                    && hasOutputRange && hasOverlapCheck && hasOverlapLog;
+        }
+
+        boolean hasLegacyCompleteGuard() {
+            return hasLegacyGuardCondition && hasCandidateSource && hasCompressedLengthCheck
                     && hasOutputRange && hasOverlapCheck && hasOverlapLog;
         }
     }
