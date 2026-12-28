@@ -682,12 +682,16 @@ require(
         'replay_runtime_anchor = "pub(crate) struct Runtime {"',
         'egl_source = egl_source.replace(replay_runtime_anchor, replay_helper_source + "\\n" + replay_runtime_anchor, 1)',
         "fn replay_cached_resources<T: ReplayTarget>(",
+        "assets: Option<&CachedAssets>",
+        "title_panorama: Option<(u32, &[u8])>",
         "for (&layer, pixels) in &assets.animated_layers",
         "for (&key, section) in sections",
         "for (&key, lod) in active_lods",
         "for (&key, (lod, _)) in retiring_lods",
         "target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;",
         "target.remove_lod(key)?;",
+        "if let Some((size, rgba)) = title_panorama",
+        "target.upload_title_panorama(size, rgba)?;",
     ),
 )
 for method in ("initialize", "suspend", "resume", "begin_frame", "upload_horizon_section", "upload_section", "upload_lod_mesh", "upload_lod", "remove_lod", "clear_lods", "remove_column", "clear_sections", "draw_sections", "draw_hud", "present", "update_lightmap", "update_atlas_layer"):

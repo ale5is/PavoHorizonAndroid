@@ -43,7 +43,8 @@ require("runtime", [
     "self.visible_section_keys.retain(|key| key[0] != x || key[2] != z);",
     "occlusion.set((key[0], key[1], key[2]), horizon_client_render::mesher::ALL_VISIBLE);",
     "self.renderer.set_section_lod_retiring(key, true)?;",
-    "self.renderer.set_lod_cutout(&cutout)?;",
+    "candidate.set_lod_cutout(&cutout)?;",
+    "candidate.set_section_lod_retiring(*key, true)?;",
 ], "Runtime cutout/retirement state")
 remove_column_start = text["runtime"].find("    pub(crate) fn remove_column(")
 clear_sections_start = text["runtime"].find("    pub(crate) fn clear_sections(", remove_column_start)

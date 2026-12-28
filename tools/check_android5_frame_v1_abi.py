@@ -633,13 +633,22 @@ def main() -> None:
     if "fields: [NativeFrameFieldViewV1; 71]" not in native_build or "std::array::from_fn(|_| NativeFrameFieldViewV1 {" not in native_build:
         raise SystemExit("Native Frame v1 field-view table must own non-Copy entries tied to FrameArena")
     native_renderer_cpp = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
+    entity_pass_policy = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h").read_text(encoding="utf-8")
     for marker in (
-        "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
-        "glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);",
+        "const EntityGlState entity_gl_state = entity_gl_state_for(entity_policy, has_energy_swirl);",
+        "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
+        "glDepthMask(entity_gl_state.depth_write);",
         "glEnable(GL_BLEND);",
     ):
         if marker not in native_renderer_cpp:
             raise SystemExit(f"Native see-through depth/blend semantics changed: {marker}")
+    for marker in (
+        "state.depth_function = (policy.see_through || policy.celestial)",
+        "state.depth_write = !policy.additive && !policy.see_through && !policy.entity_shadow &&",
+        "!policy.translucent_item && !policy.celestial && !policy.crumbling && !has_energy_swirl;",
+    ):
+        if marker not in entity_pass_policy:
+            raise SystemExit(f"Native entity pass policy lost Frame v1 depth semantics: {marker}")
     translucent_at = native_renderer_cpp.find("const char* kTranslucentFragmentShader")
     translucent_end = native_renderer_cpp.find(')GLSL";', translucent_at)
     if translucent_at < 0 or translucent_end < 0:
@@ -1171,10 +1180,8 @@ def main() -> None:
     for marker in (
         "kFrameEntityScratchVertices = 16380u",
         "frame_entity_scratch{}",
-        "kDefaultOverlays[]",
-        "const auto& quad_context = (pass_id == PAVO_FRAME_ENTITY_PASS_DEFAULT &&\n                                    (overlay == 9u || overlay == 10u))\n            ? no_dynamic_lights : context;",
-        "case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:\n            overlay_filter = kEnergySwirlOverlay;\n            overlay_filter_count = std::size(kEnergySwirlOverlay);\n            use_dynamic_lights = false;",
-        "case PAVO_FRAME_ENTITY_PASS_HAND:\n            entity_field_id = 54u;\n            use_dynamic_lights = true;",
+        "pavo::entity_pass_policy(pass_id, &pass_policy)",
+        "pavo::entity_quad_uses_dynamic_lights(pass_policy, overlay)",
         "decode_frame_entity_quad_v1(",
         "handle->renderer.draw_entity_batch(",
         "handle->renderer.prepare_crumbling_atlas(",
@@ -1189,6 +1196,17 @@ def main() -> None:
     ):
         if marker not in native_bridge_cpp:
             raise SystemExit("GLES2 native bounded Frame v1 draw path is missing " + marker)
+    for marker in (
+        "kEntityDefaultOverlays[]",
+        "case 6u:",
+        "policy.overlay_filter = EntityOverlayFilter::EnergySwirl;",
+        "case 12u:",
+        "policy.field_id = 54u;",
+        "inline bool entity_quad_uses_dynamic_lights(",
+        "inline EntityGlState entity_gl_state_for(",
+    ):
+        if marker not in entity_pass_policy:
+            raise SystemExit("Shared Frame v1 entity pass policy is missing " + marker)
     for marker in (
         "FrameSubmitPrefixStageV1::CacheIdentity",
         "FrameSubmitPrefixStageV1::Celestial",

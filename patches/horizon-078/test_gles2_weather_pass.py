@@ -151,11 +151,11 @@ def run(repo_root: Path, upstream_root: Path) -> None:
              "cloud_vbo.draw_if_ready(context_generation, || {",
              "renderer.draw_clouds(", "Frame barrier cloud draw requires current-generation VBO"),
             ("upstream/crates/horizon-client/src/android/gles2_egl.rs",
-             "self.cloud_vbo.abandon_context();\n        if let Some(assets)",
-             "if let Some(assets)", "cloud VBO context-loss invalidation"),
+             "self.cloud_vbo.abandon_context();\n        }\n        // Build and replay into a private candidate.",
+             "// cloud VBO context invalidation removed\n        }\n        // Build and replay into a private candidate.", "cloud VBO context-loss invalidation"),
             ("upstream/crates/horizon-client/src/android/gles2_egl.rs",
-             "self.cloud_vbo.abandon_context();\n        }\n        if self.initialized",
-             "}\n        if self.initialized", "resume cloud VBO invalidation"),
+             "self.cloud_vbo.abandon_context();\n        }\n        if !context_changed && (self.initialized || self.cached_assets.is_none())",
+             "// cloud VBO resume invalidation removed\n        }\n        if !context_changed && (self.initialized || self.cached_assets.is_none())", "resume cloud VBO invalidation"),
         )
         for case in cases:
             mutate_and_expect_failure(fixture_repo, fixture_upstream, *case)

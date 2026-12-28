@@ -202,6 +202,10 @@
         "surface/context generation state machine",
         "context-loss recovery"
       ],
+      "progress": [
+        "Context recovery now uses one replay_cached_resources helper to build an unpublished candidate Backend, restoring atlas/lightmap, forcefield, animation layers, cached sections, active LODs and retiring LOD upload/removal in order. Runtime.renderer and context_generation are committed only after the full replay succeeds; failures drop the candidate, retain the immutable CPU caches and retry on the next frame, including same-generation retries.",
+        "pavo_gles2_abandon releases the derived packed CPU atlas after abandoning all GL owners, avoiding a second full atlas copy during candidate replay. Host failure injection covers every replay stage and verifies cache pointer/refcount/key/capacity preservation plus upload-before-remove ordering. EGL lifecycle, atlas-memory and animation checkers pass locally; fresh CI and live context-loss acceptance remain pending."
+      ],
       "acceptance": "Initial attach, resize, suspend, surface-only resume, EGL_CONTEXT_LOST, window replacement, shutdown and failed transitions are idempotent and generation-checked; no stale GL name deletion."
     },
     {
@@ -238,7 +242,7 @@
       ],
       "acceptance": "Touch cancellation/multitouch, gamepad/remote reconnect, keyboard/IME and focus loss reach gameplay; the generated OpenSL ES backend is connected to Audio and CPAL is target-gated off Android; ARMv7/API-22 compile/link and physical playback tests must still pass.",
       "progress": [
-        "Android touch cleanup now drains latched Shift/Ctrl modifiers together with pointer-owned keys and routes modifier releases through Game::mapped_key, preserving ToggleKeyMappings release semantics after cancellation/focus loss/backgrounding. The patcher has idempotence, missing-anchor and behavioral drain tests; physical multi-finger and Philips focus/IME acceptance remains open.",
+        "Android touch cleanup now drains latched Shift/Ctrl modifiers together with pointer-owned keys and routes modifier releases through Game::mapped_key, preserving ToggleKeyMappings release semantics after cancellation/focus loss/backgrounding. WindowEvent::Focused(false) also clears the virtual keypad so held bits/pending taps cannot survive a focus-loss path without Occluded or suspended. Added a regression test for two pointers sharing one key in both release orders. Patcher/source replay, idempotence and fail-closed tests pass; physical multi-finger and Philips focus/IME acceptance remains open.",
         "OpenSL worker and initial queue priming now share one checked stereo PCM16 encoder, and the native callback uses a host-testable zero-filled ring drain helper. CI runs Mixer→PCM16→SPSC ring→callback tests for sample order, clamping, malformed buffers and underrun; actual OpenSL device playback/pause/resume/route-loss acceptance remains open."
       ]
     },

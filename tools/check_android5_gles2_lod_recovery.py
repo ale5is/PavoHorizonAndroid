@@ -7,6 +7,8 @@ if len(sys.argv) != 2:
     raise SystemExit("usage: check_android5_gles2_lod_recovery.py <gles2-native-build.py>")
 
 source = Path(sys.argv[1]).read_text(encoding="utf-8")
+lod_cutout_patcher = Path(__file__).resolve().parents[1] / "patches/horizon-078/gles2-native-lod-cutout.py"
+lod_cutout_source = lod_cutout_patcher.read_text(encoding="utf-8")
 checks = {
     "retired LOD cache stores CPU meshes with a retirement timestamp":
         "retiring_lods: std::collections::HashMap<[i32; 3], (CachedLod, Instant)>" in source,
@@ -16,10 +18,17 @@ checks = {
     "new uploads cancel a previous retirement for the same key":
         "self.retiring_lods.remove(&key);" in source,
     "EGL context recovery restores active and fading LOD meshes":
-        source.count("for (key, (tile, _)) in &self.retiring_lods") >= 2 and
-        source.count("self.renderer.remove_lod(*key)?;") >= 2,
+        "for (&key, lod) in active_lods" in source and
+        "target.upload_active_lod(key, &lod.solid, &lod.translucent)?;" in source and
+        "for (&key, (lod, _)) in retiring_lods" in source and
+        "target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;" in source and
+        "target.remove_lod(key)?;" in source and
+        lod_cutout_source.count("candidate.set_lod_cutout(&cutout)?;") == 1 and
+        lod_cutout_source.count("candidate.set_section_lod_retiring(*key, true)?;") == 1 and
+        lod_cutout_source.count("let old = std::mem::replace(&mut self.renderer, candidate);") == 1,
     "Android window resume restores active LOD meshes":
-        "for (key, tile) in &self.cached_lods" in source,
+        "replay_cached_resources(" in source and "self.cached_lods.as_ref()" not in source and
+        "self.cached_lods," in source,
     "retired CPU meshes expire after the 600 ms fade window":
         "retired_at.elapsed() < Duration::from_millis(600)" in source,
     "clear_lods releases active and retiring CPU caches":

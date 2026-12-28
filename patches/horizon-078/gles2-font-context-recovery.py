@@ -212,55 +212,76 @@ impl Gles2HudFontRecovery {
         "            hud_animation_states: Vec::new(),\n            hud_font_recovery: Default::default(),\n",
         "initialize Runtime font recovery state",
     )
-    source["runtime"] = replace_once(
-        source["runtime"],
-        """        if generation == self.context_generation {
+    runtime = source["runtime"]
+    ensure_anchor = """        if context_changed {
+            self.initialized = false;
+"""
+    ensure_replacement = """        if context_changed {
+            self.hud_font_recovery.invalidate();
+            self.initialized = false;
+"""
+    legacy_ensure_anchor = """        if generation == self.context_generation {
             return Ok(());
         }
         self.renderer.abandon();
-""",
-        """        if generation == self.context_generation {
+"""
+    legacy_ensure_replacement = """        if generation == self.context_generation {
             return Ok(());
         }
         self.hud_font_recovery.invalidate();
         self.renderer.abandon();
-""",
-        "invalidate glyph cache on detected EGL context generation change",
-    )
-    source["runtime"] = replace_once(
-        source["runtime"],
-        """        let context_changed = generation != self.context_generation;
+"""
+    if ensure_replacement not in runtime and legacy_ensure_replacement not in runtime:
+        if runtime.count(ensure_anchor) == 1:
+            runtime = runtime.replace(ensure_anchor, ensure_replacement, 1)
+        elif runtime.count(legacy_ensure_anchor) == 1:
+            runtime = runtime.replace(legacy_ensure_anchor, legacy_ensure_replacement, 1)
+        else:
+            raise SystemExit("EGL context recovery: expected one context-change invalidation anchor")
+
+    resume_anchor = """        if context_changed {
+            // Do not commit context_generation yet. If cached GPU restoration
+"""
+    resume_replacement = """        if context_changed {
+            self.hud_font_recovery.invalidate();
+            // Do not commit context_generation yet. If cached GPU restoration
+"""
+    legacy_resume_anchor = """        let context_changed = generation != self.context_generation;
         if context_changed {
             self.renderer.abandon();
-""",
-        """        let context_changed = generation != self.context_generation;
+"""
+    legacy_resume_replacement = """        let context_changed = generation != self.context_generation;
         if context_changed {
             self.hud_font_recovery.invalidate();
             self.renderer.abandon();
-""",
-        "invalidate glyph cache on Android EGL resume/context replacement",
-    )
-    source["runtime"] = replace_once(
-        source["runtime"],
-        """        self.ensure_context_current()?;
-        self.renderer.invalidate_hud()?;
-        self.hud_animation_states.clear();
-        Ok(())
-    }
+"""
+    if resume_replacement not in runtime and legacy_resume_replacement not in runtime:
+        if runtime.count(resume_anchor) == 1:
+            runtime = runtime.replace(resume_anchor, resume_replacement, 1)
+        elif runtime.count(legacy_resume_anchor) == 1:
+            runtime = runtime.replace(legacy_resume_anchor, legacy_resume_replacement, 1)
+        else:
+            raise SystemExit("EGL resume: expected one context-change invalidation anchor")
 
-    /// Render one launcher's or game's CPU-built HUD page through the native GLES2 path.
-""",
-        """        self.hud_font_recovery.invalidate();
-        self.ensure_context_current()?;
-        self.renderer.invalidate_hud()?;
-        self.hud_animation_states.clear();
-        Ok(())
-    }
-
-    /// Render one launcher's or game's CPU-built HUD page through the native GLES2 path.
-""",
-        "invalidate dynamic glyph cache when the resource-pack HUD atlas is replaced",
-    )
+    invalidate_start = runtime.find("    pub(crate) fn invalidate_hud(")
+    invalidate_end = runtime.find("\n    /// Render one launcher's or game's CPU-built HUD page", invalidate_start)
+    if invalidate_start < 0 or invalidate_end < 0:
+        raise SystemExit("Could not isolate Runtime::invalidate_hud for font cache invalidation")
+    invalidate_method = runtime[invalidate_start:invalidate_end]
+    if "        self.hud_font_recovery.invalidate();\n        self.ensure_context_current()?;\n" not in invalidate_method:
+        invalidate_method = replace_once(
+            invalidate_method,
+            "        self.hud_ready = false;\n        self.ensure_context_current()?;\n",
+            "        self.hud_ready = false;\n        self.hud_font_recovery.invalidate();\n        self.ensure_context_current()?;\n",
+            "invalidate dynamic glyph cache when the resource-pack HUD atlas is replaced",
+        ) if "        self.hud_ready = false;\n        self.ensure_context_current()?;\n" in invalidate_method else replace_once(
+            invalidate_method,
+            "        self.ensure_context_current()?;\n        self.renderer.invalidate_hud()?;\n",
+            "        self.hud_font_recovery.invalidate();\n        self.ensure_context_current()?;\n        self.renderer.invalidate_hud()?;\n",
+            "invalidate dynamic glyph cache when the resource-pack HUD atlas is replaced",
+        )
+    runtime = runtime[:invalidate_start] + invalidate_method + runtime[invalidate_end:]
+    source["runtime"] = runtime
     source["runtime"] = replace_once(
         source["runtime"],
         """        self.renderer.draw_hud(frame, framebuffer_size)?;

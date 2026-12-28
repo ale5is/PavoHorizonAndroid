@@ -798,17 +798,19 @@ if expiry_call not in draw_sections_body:
 elif draw_sections_body.count(expiry_call) != 1:
     raise SystemExit("Runtime::draw_sections must expire fading sections exactly once")
 
-# Restore the active cutout and fading flags whenever EGL recreates its context.
-restore_anchor = "                for (key, (tile, _)) in &self.retiring_lods {\n"
-restore_tail = "                Ok(())\n            })();\n"
-restore_code = "                let cutout: Vec<_> = self.lod_cutout.iter().copied().collect();\n"
-restore_code += "                self.renderer.set_lod_cutout(&cutout)?;\n"
-restore_code += "                for key in self.fading_sections.keys() { self.renderer.set_section_lod_retiring(*key, true)?; }\n"
-for marker in (restore_anchor,):
-    if marker not in sources["runtime"]:
-        raise SystemExit("Could not locate Runtime context-recovery LOD restore loop")
-    # There are two recovery paths; inject before each closure returns.
-    pass
+# Restore cutout/fading state into the unpublished candidate after all cached
+# sections and LOD meshes have replayed, but before publishing the new backend.
+# This keeps LOD state under the same all-or-nothing EGL recovery transaction.
+restore_anchor = "        let old = std::mem::replace(&mut self.renderer, candidate);\n"
+restore_code = "        let cutout: Vec<_> = self.lod_cutout.iter().copied().collect();\n"
+restore_code += "        candidate.set_lod_cutout(&cutout)?;\n"
+restore_code += "        for key in self.fading_sections.keys() { candidate.set_section_lod_retiring(*key, true)?; }\n"
+runtime = sources["runtime"]
+if restore_code not in runtime:
+    if runtime.count(restore_anchor) != 2:
+        raise SystemExit("Expected both candidate-backend EGL recovery commit points")
+    runtime = runtime.replace(restore_anchor, restore_code + restore_anchor, 2)
+sources["runtime"] = runtime
 runtime = sources["runtime"]
 if restore_code not in runtime:
     if runtime.count(restore_tail) < 2:

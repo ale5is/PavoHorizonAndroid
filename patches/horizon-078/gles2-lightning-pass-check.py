@@ -143,8 +143,8 @@ def main() -> None:
             "native entity draw function must remain available for lightning/additive parity checks")
     entity_draw = native_entity[entity_draw_start:entity_draw_end]
     for marker in (
-        "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
-        "glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);",
+        "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
+        "glDepthMask(entity_gl_state.depth_write);",
         "const float celestial_mode = celestial ? 1.0f : (additive ? 2.0f : 0.0f);",
         "if (!valid_lightning || celestial)", "if (u_celestial > 1.5)",
         "gl_FragColor = texel * v_color * vec4(light, 1.0);",
@@ -154,8 +154,10 @@ def main() -> None:
         "gles2_is_vanilla_lightning_batch(vertices, count)",
     ):
         require(marker in entity_draw or marker in native_entity, "native lightning/additive shader/draw no longer matches fs_celestial alpha and depth semantics: " + marker)
-    require("if (additive)" in entity_draw
+    require("switch (entity_gl_state.blend_mode)" in entity_draw
+            and "case EntityBlendMode::Additive:" in entity_draw
             and "glBlendFunc(GL_SRC_ALPHA, GL_ONE);" in entity_draw
+            and "case EntityBlendMode::Alpha:" in entity_draw
             and "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA," in entity_draw
             and "GL_ONE, GL_ONE_MINUS_SRC_ALPHA);" in entity_draw,
             "native additive must use SRC_ALPHA/ONE while ordinary entities match WGPU's separate RGB/alpha factors")

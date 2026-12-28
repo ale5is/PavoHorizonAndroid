@@ -101,6 +101,8 @@ checks = {
     "EGL context recovery replays animated pixels without clearing their cache or tracker": (
         "for (&layer, pixels) in &assets.animated_layers" in replay
         and "target.update_animation(layer, pixels)?;" in replay
+        and replay.find("target.remove_lod(key)?;") < replay.find("if let Some((size, rgba)) = title_panorama")
+        and "target.upload_title_panorama(size, rgba)?;" in replay
         and "replay_cached_resources(" in restore_current
         and "replay_cached_resources(" in restore_resume
         and "sprite_animation_tracker.reset" not in restore_current

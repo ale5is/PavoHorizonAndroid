@@ -130,7 +130,15 @@ rt = rt.replace("self.title_panorama_context_generation == self.context_generati
 rt = rt.replace("self.title_panorama_context_generation = self.context_generation;", "self.title_panorama_context_generation = Some(self.context_generation);")
 rt = rt.replace("self.title_panorama_context_generation = generation;", "self.title_panorama_context_generation = Some(generation);")
 rt = once(rt, "    hud_ready: bool,\n", "    hud_ready: bool,\n    title_panorama: Option<Arc<horizon_client::gfx::panorama::Faces>>,\n    title_panorama_context_generation: Option<u64>,\n", "Runtime panorama recovery fields")
-rt = once(rt, "surface_attached: true, initialized: false, hud_ready: false,\n", "surface_attached: true, initialized: false, hud_ready: false,\n            title_panorama: None, title_panorama_context_generation: None,\n", "Runtime panorama initialization")
+if "title_panorama: None, title_panorama_context_generation: None," not in rt:
+    plain_init = "surface_attached: true, initialized: false, hud_ready: false,\n"
+    lightmap_init = "surface_attached: true, initialized: false, lightmap_valid: false, hud_ready: false,\n"
+    if rt.count(plain_init) == 1:
+        rt = rt.replace(plain_init, plain_init + "            title_panorama: None, title_panorama_context_generation: None,\n", 1)
+    elif rt.count(lightmap_init) == 1:
+        rt = rt.replace(lightmap_init, lightmap_init + "            title_panorama: None, title_panorama_context_generation: None,\n", 1)
+    else:
+        raise SystemExit("Runtime panorama initialization: expected one supported Runtime initializer")
 
 projection_helper = """fn title_panorama_view_proj(width: u32, height: u32, yaw: f32, pitch: f32) -> Result<[f32; 16], String> {
     if width == 0 || height == 0 || !yaw.is_finite() || !pitch.is_finite() {
@@ -187,36 +195,25 @@ panorama_methods = """    /// Retain and upload the exact six-face menu cube on 
 """
 rt = once(rt, "    pub(crate) fn window_generation(&self) -> WindowGeneration {\n", panorama_methods + "    pub(crate) fn window_generation(&self) -> WindowGeneration {\n", "Runtime title panorama methods")
 
-# EGL recovery: replay panorama after a fresh Backend exists and before committing
-# the new context generation. Never keep a stale GL texture name as ready.
-recovery_anchor = """        // Commit the new generation only after every cached GPU resource has
-        // been restored. On failure, the next frame must retry recovery.
-        self.context_generation = generation;
-"""
-recovery_new = """        if let Some(faces) = self.title_panorama.as_ref() {
-            let restored = self.renderer.ensure_title_panorama_initialized()
-                .and_then(|()| self.renderer.set_title_panorama(faces.size, &faces.pixels));
-            if let Err(error) = restored {
-                self.renderer.abandon();
-                self.renderer = super::gles2_native::Backend::new()
-                    .map_err(|reset| format!("{error}; additionally failed to reset GLES2 backend: {reset}"))?;
-                self.initialized = false;
-                self.title_panorama_context_generation = None;
-                return Err(error);
-            }
-            self.title_panorama_context_generation = Some(generation);
-        } else {
-            self.title_panorama_context_generation = None;
-        }
-        // Commit the generation only after every cached GPU resource, including
-        // the title cube map, has been restored in the new context.
-        self.context_generation = generation;
-"""
-if "let restored = self.renderer.ensure_title_panorama_initialized()" in rt:
-    if rt.count("let restored = self.renderer.ensure_title_panorama_initialized()") != 1:
-        raise SystemExit("EGL title panorama recovery: duplicate installed block")
+# Title panorama is one stage in the unpublished candidate replay transaction.
+# The texture and context-generation marker are committed together only after
+# atlas/lightmap, world geometry, LODs and panorama upload all succeed.
+panorama_none = "            &self.retiring_lods,\n            None,\n        )?;"
+panorama_faces = "            &self.retiring_lods,\n            self.title_panorama.as_ref().map(|faces| (faces.size, faces.pixels.as_ref())),\n        )?;"
+if rt.count(panorama_faces) == 2:
+    pass
+elif rt.count(panorama_none) == 2:
+    rt = rt.replace(panorama_none, panorama_faces)
 else:
-    rt = once(rt, recovery_anchor, recovery_new, "EGL title panorama recovery")
+    raise SystemExit("EGL title panorama replay: expected exactly two transactional Runtime call sites")
+generation_marker = "        self.initialized = self.cached_assets.is_some();\n"
+generation_commit = generation_marker + "        self.title_panorama_context_generation = self.title_panorama.as_ref().map(|_| generation);\n"
+if rt.count(generation_commit) == 2:
+    pass
+elif rt.count(generation_marker) == 2:
+    rt = rt.replace(generation_marker, generation_commit)
+else:
+    raise SystemExit("EGL title panorama generation: expected two post-replay commit points")
 
 # Loading title: optional panorama over the black clear, then the loading HUD.
 # Keep the vanilla scroll rotation and fixed 10-degree pitch from loading_frame.

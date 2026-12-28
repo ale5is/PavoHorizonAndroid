@@ -187,6 +187,7 @@ def main() -> int:
         "replay_failure_at_every_stage_preserves_snapshot_and_never_publishes",
         "replay_retry_commits_only_after_all_stages",
         "retiring_lod_is_uploaded_before_removal",
+        "title_panorama_replays_even_before_world_atlas_exists",
     )
     missing = [name for name in required if name not in result.stdout]
     if not counts or not any(count > 0 for count in counts) or missing:

@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PATCHER = (ROOT / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
 CPP = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
+PASS_POLICY = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h").read_text(encoding="utf-8")
 HEADER = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_energy_swirl_contract.h").read_text(encoding="utf-8")
 BRIDGE_H = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.h").read_text(encoding="utf-8")
 BRIDGE_CPP = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
@@ -78,12 +79,22 @@ require(CPP, (
     "fragment_highp_available_ || (atlas_width <= 512 && atlas_height <= 512)",
     "has_energy_swirl ? energy_swirl_program_ : translucent_program_",
     "glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE)",
-    "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
-    "!has_energy_swirl);",
+    "const EntityGlState entity_gl_state = entity_gl_state_for(entity_policy, has_energy_swirl);",
+    "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
+    "glDepthMask(entity_gl_state.depth_write);",
     "current.material_flags != 34",
     "current.emission != 0",
     "pavo::gles2_energy_swirl::valid_sprite_rect(",
 ), "GLES2 shader, precision gate, validation and additive/no-depth-write state")
+require(PASS_POLICY, (
+    "case 6u:",
+    "policy.overlay_filter = EntityOverlayFilter::EnergySwirl;",
+    "case 9u:",
+    "policy.field_id = 49u;",
+    "state.depth_write = !policy.additive && !policy.see_through && !policy.entity_shadow &&",
+    "!policy.translucent_item && !policy.celestial && !policy.crumbling && !has_energy_swirl;",
+    "if (has_energy_swirl) state.blend_mode = EntityBlendMode::EnergySwirl;",
+), "shared Frame v1 entity policy preserves EnergySwirl additive/no-depth-write state")
 if "v_glint_uv = a_material;" in CPP:
     raise SystemExit("FAIL: EnergySwirlLayer must read its packed atlas origin from direct-UV attribute 7, not material attribute 6")
 
@@ -100,8 +111,7 @@ require(FRAME_HEADER, (
 require(BRIDGE_CPP, (
     "const bool energy_supported = atlas_ready &&",
     "handle->renderer.supports_energy_swirl(atlas_width, atlas_height)",
-    "case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:",
-    "case PAVO_FRAME_ENTITY_PASS_ADDITIVE:",
+    "pavo::entity_pass_policy(pass_id, &pass_policy)",
 ), "native pre-clear EnergySwirl highp/atlas capability gate")
 require(PREFIX_HEADER, (
     "Lightning = 12u,", "EnergySwirl = 13u,", "Additive = 14u,",

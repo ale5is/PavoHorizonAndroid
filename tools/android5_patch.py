@@ -25,6 +25,18 @@ def replace_once_or_already(path: Path, old: str, new: str, label: str) -> None:
         raise SystemExit(f"{label}: target setting appears more than once")
     replace_once(path, old, new, label)
 
+
+def remove_if_present(path: Path, block: str, marker: str, label: str) -> None:
+    """Remove an API newer than 22 when present; accept upstream that already omits it."""
+    source = path.read_text(encoding="utf-8")
+    count = source.count(block)
+    if count == 1:
+        path.write_text(source.replace(block, "", 1), encoding="utf-8")
+    elif count == 0 and marker not in source:
+        return
+    else:
+        raise SystemExit(f"{label}: expected one removable method or an already-compatible source, found {count}")
+
 provider = root / "packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java"
 old_provider = """    @Override public DocumentsContract.Path findDocumentPath(String parent, String child)
             throws FileNotFoundException {
@@ -36,7 +48,10 @@ old_provider = """    @Override public DocumentsContract.Path findDocumentPath(S
         } catch (JSONException error) { throw new FileNotFoundException("Invalid document path"); }
     }
 """
-replace_once(provider, old_provider, "", "Remove API-26 DocumentsProvider.findDocumentPath")
+remove_if_present(
+    provider, old_provider, "findDocumentPath(",
+    "Remove API-26 DocumentsProvider.findDocumentPath",
+)
 
 build = root / "tools/android_build.py"
 replace_once(

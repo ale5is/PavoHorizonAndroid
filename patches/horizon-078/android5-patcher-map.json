@@ -526,7 +526,7 @@
         "gles2-sky-background.py",
         "renderer-loading-android-gles2-only.py"
       ],
-      "reason": "Uploads the exact Android-reduced six-face vanilla title cube to the EGL owner thread, retains shared CPU faces across context loss, restores the GL cube map per EGL generation, and draws the 85-degree panorama before the Loading HUD and Frame.title world/HUD passes using the vanilla scrolling yaw and pitch. The Loading-to-Game runtime handoff remains separately deferred until the complete Frame graph and consumer inventory are validated."
+      "reason": "Uploads the exact Android-reduced six-face vanilla title cube to the EGL owner thread, retains shared CPU faces across context loss, and replays the cube map as the final stage of the same unpublished candidate Backend transaction as atlas/lightmap, world sections and LODs. The panorama generation marker commits only after the complete replay succeeds, and the title can recover before a world atlas exists. Draws the 85-degree panorama before the Loading HUD and Frame.title world/HUD passes using the vanilla scrolling yaw and pitch. The Loading-to-Game runtime handoff remains separately deferred until the complete Frame graph and consumer inventory are validated."
     },
     {
       "file": "test_gles2_sky_background.py",

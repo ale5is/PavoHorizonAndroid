@@ -138,6 +138,7 @@ require(cmake, "gles2-line-renderer.cpp", "prototype CMake source list")
 # the scissor, depth write mask and clear value before the entity draw.
 terrain_h = read(CPP / "gles2_terrain_renderer.h")
 terrain_cpp = read(CPP / "gles2_terrain_renderer.cpp")
+entity_pass_policy = read(CPP / "gles2_frame_entity_pass_policy.h")
 for expression, label in (
     ("bool clear_depth_for_hand();", "first-person depth-clear API"),
 ):
@@ -164,11 +165,17 @@ for expression, label in (
     ("vec3 added = celestial_color.rgb * celestial_color.a;", "premultiplied celestial addition"),
     ("float mark = 1.0 - 0.7 * (4.0 - effective_tier) / 4.0;", "celestial HDR tier mark"),
     ("glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);", "celestial additive RGB and destination-alpha blend"),
-    ("glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);", "celestial always-pass depth test"),
-    ("!translucent_item && !celestial", "celestial depth-write disable"),
+    ("glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);", "shared entity/celestial depth-function application"),
+    ("glDepthMask(entity_gl_state.depth_write);", "shared entity/celestial depth-write application"),
     ("celestial_mode, false, nullptr, 1.0f,", "celestial uniform propagation and default section visibility"),
 ):
     require(terrain_h + terrain_cpp, expression, label)
+for expression, label in (
+    ("state.depth_function = (policy.see_through || policy.celestial)", "celestial and see-through always-pass depth policy"),
+    ("!policy.translucent_item && !policy.celestial", "celestial depth-write disable policy"),
+    ("EntityDepthFunction::Always : EntityDepthFunction::Gequal", "reversed-Z celestial/see-through comparison policy"),
+):
+    require(entity_pass_policy, expression, label)
 require(bridge_h, "pavo_gles2_draw_celestial_batch", "celestial C ABI declaration")
 require(bridge_cpp, 'extern "C" int pavo_gles2_draw_celestial_batch', "celestial C ABI implementation")
 require(terrain_cpp, "std::fabs(overlay - 2.0f) > 0.001f", "celestial batches require the vanilla unlit overlay")

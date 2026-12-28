@@ -23,18 +23,21 @@ entity_draw_end = shader.find("bool Gles2TerrainRenderer::clear_depth_for_hand()
 if min(entity_draw_start, entity_draw_end) < 0:
     raise SystemExit("Generated production GLES2 shader is missing the entity material draw path")
 entity_draw = shader[entity_draw_start:entity_draw_end]
-if not re.search(
-    r"if\s*\(additive\)\s*\{.*?glBlendFunc\(GL_SRC_ALPHA, GL_ONE\);.*?\}\s*else\s*\{.*?"
-    r"glBlendFuncSeparate\(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,\s*GL_ONE, GL_ONE_MINUS_SRC_ALPHA\);",
-    entity_draw,
-    re.S,
+for marker in (
+    "switch (entity_gl_state.blend_mode)",
+    "case EntityBlendMode::Additive:",
+    "glBlendFunc(GL_SRC_ALPHA, GL_ONE);",
+    "case EntityBlendMode::Alpha:",
+    "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,\n                                    GL_ONE, GL_ONE_MINUS_SRC_ALPHA);",
 ):
-    raise SystemExit("Generated production GLES2 entity shader must preserve additive blending and WGPU alpha-component blending")
+    if marker not in entity_draw:
+        raise SystemExit("Generated production GLES2 entity shader must preserve additive and WGPU alpha-component blending: " + marker)
 vanilla = (root / "crates/horizon-client-render/src/overlay.rs").read_text(encoding="utf-8")
 native_build = (repo / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
 native_frame_header = (repo / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
 native_prefix_header = (repo / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
 native_bridge = (repo / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
+native_pass_policy = (repo / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h").read_text(encoding="utf-8")
 beacon = (root / "crates/horizon-client-render/src/block_entity_render.rs").read_text(encoding="utf-8")
 entity_wgsl = (root / "crates/horizon-client-render/src/entity.wgsl").read_text(encoding="utf-8")
 gfx = (root / "crates/horizon-client-render/src/gfx.rs").read_text(encoding="utf-8")
@@ -52,6 +55,17 @@ if runtime.find(metadata_guard) < 0 or runtime.find(metadata_guard) > runtime.fi
 if ("Additive = 9" not in native_build or "draw_pass(9u)" not in native_prefix_header
         or "pavo_gles2_draw_frame_entity_pass_v1(" not in native_bridge):
     raise SystemExit("Native Frame prefix must submit Frame.additive through pass 9's GLES2 additive material renderer")
+for marker in (
+    "case 0u:",
+    "policy.overlay_filter = EntityOverlayFilter::Default;",
+    "case 6u:",
+    "policy.overlay_filter = EntityOverlayFilter::EnergySwirl;",
+    "case 9u:",
+    "policy.field_id = 49u;",
+    "entity_overlay_allowed(const EntityPassPolicy& policy",
+):
+    if marker not in native_pass_policy:
+        raise SystemExit("Shared native Frame v1 entity overlay/material policy is missing " + marker)
 if "frame_entity_hand_overlay_supported" not in native_frame_header or "overlay == 0u || overlay == 1u || overlay == 7u || overlay == 8u" not in native_frame_header:
     raise SystemExit("Native GLES2 hand pass must admit the exact vanilla hand overlay set")
 if "overlay != 1 && overlay != 5" in runtime or "&[0, 7, 8, 9, 10, 36]" in runtime:

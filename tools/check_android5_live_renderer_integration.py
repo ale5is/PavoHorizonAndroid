@@ -71,6 +71,7 @@ native_frame_header = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/hori
 native_prefix_header = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h")
 native_line_cpp = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2-line-renderer.cpp")
 native_terrain_cpp = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp")
+entity_pass_policy_cpp = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h")
 resume_start = native_build_lifecycle.find("pub(crate) fn resume(")
 resume_end = native_build_lifecycle.find("pub(crate) fn is_initialized(", resume_start)
 if resume_start < 0 or resume_end < 0:
@@ -183,7 +184,9 @@ else:
         blockers.append("GLES2 resume does not compare the new EGL context generation")
     if "if context_changed {" not in resume_code or "self.renderer.abandon();" not in resume_code:
         blockers.append("Changed EGL context must abandon old GL names before replacing the native renderer")
-    if resume_code.find("self.renderer.abandon();") > resume_code.find("self.renderer = super::gles2_native::Backend::new()?;"):
+    abandon_position = resume_code.find("self.renderer.abandon();")
+    candidate_position = resume_code.find("let mut candidate = super::gles2_native::Backend::new()?;")
+    if abandon_position < 0 or candidate_position < 0 or abandon_position > candidate_position:
         blockers.append("GLES2 backend replacement occurs before old-context GL names are abandoned")
 if "if (error == EGL_CONTEXT_LOST)" not in egl_owner_cpp or "invalidate_lost_context(owner)" not in egl_owner_cpp:
     blockers.append("EGL owner does not explicitly invalidate a context reported lost during suspend")
@@ -210,12 +213,13 @@ if ("const MAX_DEBUG_LINE_RECORDS: usize = 16_384;" not in native_build_lifecycl
     "count > MAX_DEBUG_LINE_RECORDS" not in native_build_lifecycle):
     blockers.append("Frame debug-line records must be bounded before framebuffer clear")
 if ("clip.z = 2.0 * clip.z - clip.w;" not in native_terrain_cpp or
-    "glDepthFunc(GL_GEQUAL);" not in native_terrain_cpp or
-    "glPolygonOffset(1.0f, 10.0f);" not in native_terrain_cpp or
-    "glPolygonOffset(0.015f, 128.0f);" not in native_terrain_cpp):
+    "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);" not in native_terrain_cpp or
+    "glPolygonOffset(entity_gl_state.polygon_factor, entity_gl_state.polygon_units);" not in native_terrain_cpp or
+    "state.polygon_factor = policy.entity_shadow ? 0.015f : 1.0f;" not in entity_pass_policy_cpp or
+    "state.polygon_units = policy.entity_shadow ? 128.0f : 10.0f;" not in entity_pass_policy_cpp):
     blockers.append("Terrain/entity renderer must share reversed-Z clip remap, GEQUAL and positive polygon bias")
-    if "release()" in abandon_code or "delete handle" in abandon_code:
-        blockers.append("Context-abandon bridge must retain the opaque handle without GL deletion")
+if "release()" in abandon_code or "delete handle" in abandon_code:
+    blockers.append("Context-abandon bridge must retain the opaque handle without GL deletion")
 if "impl Drop for Backend" not in native_build_lifecycle or "pavo_gles2_destroy(self.handle.as_ptr())" not in native_build_lifecycle:
     blockers.append("Rust native backend Drop must free the retained opaque handle after abandon")
 runtime_struct_start = native_build_lifecycle.find("pub(crate) struct Runtime {")
@@ -508,11 +512,8 @@ for marker in (
     "pavo_gles2_prepare_frame_crumbling_atlas_v1(",
     "kFrameEntityScratchVertices = 16380u",
     "frame_entity_scratch{}",
-    "kDefaultOverlays[]",
-    "0u, 1u, 5u, 6u, 7u, 8u, 9u, 10u,",
-    "const auto& quad_context = (pass_id == PAVO_FRAME_ENTITY_PASS_DEFAULT &&\n                                    (overlay == 9u || overlay == 10u))\n            ? no_dynamic_lights : context;",
-    "case PAVO_FRAME_ENTITY_PASS_HAND:\n            entity_field_id = 54u;\n            use_dynamic_lights = true;",
-    "case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:\n            overlay_filter = kEnergySwirlOverlay;\n            overlay_filter_count = std::size(kEnergySwirlOverlay);\n            use_dynamic_lights = false;",
+    "pavo::entity_pass_policy(pass_id, &pass_policy)",
+    "pavo::entity_quad_uses_dynamic_lights(pass_policy, overlay)",
     "decode_frame_entity_quad_v1(",
     "handle->renderer.draw_entity_batch(",
     "handle->renderer.prepare_crumbling_atlas(",
@@ -627,6 +628,10 @@ else:
     runtime_frame_start = egl.find("pub(crate) fn render_terrain_and_hud(")
     runtime_frame_end = egl.find("pub(crate) fn update_lightmap(", runtime_frame_start)
     runtime_frame = egl[runtime_frame_start:runtime_frame_end] if runtime_frame_start >= 0 and runtime_frame_end > runtime_frame_start else ""
+    if ("let title_view_proj = if frame.title" not in runtime_frame
+            or "self.ensure_title_panorama_current()?;" not in runtime_frame
+            or "title_panorama_view_proj(drawable_size[0], drawable_size[1], frame.yaw, frame.pitch)?" not in runtime_frame):
+        blockers.append("GLES2 must validate and restore the native Frame.title panorama before the framebuffer clear")
     ordered_calls = (
         "let packet = horizon_client_render::gles2_frame_v1::encode_frame(",
         "self.renderer.validate_frame_v1(packet.descriptor(), generation)?;",
@@ -868,9 +873,11 @@ else:
     if '"gles2_hud_runs.h"' not in native_build or "Could not uniquely add the HUD run header to the Cargo rerun list" not in native_build:
         blockers.append("Android native build must copy and rerun-track the HUD draw-run coverage header")
     if ("pavo_gles2_submit_frame_prefix_v1(" not in supported_frame
-            or "kDefaultOverlays[]" not in native_bridge_cpp
-            or "0u, 1u, 5u, 6u, 7u, 8u, 9u, 10u," not in native_bridge_cpp
-            or "no_dynamic_lights : context" not in native_bridge_cpp):
+            or "kEntityDefaultOverlays[]" not in entity_pass_policy_cpp
+            or "0u, 1u, 5u, 6u, 7u, 8u, 9u, 10u," not in entity_pass_policy_cpp
+            or "entity_quad_uses_dynamic_lights" not in entity_pass_policy_cpp
+            or "pavo::entity_pass_policy(pass_id, &pass_policy)" not in native_bridge_cpp
+            or "? context : no_dynamic_lights" not in native_bridge_cpp):
         blockers.append("Native default batch must preserve End Portal ordering while suppressing dynamic light per portal quad")
     if "copy_entity_vertices_filtered_into(&source, &[], &mut output, &[0, 7, 8, 9, 10, 36, 6]).unwrap();" not in native_build:
         blockers.append("Entity converter regression fixture must cover default armour-glint and Beacon overlays 36/6")
@@ -918,7 +925,6 @@ else:
     # This tuple is checked against the render-transaction slice only; regression-test
     # function names are validated against native_build in the dedicated test-marker loop below.
     for marker in (
-        "let unsupported = if frame.title",
         "else if frame.hud.blur_at != 0",
         'Some("HUD background blur boundary")',
         "else if frame_hud.has_custom_text_shader",
@@ -929,7 +935,6 @@ else:
         "let frame_title = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(20)?, 20)?;",
         "frame_title, frame_camera[1], max_vertical_section_distance,",
         "let chunk_fade_ms = (f64::from(frame_chunk_fade) * 1000.0).floor().max(0.0) as u64;",
-        "Some(\"title panorama frames\")",
         "Some(\"an End sky sprite without the End sky flag\")",
         "let frame_end_portal_sprites = super::gles2_native::decode_frame_v1_atlas_rects::<8>(native_frame_fields.field(61)?, 61)?;",
         "let frame_shader_game_time = super::gles2_native::decode_frame_v1_f32(native_frame_fields.field(60)?, 60)?;",
@@ -1128,6 +1133,7 @@ else:
             blockers.append("GLES2 entity frame adapter is missing " + marker)
     terrain_renderer_cpp = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp")
     terrain_renderer_h = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.h")
+    entity_pass_policy_header = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h")
     if terrain_renderer_cpp.count("uniform float u_nether_lighting;") < 2:
         blockers.append("Both GLES2 fragment programs must declare the Nether lighting uniform")
     if terrain_renderer_cpp.count("float emission = clamp(v_material.x * 119.0, 0.0, 1.0) *") < 2:
@@ -1418,7 +1424,8 @@ else:
     else:
         entity_draw = terrain_renderer_cpp[entity_draw_start:entity_draw_end]
         for marker in (
-            "glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);",
+            "const EntityGlState entity_gl_state = entity_gl_state_for(entity_policy, has_energy_swirl);",
+            "glDepthMask(entity_gl_state.depth_write);",
             "draw_buffer_range(entity_program, entity_uniforms, entity_vbo_, 0,",
             "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,\n                                    GL_ONE, GL_ONE_MINUS_SRC_ALPHA);",
             "bool additive, bool see_through, bool polygon_offset, bool water_mask,\n    bool entity_shadow, bool translucent_item, bool nether_lighting, bool celestial,\n    bool crumbling, bool translucent_crumbling, const float crumbling_sprite_size[2]",
@@ -1433,23 +1440,32 @@ else:
             "(polygon_offset && (water_mask || entity_shadow || translucent_item))",
             "(water_mask && (entity_shadow || translucent_item))",
             "(entity_shadow && translucent_item)",
-            "glColorMask(!water_mask, !water_mask, !water_mask, !water_mask);",
-            "if (water_mask)",
+            "glColorMask(entity_gl_state.color_write, entity_gl_state.color_write,\n                    entity_gl_state.color_write, entity_gl_state.color_write);",
+            "case EntityBlendMode::Disabled:",
             "glDisable(GL_BLEND);",
             "const GLuint entity_program = water_mask ? water_mask_program_ :",
             "(entity_shadow ? entity_shadow_program_ :\n             (has_energy_swirl ? energy_swirl_program_ : translucent_program_));",
-            "if (see_through || polygon_offset || entity_shadow || crumbling)",
-            "if (polygon_offset || entity_shadow || crumbling)",
-            "if (entity_shadow) glPolygonOffset(0.015f, 128.0f);",
-            "glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);",
-            "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
+            "if (entity_gl_state.cull_back)",
+            "if (entity_gl_state.polygon_offset)",
+            "glPolygonOffset(entity_gl_state.polygon_factor, entity_gl_state.polygon_units);",
+            "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
+            "switch (entity_gl_state.blend_mode)",
             "glEnable(GL_CULL_FACE);",
             "glCullFace(GL_BACK);",
             "glEnable(GL_POLYGON_OFFSET_FILL);",
-            "glPolygonOffset(1.0f, 10.0f);",
         ):
             if marker not in entity_draw:
                 blockers.append("GLES2 entity-stage limitation audit changed; reclassify before enabling Game handoff: " + marker)
+        for marker in (
+            "state.depth_function = (policy.see_through || policy.celestial)",
+            "state.depth_write = !policy.additive && !policy.see_through && !policy.entity_shadow &&",
+            "!policy.translucent_item && !policy.celestial && !policy.crumbling && !has_energy_swirl;",
+            "state.cull_back = policy.see_through || policy.polygon_offset || policy.entity_shadow || policy.crumbling;",
+            "state.polygon_offset = policy.polygon_offset || policy.entity_shadow || policy.crumbling;",
+            "if (has_energy_swirl) state.blend_mode = EntityBlendMode::EnergySwirl;",
+        ):
+            if marker not in entity_pass_policy_header:
+                blockers.append("Shared Frame v1 entity policy changed without updating the GL-state audit: " + marker)
     for marker in (
         "void Gles2TerrainRenderer::draw_sections(",
         "float max_section_distance, std::uint64_t chunk_fade_ms,",
@@ -1627,8 +1643,8 @@ if "fn queue_lods(" not in cutout_checker or "set_native_cutout_columns(" not in
 for marker in (
     "fn supports_cutout_columns(&self) -> bool { true }",
     "self.pending_lod_cutout = Some(Some(columns.into_iter().collect()));",
-    "self.renderer.set_lod_cutout(&cutout)?;",
-    "self.renderer.set_section_lod_retiring(key, true)?;",
+    "candidate.set_lod_cutout(&cutout)?;",
+    "candidate.set_section_lod_retiring(*key, true)?;",
     "Duration::from_millis(600)",
     "self.lod_cutout.contains(&(x, z))",
     "self.lod_retiring_sections.extend(keys);",
@@ -2492,9 +2508,13 @@ else:
         if marker not in lod_budget:
             blockers.append("GLES2 LOD recovery-cache budget is missing " + marker)
 for marker in (
-    "for (key, section) in &self.cached_sections",
-    "for (key, tile) in &self.cached_lods",
-    "for (key, (tile, _)) in &self.retiring_lods",
+    "for (&key, section) in sections",
+    "target.upload_section(key, &section.solid, &section.translucent, &section.ranges)?;",
+    "for (&key, lod) in active_lods",
+    "target.upload_active_lod(key, &lod.solid, &lod.translucent)?;",
+    "for (&key, (lod, _)) in retiring_lods",
+    "target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;",
+    "target.remove_lod(key)?;",
 ):
     if marker not in egl:
         blockers.append("EGL context recovery omits cached terrain state: " + marker)

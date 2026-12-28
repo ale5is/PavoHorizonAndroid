@@ -99,10 +99,18 @@ def title_panorama_blockers(root: Path) -> list[str]:
             blockers.append("Runtime is missing the exact vanilla panorama/resource contract: " + marker)
 
     recovery = _method(runtime, "fn ensure_context_current(", "pub(crate) fn initialize(")
-    if (not recovery or recovery.find("set_title_panorama") < 0
-            or "self.title_panorama_context_generation = Some(generation);" not in recovery
-            or recovery.find("set_title_panorama") > recovery.find("self.context_generation = generation")):
-        blockers.append("EGL context recovery must re-upload retained panorama faces before committing the new generation")
+    panorama_replay = "self.title_panorama.as_ref().map(|faces| (faces.size, faces.pixels.as_ref()))"
+    panorama_commit = "self.title_panorama_context_generation = self.title_panorama.as_ref().map(|_| generation);"
+    if (not recovery or recovery.find("replay_cached_resources(") < 0
+            or panorama_replay not in recovery
+            or panorama_commit not in recovery
+            or recovery.find(panorama_replay) > recovery.find("let old = std::mem::replace(&mut self.renderer, candidate);")
+            or recovery.find(panorama_commit) > recovery.find("self.context_generation = generation")):
+        blockers.append("EGL context recovery must replay retained panorama faces into the unpublished candidate before committing its generation")
+    resume = _method(runtime, "pub(crate) fn resume(", "pub(crate) fn is_initialized(")
+    if (not resume or resume.find("replay_cached_resources(") < 0
+            or panorama_replay not in resume or panorama_commit not in resume):
+        blockers.append("EGL resume must include retained panorama faces in the same candidate replay transaction")
 
     loading_draw = _method(runtime, "pub(crate) fn draw_pages_at(", "pub(crate) fn present(")
     if not loading_draw:

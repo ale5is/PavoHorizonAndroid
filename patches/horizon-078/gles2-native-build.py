@@ -4754,16 +4754,15 @@ impl Runtime {
         // earlier initial/replay failure may have left partial GL allocations.
         self.renderer.abandon();
         let mut candidate = super::gles2_native::Backend::new()?;
-        if let Some(assets) = self.cached_assets.as_ref() {
-            replay_cached_resources(
-                &mut candidate,
-                self.window_generation.active(),
-                assets,
-                &self.cached_sections,
-                &self.cached_lods,
-                &self.retiring_lods,
-            )?;
-        }
+        replay_cached_resources(
+            &mut candidate,
+            self.window_generation.active(),
+            self.cached_assets.as_ref(),
+            &self.cached_sections,
+            &self.cached_lods,
+            &self.retiring_lods,
+            None,
+        )?;
         let old = std::mem::replace(&mut self.renderer, candidate);
         drop(old);
         self.initialized = self.cached_assets.is_some();
@@ -4972,16 +4971,15 @@ impl Runtime {
         // EGL generation did not change. Clear them before every retry.
         self.renderer.abandon();
         let mut candidate = super::gles2_native::Backend::new()?;
-        if let Some(assets) = self.cached_assets.as_ref() {
-            replay_cached_resources(
-                &mut candidate,
-                self.window_generation.active(),
-                assets,
-                &self.cached_sections,
-                &self.cached_lods,
-                &self.retiring_lods,
-            )?;
-        }
+        replay_cached_resources(
+            &mut candidate,
+            self.window_generation.active(),
+            self.cached_assets.as_ref(),
+            &self.cached_sections,
+            &self.cached_lods,
+            &self.retiring_lods,
+            None,
+        )?;
         let old = std::mem::replace(&mut self.renderer, candidate);
         drop(old);
         self.initialized = self.cached_assets.is_some();
@@ -6701,6 +6699,7 @@ trait ReplayTarget {
     fn upload_active_lod(&mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex]) -> Result<(), String>;
     fn upload_retiring_lod(&mut self, key: [i32; 3], solid: &[ReplayVertex], translucent: &[ReplayVertex]) -> Result<(), String>;
     fn remove_lod(&mut self, key: [i32; 3]) -> Result<(), String>;
+    fn upload_title_panorama(&mut self, size: u32, rgba: &[u8]) -> Result<(), String>;
 }
 
 impl ReplayTarget for super::gles2_native::Backend {
@@ -6731,6 +6730,10 @@ impl ReplayTarget for super::gles2_native::Backend {
     fn remove_lod(&mut self, key: [i32; 3]) -> Result<(), String> {
         super::gles2_native::Backend::remove_lod(self, key)
     }
+    fn upload_title_panorama(&mut self, size: u32, rgba: &[u8]) -> Result<(), String> {
+        self.ensure_title_panorama_initialized()?;
+        self.set_title_panorama(size, rgba)
+    }
 }
 
 /// Replay from immutable CPU snapshots into an unpublished candidate backend.
@@ -6738,20 +6741,23 @@ impl ReplayTarget for super::gles2_native::Backend {
 fn replay_cached_resources<T: ReplayTarget>(
     target: &mut T,
     generation: WindowGeneration,
-    assets: &CachedAssets,
+    assets: Option<&CachedAssets>,
     sections: &std::collections::HashMap<[i32; 3], CachedSection>,
     active_lods: &std::collections::HashMap<[i32; 3], CachedLod>,
     retiring_lods: &std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
+    title_panorama: Option<(u32, &[u8])>,
 ) -> Result<(), String> {
-    target.init_atlas_lightmap(
-        generation, &assets.sprite_pixels, assets.layers, assets.sprite_size,
-        &assets.lightmap, assets.lightmap_width, assets.lightmap_height, assets.uv_steps,
-    )?;
-    target.init_forcefield(
-        &assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height, assets.forcefield_levels,
-    )?;
-    for (&layer, pixels) in &assets.animated_layers {
-        target.update_animation(layer, pixels)?;
+    if let Some(assets) = assets {
+        target.init_atlas_lightmap(
+            generation, &assets.sprite_pixels, assets.layers, assets.sprite_size,
+            &assets.lightmap, assets.lightmap_width, assets.lightmap_height, assets.uv_steps,
+        )?;
+        target.init_forcefield(
+            &assets.forcefield_mips, assets.forcefield_width, assets.forcefield_height, assets.forcefield_levels,
+        )?;
+        for (&layer, pixels) in &assets.animated_layers {
+            target.update_animation(layer, pixels)?;
+        }
     }
     for (&key, section) in sections {
         target.upload_section(key, &section.solid, &section.translucent, &section.ranges)?;
@@ -6763,6 +6769,9 @@ fn replay_cached_resources<T: ReplayTarget>(
         target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;
         target.remove_lod(key)?;
     }
+    if let Some((size, rgba)) = title_panorama {
+        target.upload_title_panorama(size, rgba)?;
+    }
     Ok(())
 }
 
@@ -6770,6 +6779,8 @@ fn replay_cached_resources<T: ReplayTarget>(
 mod context_replay_transaction_tests {
     use super::*;
     use std::sync::Arc;
+
+    const PANORAMA_RGBA: [u8; 24] = [0; 24];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum ReplayCall {
@@ -6780,6 +6791,7 @@ mod context_replay_transaction_tests {
         ActiveLod([i32; 3]),
         RetiringUpload([i32; 3]),
         RetiringRemove([i32; 3]),
+        TitlePanorama,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6791,18 +6803,19 @@ mod context_replay_transaction_tests {
         ActiveLod(usize),
         RetiringUpload(usize),
         RetiringRemove(usize),
+        TitlePanorama,
     }
 
     struct FakeReplayTarget {
         calls: Vec<ReplayCall>,
         fail_at: Option<FailurePoint>,
-        counts: [usize; 5],
+        counts: [usize; 6],
         candidate_id: u32,
     }
 
     impl FakeReplayTarget {
         fn new(fail_at: Option<FailurePoint>) -> Self {
-            Self { calls: Vec::new(), fail_at, counts: [0; 5], candidate_id: 42 }
+            Self { calls: Vec::new(), fail_at, counts: [0; 6], candidate_id: 42 }
         }
 
         fn record(&mut self, call: ReplayCall, point: FailurePoint) -> Result<(), String> {
@@ -6847,6 +6860,10 @@ mod context_replay_transaction_tests {
             self.counts[4] += 1;
             self.record(ReplayCall::RetiringRemove(key), FailurePoint::RetiringRemove(index))
         }
+        fn upload_title_panorama(&mut self, _: u32, _: &[u8]) -> Result<(), String> {
+            self.counts[5] += 1;
+            self.record(ReplayCall::TitlePanorama, FailurePoint::TitlePanorama)
+        }
     }
 
     fn fixture() -> (
@@ -6854,6 +6871,7 @@ mod context_replay_transaction_tests {
         std::collections::HashMap<[i32; 3], CachedSection>,
         std::collections::HashMap<[i32; 3], CachedLod>,
         std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
+        Option<(u32, &'static [u8])>,
     ) {
         let mut animated_layers = std::collections::HashMap::new();
         animated_layers.insert(1, Arc::<[u8]>::from(vec![1; 4]));
@@ -6886,7 +6904,7 @@ mod context_replay_transaction_tests {
             active_lods.insert(key, lod);
             retiring_lods.insert([x, 1, 0], (CachedLod { solid: Vec::new(), translucent: Vec::new(), sprite_layers: Vec::new() }, Instant::now()));
         }
-        (assets, sections, active_lods, retiring_lods)
+        (assets, sections, active_lods, retiring_lods, Some((1u32, &PANORAMA_RGBA)))
     }
 
     #[test]
@@ -6898,9 +6916,10 @@ mod context_replay_transaction_tests {
             FailurePoint::ActiveLod(0), FailurePoint::ActiveLod(1),
             FailurePoint::RetiringUpload(0), FailurePoint::RetiringUpload(1),
             FailurePoint::RetiringRemove(0), FailurePoint::RetiringRemove(1),
+            FailurePoint::TitlePanorama,
         ];
         for failure in failures {
-            let (assets, sections, active_lods, retiring_lods) = fixture();
+            let (assets, sections, active_lods, retiring_lods, panorama) = fixture();
             let sprite_ptr = Arc::as_ptr(&assets.sprite_pixels);
             let sprite_refs = Arc::strong_count(&assets.sprite_pixels);
             let animation_ptrs = assets.animated_layers.iter().map(|(key, pixels)| (*key, Arc::as_ptr(pixels), Arc::strong_count(pixels))).collect::<Vec<_>>();
@@ -6913,7 +6932,7 @@ mod context_replay_transaction_tests {
             let generation = WindowGeneration::new(2).expect("non-zero test generation");
             let mut target = FakeReplayTarget::new(Some(failure));
             let mut published = (7u32, 1u64);
-            let result = replay_cached_resources(&mut target, generation, &assets, &sections, &active_lods, &retiring_lods);
+            let result = replay_cached_resources(&mut target, generation, Some(&assets), &sections, &active_lods, &retiring_lods, panorama);
             if result.is_ok() { published = (target.candidate_id, generation.get()); }
             assert!(result.is_err(), "failure point {failure:?} unexpectedly succeeded");
             assert_eq!(published, (7, 1), "failed candidate was published at {failure:?}");
@@ -6939,36 +6958,54 @@ mod context_replay_transaction_tests {
 
     #[test]
     fn replay_retry_commits_only_after_all_stages() {
-        let (assets, sections, active_lods, retiring_lods) = fixture();
+        let (assets, sections, active_lods, retiring_lods, panorama) = fixture();
         let generation = WindowGeneration::new(2).expect("non-zero test generation");
         let mut published_generation = 1u64;
         let mut failed = FakeReplayTarget::new(Some(FailurePoint::Animation(1)));
-        if replay_cached_resources(&mut failed, generation, &assets, &sections, &active_lods, &retiring_lods).is_ok() {
+        if replay_cached_resources(&mut failed, generation, Some(&assets), &sections, &active_lods, &retiring_lods, panorama).is_ok() {
             published_generation = generation.get();
         }
         assert_eq!(published_generation, 1, "failed replay committed its generation");
         let mut retry = FakeReplayTarget::new(None);
-        replay_cached_resources(&mut retry, generation, &assets, &sections, &active_lods, &retiring_lods)
+        replay_cached_resources(&mut retry, generation, Some(&assets), &sections, &active_lods, &retiring_lods, panorama)
             .expect("fresh candidate should replay every cached resource");
         published_generation = generation.get();
         assert_eq!(published_generation, 2);
-        assert_eq!(retry.counts, [2, 2, 2, 2, 2]);
+        assert_eq!(retry.counts, [2, 2, 2, 2, 2, 1]);
     }
 
     #[test]
     fn retiring_lod_is_uploaded_before_removal() {
-        let (assets, sections, active_lods, retiring_lods) = fixture();
+        let (assets, sections, active_lods, retiring_lods, panorama) = fixture();
         let mut target = FakeReplayTarget::new(None);
         replay_cached_resources(
             &mut target,
             WindowGeneration::new(1).expect("non-zero test generation"),
-            &assets, &sections, &active_lods, &retiring_lods,
+            Some(&assets), &sections, &active_lods, &retiring_lods, panorama,
         ).expect("complete replay");
         for (index, call) in target.calls.iter().enumerate() {
             if let ReplayCall::RetiringRemove(key) = call {
                 assert_eq!(target.calls.get(index.wrapping_sub(1)), Some(&ReplayCall::RetiringUpload(*key)));
             }
         }
+    }
+
+    #[test]
+    fn title_panorama_replays_even_before_world_atlas_exists() {
+        let mut target = FakeReplayTarget::new(None);
+        let sections = std::collections::HashMap::new();
+        let active_lods = std::collections::HashMap::new();
+        let retiring_lods = std::collections::HashMap::new();
+        replay_cached_resources(
+            &mut target,
+            WindowGeneration::new(1).expect("non-zero test generation"),
+            None,
+            &sections,
+            &active_lods,
+            &retiring_lods,
+            Some((1u32, &PANORAMA_RGBA)),
+        ).expect("Loading panorama must replay without world assets");
+        assert_eq!(target.calls, vec![ReplayCall::TitlePanorama]);
     }
 }
 '''
