@@ -568,11 +568,35 @@ print("PASS: Horizon LOD meshes convert and enter the separate GLES2 residency t
 for marker in ("pavo_gles2_upload_lod", "pavo_gles2_remove_lod", "pavo_gles2_clear_lods", "pub(crate) fn upload_lod(", "pub(crate) fn remove_lod(", "pub(crate) fn clear_lods("):
     if marker not in ffi_text:
         raise SystemExit(f"FAIL: Rust native LOD owner is missing {marker}")
-for marker in ("struct CachedLod", "cached_lods: std::collections::HashMap<[i32; 3], CachedLod>", "let replacement = CachedLod { solid, translucent, sprite_layers }", "self.renderer.upload_lod(key, &replacement.solid, &replacement.translucent)?;", "self.cached_lods.insert(key, replacement)", "for (key, tile) in &self.cached_lods", "self.renderer.upload_lod(*key, &tile.solid, &tile.translucent)?;", "pub(crate) fn upload_lod(", "pub(crate) fn remove_lod(", "pub(crate) fn clear_lods("):
+for marker in (
+    "struct CachedLod",
+    "cached_lods: std::collections::HashMap<[i32; 3], CachedLod>",
+    "retiring_lods: std::collections::HashMap<[i32; 3], (CachedLod, Instant)>",
+    "let replacement = CachedLod { solid, translucent, sprite_layers }",
+    "self.renderer.upload_lod(key, &replacement.solid, &replacement.translucent)?;",
+    "self.cached_lods.insert(key, replacement)",
+    "pub(crate) fn upload_lod(",
+    "pub(crate) fn remove_lod(",
+    "pub(crate) fn clear_lods(",
+):
     if marker not in egl_text:
         raise SystemExit(f"FAIL: EGL LOD staging/recovery is missing {marker}")
+for marker in (
+    "fn replay_cached_resources<T: ReplayTarget>(",
+    "active_lods: &std::collections::HashMap<[i32; 3], CachedLod>",
+    "retiring_lods: &std::collections::HashMap<[i32; 3], (CachedLod, Instant)>",
+    "for (&key, lod) in active_lods",
+    "target.upload_active_lod(key, &lod.solid, &lod.translucent)?;",
+    "for (&key, (lod, _)) in retiring_lods",
+    "target.upload_retiring_lod(key, &lod.solid, &lod.translucent)?;",
+    "target.remove_lod(key)?;",
+):
+    if marker not in egl_text:
+        raise SystemExit(f"FAIL: shared EGL active/retiring LOD recovery is missing {marker}")
+if egl_text.count("&self.cached_lods,") != 2 or egl_text.count("&self.retiring_lods,") != 2:
+    raise SystemExit("FAIL: both in-place context recovery and window resume must replay active and retiring LOD caches")
 print("PASS: Rust FFI exposes independent LOD upload, removal and clear operations")
-print("PASS: EGL owner retains LOD CPU staging and restores far meshes after context recreation")
+print("PASS: EGL owner retains active/retiring LOD CPU staging and restores both through the shared replay transaction")
 
 if "pub(crate) fn upload_lod_mesh(" not in egl_text or "copy_section_vertices(&mesh.solid)" not in egl_text or "copy_section_vertices(&mesh.translucent)" not in egl_text or "self.upload_lod(generation, key, solid, translucent, sprite_layers)" not in egl_text:
     raise SystemExit("FAIL: Horizon SectionMesh cannot yet be staged through the EGL far-LOD path")
