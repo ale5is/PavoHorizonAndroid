@@ -79,14 +79,19 @@ if "pavo_gles2_upload_hud_patches" not in bridge_header or "pavo_gles2_upload_hu
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
 
 native_terrain = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
+native_entity_policy = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h").read_text(encoding="utf-8")
 for marker in (
     "varying mediump vec2 v_glint_uv;",
     "uniform float u_crumbling;",
     "uniform vec2 u_crumbling_sprite;",
     "CRUMBLING_UV_BEGIN",
     "floor(fract(v_uv) * extent)",
-    "glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO)",
-    "glPolygonOffset(1.0f, 10.0f)",
+    "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),",
+    "static_cast<GLenum>(entity_gl_state.dst_rgb)",
+    "static_cast<GLenum>(entity_gl_state.src_alpha)",
+    "static_cast<GLenum>(entity_gl_state.dst_alpha)",
+    "glBlendEquationSeparate(static_cast<GLenum>(entity_gl_state.blend_equation),",
+    "glPolygonOffset(entity_gl_state.polygon_factor, entity_gl_state.polygon_units)",
     "bool Gles2TerrainRenderer::prepare_crumbling_atlas(",
     "glCopyTexSubImage2D(",
     "GL_FRAMEBUFFER_COMPLETE",
@@ -97,6 +102,20 @@ for marker in (
 ):
     if marker not in native_terrain:
         raise SystemExit(f"FAIL: native GLES2 crumbling material pass is missing {marker}")
+for marker in (
+    "} else if (policy.crumbling) {",
+    "state.src_rgb = EntityBlendFactor::DstColor;",
+    "state.dst_rgb = EntityBlendFactor::SrcColor;",
+    "state.src_alpha = EntityBlendFactor::One;",
+    "state.dst_alpha = EntityBlendFactor::Zero;",
+    "state.polygon_offset = policy.polygon_offset || policy.entity_shadow || policy.crumbling;",
+    "state.polygon_factor = policy.entity_shadow ? 0.015f : 1.0f;",
+    "state.polygon_units = policy.entity_shadow ? 128.0f : 10.0f;",
+    "float polygon_factor = 1.0f;",
+    "float polygon_units = 10.0f;",
+):
+    if marker not in native_entity_policy:
+        raise SystemExit(f"FAIL: shared native GLES2 crumbling blend policy is missing {marker}")
 print("PASS: native GLES2 mediump-safe pre-copied crumbling textures, blend and depth-bias path")
 
 build = root / "crates/horizon-android/build.rs"
