@@ -53,11 +53,11 @@ public final class BootstrapActivity extends Activity {
     private static final String BIN_NAME = "Crash Bandicoot (USA).bin";
     private static final String CUE_NAME = "Crash Bandicoot (USA).cue";
     private static final String BOOT_EXE_NAME = BIN_NAME + ".boot.exe";
-    private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v4-indirect-irq-8001280c";
-    private static final String RUNTIME_CONFIG_VERSION = "crash1-runtime-config-v4";
+    private static final String TOOL_VERSION = "ps1recomp-49c4a516-armv7-api22-v5-indirect-irq-8001280c-epilogue-80012810";
+    private static final String RUNTIME_CONFIG_VERSION = "crash1-runtime-config-v5";
     private static final String GENERATED_SOURCE_PATCH_VERSION = "crash1-task-input-overlap-v1";
     private static final String CLANG_VERSION = "llvmorg-20.1.8-ndk28.2.13676358-armv7-api22-elf-only-v4";
-    private static final String MODULE_BUILD_VERSION = "pavo-module-v3-cxx20-o0-fmt-header-only-bsymbolic-functions-runtime-fingerprint";
+    private static final String MODULE_BUILD_VERSION = "pavo-module-v4-cxx20-o3-fmt-header-only-bsymbolic-functions-pavoperf-v1-runtime-fingerprint";
     private static final Pattern CUE_FILE = Pattern.compile(
         "(?im)^\\s*FILE\\s+(?:\\\"([^\\\"]+)\\\"|([^\\s]+))\\s+(?:BINARY|MOTOROLA|WAVE)\\b"
     );
@@ -535,11 +535,13 @@ public final class BootstrapActivity extends Activity {
             return "There is not enough free private storage to analyze this disc safely. Free at least another 128 MB and retry.";
 
         int analyzerExit = runTool(analyzer,
-            new String[]{bin.getAbsolutePath(), analyzerToml.getAbsolutePath(), "--add-func", "8001280C"},
+            new String[]{bin.getAbsolutePath(), analyzerToml.getAbsolutePath(), "--add-func", "8001280C", "--add-func", "80012810"},
             analyzerLog);
         if (analyzerExit != 0) return "ps1Analyzer failed (exit " + analyzerExit + "). Log: " + analyzerLog.getAbsolutePath();
         if (!hasRecompiledFunction(analyzerToml, "8001280C"))
             return "ps1Analyzer did not emit the required Crash 1 indirect IRQ callback 0x8001280C as a recompiled function; refusing to generate an incomplete game module.";
+        if (!hasRecompiledFunction(analyzerToml, "80012810"))
+            return "ps1Analyzer did not emit the required shared epilogue entry 0x80012810 as a recompiled function; refusing to generate an incomplete game module.";
         String analyzerOutput = readText(analyzerLog);
         if (!analyzerOutput.contains("SCUS_949.00"))
             return "The selected image does not identify itself as Crash Bandicoot 1 USA (SCUS-94900).";

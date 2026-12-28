@@ -42,16 +42,19 @@ import java.util.zip.GZIPOutputStream;
  * so it remains interactive when the game's GLES2 surface is black or broken.
  */
 final class Crash1Diagnostics {
-    private static final int MAX_RUNTIME_LOG = 8 * 1024 * 1024;
+    private static final int MAX_RUNTIME_LOG = 16 * 1024 * 1024;
     private static final int MAX_OTHER_LOG = 256 * 1024;
+    private static final int MAX_PERFORMANCE_LOG = 2 * 1024 * 1024;
     private static final String REPORT_NAME = "Crash1-diagnostics-latest.txt";
     private static final String COMPRESSED_REPORT_NAME = "Crash1-diagnostics-latest.gz.b64";
+    private static final String PERFORMANCE_LOG_NAME = "Crash1-performance.log";
     private static final long COMPRESSED_SAVE_INTERVAL_MS = 30000L;
 
     private final Crash1Activity activity;
     private final File gameRoot;
     private final File runtimeLog;
     private final File runtimeMarker;
+    private final File performanceLog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final TextView liveText;
     private final TextView perfText;
@@ -60,6 +63,8 @@ final class Crash1Diagnostics {
     private long lastPerfFrameCount = -1L;
     private long lastPerfUpdateElapsedMs;
     private long lastCompressedSaveElapsedMs;
+    private long lastAutoExportElapsedMs;
+    private long performanceSampleCount;
     private String lastPerfFps = "--";
     private AlertDialog dialog;
     private boolean destroyed;
@@ -68,6 +73,16 @@ final class Crash1Diagnostics {
         @Override public void run() {
             if (destroyed) return;
             updatePerfOverlay();
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastAutoExportElapsedMs >= COMPRESSED_SAVE_INTERVAL_MS) {
+                String report = buildReport();
+                writePrivate(report);
+                writeCompressedPrivate(report);
+                exportDownloads(report);
+                exportCompressedDownloads(report);
+                lastAutoExportElapsedMs = now;
+                lastCompressedSaveElapsedMs = now;
+            }
             handler.postDelayed(this, 1000L);
         }
     };
@@ -159,7 +174,9 @@ final class Crash1Diagnostics {
         diagnostics.writePrivate(initial);
         diagnostics.writeCompressedPrivate(initial);
         diagnostics.lastCompressedSaveElapsedMs = SystemClock.elapsedRealtime();
+        diagnostics.lastAutoExportElapsedMs = diagnostics.lastCompressedSaveElapsedMs;
         diagnostics.exportDownloads(initial);
+        diagnostics.exportCompressedDownloads(initial);
         return diagnostics;
     }
 
@@ -168,6 +185,7 @@ final class Crash1Diagnostics {
         this.gameRoot = new File(new File(activity.getFilesDir(), "Pavo"), "Crash1");
         this.runtimeLog = new File(gameRoot, "Crash1-runtime.log");
         this.runtimeMarker = new File(gameRoot, "RUNTIME-IN-PROGRESS.txt");
+        this.performanceLog = new File(gameRoot, PERFORMANCE_LOG_NAME);
         this.liveText = new TextView(activity);
         this.liveText.setTextSize(11.0f);
         this.liveText.setTextColor(0xFFE8EDF2);
@@ -204,14 +222,55 @@ final class Crash1Diagnostics {
         previousCpuTimeMs = cpuNow;
 
         String ramLabel = "--";
+        long pssMb = -1L;
         try {
             Debug.MemoryInfo memory = new Debug.MemoryInfo();
             Debug.getMemoryInfo(memory);
-            ramLabel = String.valueOf(Math.max(0, memory.getTotalPss() / 1024));
+            pssMb = Math.max(0L, memory.getTotalPss() / 1024L);
+            ramLabel = String.valueOf(pssMb);
         } catch (Exception ignored) { }
 
         String fpsLabel = readPresentedFps(wallNow);
         perfText.setText("FPS " + fpsLabel + "   RAM " + ramLabel + " MB   CPU " + cpuLabel + "%");
+        appendPerformanceSample(wallNow, fpsLabel, cpuLabel, pssMb);
+    }
+
+    private void appendPerformanceSample(long elapsedMs, String fps, String cpu, long pssMb) {
+        ActivityManager.MemoryInfo systemMemory = new ActivityManager.MemoryInfo();
+        long availableMb = -1L;
+        long totalMb = -1L;
+        try {
+            ActivityManager manager = (ActivityManager)activity.getSystemService(Crash1Activity.ACTIVITY_SERVICE);
+            if (manager != null) {
+                manager.getMemoryInfo(systemMemory);
+                availableMb = systemMemory.availMem / (1024L * 1024L);
+                totalMb = systemMemory.totalMem / (1024L * 1024L);
+            }
+        } catch (Exception ignored) { }
+
+        String sample = new java.util.Date().toString()
+                + " elapsed_ms=" + elapsedMs
+                + " fps=" + fps
+                + " cpu_percent=" + cpu
+                + " process_pss_mb=" + pssMb
+                + " system_ram_available_mb=" + availableMb
+                + " system_ram_total_mb=" + totalMb
+                + " java_heap_used_mb=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024L * 1024L))
+                + " pid=" + Process.myPid() + "\n";
+        byte[] bytes = sample.getBytes(StandardCharsets.UTF_8);
+        try {
+            if (!gameRoot.isDirectory() && !gameRoot.mkdirs()) return;
+            if (performanceLog.length() + bytes.length > MAX_PERFORMANCE_LOG) {
+                File previous = new File(gameRoot, PERFORMANCE_LOG_NAME + ".previous");
+                if (previous.exists() && !previous.delete()) return;
+                if (performanceLog.exists() && !performanceLog.renameTo(previous)) return;
+            }
+            try (FileOutputStream output = new FileOutputStream(performanceLog, true)) {
+                output.write(bytes);
+                output.flush();
+                if ((++performanceSampleCount % 5L) == 0L) output.getFD().sync();
+            }
+        } catch (Exception ignored) { }
     }
 
     private String readPresentedFps(long now) {
@@ -220,7 +279,7 @@ final class Crash1Diagnostics {
         if (sourceLog.isFile()) {
             try (RandomAccessFile input = new RandomAccessFile(sourceLog, "r")) {
                 long length = input.length();
-                int count = (int)Math.min(4096L, length);
+                int count = (int)Math.min(262144L, length);
                 byte[] bytes = new byte[count];
                 input.seek(length - count);
                 input.readFully(bytes);
@@ -325,6 +384,10 @@ final class Crash1Diagnostics {
                 && !runtimeLog.getAbsolutePath().equals(fallbackRuntimeLog.getAbsolutePath())) {
             appendFile(out, "NATIVE RUNTIME LOG (alternate location)", fallbackRuntimeLog, MAX_RUNTIME_LOG);
         }
+        appendFile(out, "PERFORMANCE SAMPLES (FPS / process CPU / process PSS / system RAM)",
+                performanceLog, MAX_PERFORMANCE_LOG);
+        appendFile(out, "PERFORMANCE SAMPLES (previous segment)",
+                new File(gameRoot, PERFORMANCE_LOG_NAME + ".previous"), MAX_PERFORMANCE_LOG);
         appendFile(out, "BUILD STAGE", new File(gameRoot, "BUILD-IN-PROGRESS.txt"), MAX_OTHER_LOG);
         appendFile(out, "ANALYZER LOG", new File(new File(gameRoot, "generated"), "analyzer.log"), MAX_OTHER_LOG);
         appendFile(out, "ANALYZER LOG (current attempt)", new File(new File(gameRoot, "generated.importing"), "analyzer.log"), MAX_OTHER_LOG);
@@ -451,6 +514,37 @@ final class Crash1Diagnostics {
         } catch (Exception ignored) { }
     }
 
+    private void exportCompressedDownloads(String report) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+                gzip.write(report.getBytes(StandardCharsets.UTF_8));
+            }
+            String payload = "CRASH1LOG_GZIP_BASE64_V2\n"
+                    + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+            byte[] contents = payload.getBytes(StandardCharsets.UTF_8);
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, COMPRESSED_REPORT_NAME);
+                values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return;
+                try (java.io.OutputStream output = activity.getContentResolver().openOutputStream(uri, "w")) {
+                    if (output != null) { output.write(contents); output.flush(); }
+                }
+                return;
+            }
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (!downloads.isDirectory() && !downloads.mkdirs()) return;
+            File target = new File(downloads, COMPRESSED_REPORT_NAME);
+            try (FileOutputStream output = new FileOutputStream(target)) {
+                output.write(contents);
+                output.getFD().sync();
+            }
+        } catch (Exception ignored) { }
+    }
+
     private void writePrivateAtomically(File target, byte[] contents) {
         File temporary = new File(target.getParentFile(), target.getName() + ".writing");
         File backup = new File(target.getParentFile(), target.getName() + ".previous");
@@ -527,6 +621,13 @@ final class Crash1Diagnostics {
     }
 
     void destroy() {
+        if (!destroyed) {
+            String report = buildReport();
+            writePrivate(report);
+            writeCompressedPrivate(report);
+            exportDownloads(report);
+            exportCompressedDownloads(report);
+        }
         destroyed = true;
         handler.removeCallbacks(refresh);
         handler.removeCallbacks(perfRefresh);

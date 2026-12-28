@@ -45,6 +45,15 @@ class Crash1DiagnosticsArchiveTests(unittest.TestCase):
         self.assertIn("pendingCompressedLogText", request)
         self.assertIn("exportFailureReport(compressedName, compressedReport)", crash_handler)
 
+    def test_runtime_log_export_cap_keeps_complete_android_session(self):
+        source = OVERLAY.read_text(encoding="utf-8")
+        self.assertIn("MAX_RUNTIME_LOG = 16 * 1024 * 1024", source)
+    def test_fps_reader_scans_chatty_runtime_log_for_native_present_markers(self):
+        source = OVERLAY.read_text(encoding="utf-8")
+        reader = method_body(source, "private String readPresentedFps(")
+        self.assertIn("Math.min(262144L, length)", reader)
+        self.assertIn('tail.lastIndexOf("[PavoPerf] ")', reader)
+        self.assertIn('new File(activity.getFilesDir(), "Crash1-runtime.log")', reader)
     def test_game_overlay_keeps_atomic_periodic_v2_archive(self):
         source = OVERLAY.read_text(encoding="utf-8")
         attach = method_body(source, "static Crash1Diagnostics attach(")

@@ -52,6 +52,13 @@ class Crash1GeneratedCodePatcherTests(unittest.TestCase):
             )
             self.assertIn("Crash1GeneratedCodePatcherTest: PASS", executed.stdout)
 
+    def test_bootstrap_registers_shared_epilogue_entry(self):
+        source = BOOTSTRAP.read_text(encoding="utf-8")
+        self.assertIn('"--add-func", "8001280C", "--add-func", "80012810"', source)
+        self.assertIn('hasRecompiledFunction(analyzerToml, "8001280C")', source)
+        self.assertIn('hasRecompiledFunction(analyzerToml, "80012810")', source)
+        self.assertIn("epilogue-80012810", source)
+        self.assertIn("pavoperf-v1", source)
     def test_bootstrap_patches_before_hashing_and_versions_the_generated_source(self):
         source = BOOTSTRAP.read_text(encoding="utf-8")
         recompile = source.index("int recompExit = runTool(recomp,")
