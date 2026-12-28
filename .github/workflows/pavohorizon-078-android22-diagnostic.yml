@@ -110,6 +110,7 @@ jobs:
         run: |
           python3 -m py_compile \
             patches/horizon-078/android5-prepare-pinned-manifest.py \
+            patches/horizon-078/android5-runtime-metrics-overlay.py \
             patches/horizon-078/gles2-terrain-adapter.py \
             tools/test_gles2_terrain_adapter_patcher.py \
             patches/horizon-078/renderer-frame-v1-abi.py \
@@ -188,6 +189,8 @@ jobs:
             tools/check_android5_gles2_probe.py \
             tools/check_android5_input_api22.py \
             tools/check_android5_opensl_audio.py \
+            tools/check_android5_runtime_metrics_overlay.py \
+            tools/test_android5_runtime_metrics_overlay_patcher.py \
             tools/test_android5_loading_gles2_patcher.py \
             tools/test_android5_game_screen_size_patcher.py \
             tools/check_android5_game_stream_upload.py \
@@ -808,6 +811,14 @@ jobs:
           cd "$RUNNER_TEMP/horizon-078"
           cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry
           cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again
+
+      - name: Show default Android CPU RAM and FPS diagnostics in Game
+        run: |
+          python3 patches/horizon-078/android5-runtime-metrics-overlay.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_runtime_metrics_overlay_patcher.py
+          python3 tools/check_android5_runtime_metrics_overlay.py "$RUNNER_TEMP/horizon-078"
+          cd "$RUNNER_TEMP/horizon-078"
+          cargo test -p horizon-client --lib perf_overlay::android5_runtime_metrics_tests::average_fps_uses_completed_frames_and_handles_empty_history
 
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate

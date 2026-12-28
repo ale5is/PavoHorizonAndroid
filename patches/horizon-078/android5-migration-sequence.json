@@ -25,7 +25,7 @@
     {
       "id": "api22-platform",
       "order": 2,
-      "state": "pending",
+      "state": "completed-static",
       "depends_on": [
         "source-pin"
       ],
@@ -37,7 +37,8 @@
       "acceptance": "minSdk 22; armeabi-v7a; final GLES2 uses-feature required=true; no unguarded API-23+/API-26 calls; target dependency checker and ELF/native library checks pass.",
       "progress": [
         "2026-12-23 local PC validation: ARMv7/API-22 native cdylib compiled and ELF-checked; a private debug APK was packaged and apksigner-verified. Android 5.1 x86 emulator rejected the ARM-only APK with INSTALL_FAILED_NO_MATCHING_ABIS; the installed QEMU2 emulator cannot boot its API-22 ARM image. Physical ARMv7/Mali-450 runtime remains unverified.",
-        "The packaged manifest was independently inspected: minSdk 22, targetSdk 35, armeabi-v7a only, OpenGL ES 2.0 required=true, Vulkan required=false. The debug APK remains private/local-only and does not establish device acceptance or release readiness."
+        "The packaged manifest was independently inspected: minSdk 22, targetSdk 35, armeabi-v7a only, OpenGL ES 2.0 required=true, Vulkan required=false. The debug APK remains private/local-only and does not establish device acceptance or release readiness.",
+        "GitHub Actions run #2132 on commit 96d6b4644efb8b7a90393d2868a3a8c120e8d765 built the optimized ARMv7/API-22 APK and x86/API-22 smoke APK, passed x86 emulator install/launch, and uploaded matching artifacts. Run #2133 is revalidating the same package path with the new touch/audio/font recovery changes."
       ]
     },
     {
@@ -218,7 +219,8 @@
       ],
       "progress": [
         "Launcher ? Loading transfers one event-thread EGL Runtime and passes static lifecycle/handoff checks.",
-        "The Android single-window Split adapter is installed and the desktop WGPU split compositor remains unchanged. Shader-pack/native-shader calls dispatch through GameRendererBackend and GLES2 rejects unsupported packs before WGPU work. Game.renderer remains the concrete WGPU sidecar for desktop; Android receives Game.native_backend and keeps Game.renderer=None. Loading::finish initializes the existing Loading-owned Runtime before consuming Loading state, calls start_game, then transfers that same EGL Runtime exactly once. The historical boxed-owner experiment that produced 389 compile errors remains reverted; the current dual-owner design preserves desktop WGPU. Remaining work is full Frame/material parity and migration of any remaining WGPU-only consumers, not a blanket Loading handoff guard."
+        "The Android single-window Split adapter is installed and the desktop WGPU split compositor remains unchanged. Shader-pack/native-shader calls dispatch through GameRendererBackend and GLES2 rejects unsupported packs before WGPU work. Game.renderer remains the concrete WGPU sidecar for desktop; Android receives Game.native_backend and keeps Game.renderer=None. Loading::finish initializes the existing Loading-owned Runtime before consuming Loading state, calls start_game, then transfers that same EGL Runtime exactly once. The historical boxed-owner experiment that produced 389 compile errors remains reverted; the current dual-owner design preserves desktop WGPU. Remaining work is full Frame/material parity and migration of any remaining WGPU-only consumers, not a blanket Loading handoff guard.",
+        "Added an always-visible Android Game HUD showing rolling FPS, measured process CPU percentage, process RSS and physical RAM capacity. Sampling is bounded (CPU/RAM at most once per second; RSS uses the existing two-second worker cache) and uses the existing HUD atlas/font. Game creation and local world entry emit explicit diagnostic log markers without logging world names or paths. The generated-source patcher, idempotence/fail-closed fixture, source checker and FrameGraph FPS regression are integrated before the live GLES2 gate; GitHub/API-22 and emulator runtime validation are pending."
       ],
       "acceptance": "Launcher, Loading and Game use one explicit owner; WGPU background replacement worker never captures EGL; Game's render/upload/query/metrics/resource/lifecycle call sites are neutralized or capability-gated; desktop remains unchanged."
     },

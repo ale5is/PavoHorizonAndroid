@@ -142,6 +142,23 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
         if command_at < font_recovery_checker_at or command_at > live_gate_at:
             blockers.append("Dynamic-glyph recovery must pass its Rust regression test before the live GLES2 gate: " + command)
 
+    metrics_patcher = "patches/horizon-078/android5-runtime-metrics-overlay.py"
+    metrics_test = "tools/test_android5_runtime_metrics_overlay_patcher.py"
+    metrics_checker = "tools/check_android5_runtime_metrics_overlay.py"
+    fps_test = "cargo test -p horizon-client --lib perf_overlay::android5_runtime_metrics_tests::average_fps_uses_completed_frames_and_handles_empty_history"
+    metrics_patcher_at = diagnostic_workflow.find(metrics_patcher, font_recovery_checker_at)
+    metrics_test_at = diagnostic_workflow.find(metrics_test, font_recovery_checker_at)
+    metrics_checker_at = diagnostic_workflow.find(metrics_checker, metrics_test_at)
+    fps_test_at = diagnostic_workflow.find(fps_test, metrics_checker_at)
+    if (
+        metrics_patcher_at < font_recovery_checker_at
+        or metrics_test_at < metrics_patcher_at
+        or metrics_checker_at < metrics_test_at
+        or fps_test_at < metrics_checker_at
+        or fps_test_at > live_gate_at
+    ):
+        blockers.append("The default Android CPU/RAM/FPS overlay and Game/world-open log markers must be patched, fixture-tested, source-checked and FPS-tested before the live GLES2 gate")
+
     if "gradle" in diagnostic_workflow.lower() and "Build API-22 ARMv7 diagnostic APK" in diagnostic_workflow:
         blockers.append("The source-validation workflow must not build or package an APK")
     diagnostic_steps = (

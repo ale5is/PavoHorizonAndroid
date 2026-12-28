@@ -607,7 +607,10 @@
         "upstream/horizon-078/crates/horizon-client/src/touch_ui.rs",
         "patches/horizon-078/android5-touch-release.py",
         "tools/test_android5_touch_release_patcher.py",
-        "tools/check_android5_touch_release.py"
+        "tools/check_android5_touch_release.py",
+        "patches/horizon-078/android5-runtime-metrics-overlay.py",
+        "tools/test_android5_runtime_metrics_overlay_patcher.py",
+        "tools/check_android5_runtime_metrics_overlay.py"
       ],
       "acceptance": "Touch begin/move/end/cancel, multi-finger ownership, remote/gamepad reconnect, D-pad, key up/down, IME and focus-loss behavior reach the same simulation actions and visible HUD on the live GLES2 Game."
     },

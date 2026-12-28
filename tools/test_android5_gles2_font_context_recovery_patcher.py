@@ -149,6 +149,7 @@ impl Runtime {
         self.ensure_surface_attached()?;
         self.hud_ready = false;
         self.ensure_context_current()?;
+        if self.title_panorama.is_some() { self.ensure_title_panorama_current()?; }
         self.frame_context_generation = self.context_generation;
         self.egl.begin_frame([0.0, 0.0, 0.0, 1.0])?;
         let framebuffer_size = self.egl.resize()?;
@@ -249,6 +250,7 @@ def main() -> None:
         assert "atlas.font.reset_cache();" in patched["runtime"]
         assert "Result<bool, String>" in patched["runtime"]
         assert "hud_font_recovery.invalidate();" in patched["runtime"]
+        assert patched["runtime"].index("self.hud_font_recovery.take_invalidated()") < patched["runtime"].index("self.title_panorama.is_some()") < patched["runtime"].index("self.egl.begin_frame")
         assert "atlas.font.reset_cache();" in patched["adapter"]
         assert "Ok(false)" in patched["adapter"]
         assert "if drawn { r.present(generation)" in patched["launcher"]

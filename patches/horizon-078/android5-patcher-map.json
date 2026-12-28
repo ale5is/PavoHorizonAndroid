@@ -129,6 +129,7 @@
     "renderer-display-backend.py",
     "renderer-game-android-split.py",
     "gles2-font-context-recovery.py",
+    "android5-runtime-metrics-overlay.py",
     "android5-packaging.py"
   ],
   "patchers": [
@@ -182,6 +183,16 @@
         "renderer-game-dispatch.py"
       ],
       "reason": "Clears never-uploaded glyph patches when Font::reset_cache runs, coalesces EGL/context/HUD invalidation, resets and skips already-built stale HUD batches before frame clear, and suppresses launcher/Game presentation for discarded batches. Failed native HUD draws, frame transactions and EGL swaps schedule a deterministic next-frame glyph replay."
+    },
+    {
+      "file": "android5-runtime-metrics-overlay.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": [
+        "gles2-font-context-recovery.py",
+        "renderer-game-android-split.py",
+        "launcher-gles2-runtime-handoff.py"
+      ],
+      "reason": "Adds an always-visible, low-allocation Android HUD with measured app CPU usage from /proc CPU ticks, process RSS/physical RAM and rolling FPS; logs Game initialization and local world-open entry without recording world names or paths."
     },
     {
       "file": "gles2-entity-overlay-textures.py",

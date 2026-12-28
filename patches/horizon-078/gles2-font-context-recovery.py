@@ -23,59 +23,40 @@ def replace_exactly(source: str, old: str, new: str, expected: int, label: str) 
 
 
 def wrap_page_transaction(source: str) -> str:
+    start = source.find("    pub(crate) fn draw_pages_at(")
+    end = source.find("    pub(crate) fn present(", start)
+    if start < 0 or end < 0:
+        raise SystemExit("Could not isolate Runtime::draw_pages_at for transactional glyph recovery")
+    method = source[start:end]
     marker = "let result = (|| -> Result<bool, String> {"
-    if marker in source:
+    if marker in method:
         return source
-    source = replace_once(
-        source,
-        """    ) -> Result<(), String> {
-        self.ensure_window_generation(generation)?;
-        self.ensure_surface_attached()?;
-        self.hud_ready = false;
-        self.ensure_context_current()?;
-        self.frame_context_generation = self.context_generation;
-""",
-        """    ) -> Result<bool, String> {
-        let result = (|| -> Result<bool, String> {
-        self.ensure_window_generation(generation)?;
-        self.ensure_surface_attached()?;
-        self.hud_ready = false;
-        self.ensure_context_current()?;
-        if self.hud_font_recovery.take_invalidated() {
-            atlas.font.reset_cache();
-            return Ok(false);
-        }
-        self.frame_context_generation = self.context_generation;
-""",
-        "wrap draw_pages_at in a failure-safe frame transaction",
+    signature = ") -> Result<(), String> {"
+    if method.count(signature) != 1:
+        raise SystemExit(f"draw_pages_at return signature: expected one anchor, found {method.count(signature)}")
+    method = method.replace(signature, ") -> Result<bool, String> {\n        let result = (|| -> Result<bool, String> {", 1)
+    context_anchor = "        self.ensure_context_current()?;\n"
+    if method.count(context_anchor) != 1:
+        raise SystemExit(f"draw_pages_at context anchor: expected one source anchor, found {method.count(context_anchor)}")
+    method = method.replace(
+        context_anchor,
+        context_anchor + "        if self.hud_font_recovery.take_invalidated() {\n            atlas.font.reset_cache();\n            return Ok(false);\n        }\n",
+        1,
     )
-    source = replace_once(
-        source,
-        """        self.hud_ready = true;
-        Ok(())
-    }
-
-    pub(crate) fn present(&mut self, generation: WindowGeneration) -> Result<(), String> {
-""",
-        """        self.hud_ready = true;
-        Ok(true)
-        })();
-        if result.is_err() {
-            self.hud_ready = false;
-            self.hud_font_recovery.invalidate();
-        }
-        result
-    }
-
-    pub(crate) fn present(&mut self, generation: WindowGeneration) -> Result<(), String> {
-""",
-        "invalidate and retry glyph upload after any failed page frame transaction",
+    finish = "        self.hud_ready = true;\n        Ok(())\n    }\n"
+    if method.count(finish) != 1:
+        raise SystemExit(f"draw_pages_at completion anchor: expected one source anchor, found {method.count(finish)}")
+    method = method.replace(
+        finish,
+        "        self.hud_ready = true;\n        Ok(true)\n        })();\n        if result.is_err() {\n            self.hud_ready = false;\n            self.hud_font_recovery.invalidate();\n        }\n        result\n    }\n",
+        1,
     )
-    start = source.index("        let result = (|| -> Result<bool, String> {\n") + len("        let result = (|| -> Result<bool, String> {\n")
-    end = source.index("        })();\n        if result.is_err()", start)
-    body = source[start:end]
+    body_start = method.index("        let result = (|| -> Result<bool, String> {\n") + len("        let result = (|| -> Result<bool, String> {\n")
+    body_end = method.index("        })();\n        if result.is_err()", body_start)
+    body = method[body_start:body_end]
     body = "".join(("    " + line if line.strip() else line) for line in body.splitlines(keepends=True))
-    return source[:start] + body + source[end:]
+    method = method[:body_start] + body + method[body_end:]
+    return source[:start] + method + source[end:]
 
 
 def wrap_present_transaction(source: str) -> str:
