@@ -29,6 +29,7 @@ def main() -> None:
     lightning_module = (HERE / "gles2_lightning.rs").read_text(encoding="utf-8")
     lightning_installer = (HERE / "gles2-lightning-module.py").read_text(encoding="utf-8")
     native_entity = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
+    native_entity_policy = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_entity_pass_policy.h").read_text(encoding="utf-8")
     native_bridge = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
     native_prefix = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
     native_lightning = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_v1_lightning.h").read_text(encoding="utf-8")
@@ -154,13 +155,17 @@ def main() -> None:
         "gles2_is_vanilla_lightning_batch(vertices, count)",
     ):
         require(marker in entity_draw or marker in native_entity, "native lightning/additive shader/draw no longer matches fs_celestial alpha and depth semantics: " + marker)
-    require("switch (entity_gl_state.blend_mode)" in entity_draw
-            and "case EntityBlendMode::Additive:" in entity_draw
-            and "glBlendFunc(GL_SRC_ALPHA, GL_ONE);" in entity_draw
-            and "case EntityBlendMode::Alpha:" in entity_draw
-            and "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA," in entity_draw
-            and "GL_ONE, GL_ONE_MINUS_SRC_ALPHA);" in entity_draw,
-            "native additive must use SRC_ALPHA/ONE while ordinary entities match WGPU's separate RGB/alpha factors")
+    require("glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb)," in entity_draw
+            and "EntityBlendFactor src_rgb = EntityBlendFactor::SrcAlpha;" in native_entity_policy
+            and "EntityBlendFactor dst_rgb = EntityBlendFactor::OneMinusSrcAlpha;" in native_entity_policy
+            and "EntityBlendFactor src_alpha = EntityBlendFactor::One;" in native_entity_policy
+            and "EntityBlendFactor dst_alpha = EntityBlendFactor::OneMinusSrcAlpha;" in native_entity_policy
+            and "} else if (policy.additive) {" in native_entity_policy
+            and "state.src_rgb = EntityBlendFactor::SrcAlpha;" in native_entity_policy
+            and "state.dst_rgb = EntityBlendFactor::One;" in native_entity_policy
+            and "state.src_alpha = EntityBlendFactor::SrcAlpha;" in native_entity_policy
+            and "state.dst_alpha = EntityBlendFactor::One;" in native_entity_policy,
+            "shared native entity policy must apply WGPU separate alpha factors for ordinary entities and SRC_ALPHA/ONE for classic additive batches")
     oit_gate = game_backend.find("if self.improved_transparency")
     hdr_gate = game_backend.find("if self.hdr_enabled", oit_gate)
     runtime_dispatch = game_backend.find("self.runtime\n            .render_game_frame(", hdr_gate)
