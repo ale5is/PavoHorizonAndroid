@@ -17,6 +17,7 @@ bridge_header = (root / "horizon_gles2_bridge.h").read_text(encoding="utf-8")
 bridge_source = (root / "horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
 frame_header = (root / "horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
 prefix_header = (root / "gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
+pass_policy = (root / "gles2_frame_entity_pass_policy.h").read_text(encoding="utf-8")
 hud_header = (root / "gles2_hud_renderer.h").read_text(encoding="utf-8")
 hud_source = (root / "gles2_hud_renderer.cpp").read_text(encoding="utf-8")
 hud_runs = (root / "gles2_hud_runs.h").read_text(encoding="utf-8")
@@ -211,21 +212,24 @@ for label, candidate, markers in [
         "frame_v1_scalar_decoders_validate_finite_values_and_canonical_bool32",
         "frame_v1_optional_f32x4_decoder_preserves_absent_and_present_values",
     )),
-    ("Native entity armor-glint routing", android_build_patch + bridge_source + frame_header, (
+    ("Native entity armor-glint routing", android_build_patch + bridge_source + frame_header + pass_policy, (
         "if !overlay_filter.is_empty() && !overlay_filter.contains(&((quad[0].layer & 0xffff) as u16))",
         "copy_entity_vertices_filtered_into(&source, &[], &mut output, &[0, 7, 8, 9, 10, 36, 6])",
-        "static constexpr std::uint16_t kDefaultOverlays[]",
-        "case PAVO_FRAME_ENTITY_PASS_DEFAULT:",
-        "case PAVO_FRAME_ENTITY_PASS_TEXT:",
-        "case PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_ITEM:",
-        "case PAVO_FRAME_ENTITY_PASS_ADDITIVE:",
-        "entity_field_id = 49u;",
-        "case PAVO_FRAME_ENTITY_PASS_SEE_THROUGH:",
-        "entity_field_id = 50u;",
-        "case PAVO_FRAME_ENTITY_PASS_CELESTIAL:",
-        "entity_field_id = 52u;",
-        "case PAVO_FRAME_ENTITY_PASS_HAND:",
-        "entity_field_id = 54u;",
+        "inline constexpr std::uint16_t kEntityDefaultOverlays[]",
+        "case 0u:",
+        "policy.overlay_filter = EntityOverlayFilter::Default;",
+        "case 1u:",
+        "policy.overlay_filter = EntityOverlayFilter::Text;",
+        "case 2u:",
+        "policy.overlay_filter = EntityOverlayFilter::TranslucentItem;",
+        "case 9u:",
+        "policy.field_id = 49u;",
+        "case 10u:",
+        "policy.field_id = 50u;",
+        "case 11u:",
+        "policy.field_id = 52u;",
+        "case 12u:",
+        "policy.field_id = 54u;",
         "entity_field.data, entity_field.payload_bytes, quad, quad_context",
         "entity_converter_filters_supported_material_runs_without_reordering_quads",
         "[0u32, 35, 14, 13, 15, 7, 8, 9, 10, 32, 33, 36, 0, 6]",
@@ -295,9 +299,11 @@ for label, candidate, markers in [
         "abandoned: bool",
         "self.abandoned = true",
         "self.renderer.abandon();",
-        "self.renderer = super::gles2_native::Backend::new()?;",
+        "let mut candidate = super::gles2_native::Backend::new()?;",
+        "replay_cached_resources(",
+        "let old = std::mem::replace(&mut self.renderer, candidate);",
     )),
-    ("Native Frame v1 entity material-pass ABI and CPU reference conversion", android_build_patch + bridge_header + bridge_source + frame_header, (
+    ("Native Frame v1 entity material-pass ABI and CPU reference conversion", android_build_patch + bridge_header + bridge_source + frame_header + pass_policy, (
         "glint_alpha: f32, glint_ticks: f32, additive: i32, see_through: i32, polygon_offset: i32, water_mask: i32, entity_shadow: i32, translucent_item: i32, nether_lighting: i32,",
         "polygon_offset: bool,",
         "water_mask: bool,",
@@ -313,8 +319,16 @@ for label, candidate, markers in [
         "pub(crate) fn energy_swirl_layers_supported(",
         "const bool packed_uv_metadata = beacon || end_portal || crumbling || energy_swirl;",
         "energy_swirl_contract_preserves_packed_sprite_origin_and_size",
-        "case PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL:",
-        "case PAVO_FRAME_ENTITY_PASS_ADDITIVE:",
+        "case 6u:",
+        "policy.overlay_filter = EntityOverlayFilter::EnergySwirl;",
+        "case 9u:",
+        "policy.field_id = 49u;",
+        "case 10u:",
+        "policy.field_id = 50u;",
+        "case 11u:",
+        "policy.field_id = 52u;",
+        "case 12u:",
+        "policy.field_id = 54u;",
         "fn entity_converter_filters_supported_material_runs_without_reordering_quads()",
         "fn entity_converter_preserves_armor_glint_uv_when_filtered()",
         "overlay_filter: &[u16]",
@@ -511,9 +525,10 @@ required_source = [
     "glGetFloatv(GL_POLYGON_OFFSET_UNITS, &polygon_offset_units_)",
     "glPolygonOffset(polygon_offset_factor_, polygon_offset_units_)",
     "glCullFace(static_cast<GLenum>(cull_mode_))",
-    "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
-    "glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);",
-    "glColorMask(!water_mask, !water_mask, !water_mask, !water_mask);",
+    "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
+    "glDepthMask(entity_gl_state.depth_write);",
+    "glColorMask(entity_gl_state.color_write, entity_gl_state.color_write,",
+    "switch (entity_gl_state.blend_mode)",
     "const GLuint entity_program = water_mask ? water_mask_program_ :",
     "(entity_shadow ? entity_shadow_program_ :\n             (has_energy_swirl ? energy_swirl_program_ : translucent_program_));",
     "bool Gles2TerrainRenderer::supports_energy_swirl(int atlas_width, int atlas_height) const",
@@ -524,8 +539,8 @@ required_source = [
     "energy_swirl_program_ = link_program(energy_swirl_fragment.c_str(), fragment_highp_available_, error_, sizeof(error_));",
     "if (energy_swirl_program_) glDeleteProgram(energy_swirl_program_);",
     "energy_swirl_program_ = 0;",
-    "if (polygon_offset || entity_shadow || crumbling)",
-    "glPolygonOffset(1.0f, 10.0f);",
+    "if (entity_gl_state.polygon_offset)",
+    "glPolygonOffset(entity_gl_state.polygon_factor, entity_gl_state.polygon_units);",
     "const char* kWaterMaskFragmentShader = R\"GLSL(#version 100",
     "const char* kEntityShadowFragmentShader = R\"GLSL(#version 100",
     "entity_shadow_program_ = link_program(entity_shadow_fragment.c_str(), fragment_highp_available_, error_, sizeof(error_));",
@@ -537,7 +552,6 @@ required_source = [
     "water_mask_program_ = 0;",
     "glCullFace(GL_BACK);",
     "glEnable(GL_POLYGON_OFFSET_FILL);",
-    "glPolygonOffset(1.0f, 10.0f);",
     "glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous_array_buffer_binding_)",
     "glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previous_array_buffer_binding_))",
     "bool Gles2TerrainRenderer::cache_uniforms",
@@ -575,7 +589,7 @@ required_source = [
     "range.first, range.second",
     "index <= 7",
     "glEnableVertexAttribArray(7)",
-    "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
+    "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
     "glDepthMask(GL_FALSE)",
     "glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)",
     "v_material.x * 119.0",
@@ -1003,19 +1017,18 @@ for item in [
     "(water_mask && (entity_shadow || translucent_item))",
     "(entity_shadow && translucent_item)",
     "(water_mask && !water_mask_program_)",
-    "if (see_through || polygon_offset || entity_shadow || crumbling)",
-    "if (polygon_offset || entity_shadow || crumbling)",
-    "if (entity_shadow) glPolygonOffset(0.015f, 128.0f);",
+    "if (entity_gl_state.cull_back)",
+    "if (entity_gl_state.polygon_offset)",
     "glEnable(GL_CULL_FACE);",
-    "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);",
-    "glDepthMask(!additive && !see_through && !entity_shadow && !translucent_item && !celestial && !crumbling && !has_energy_swirl);",
+    "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
+    "glDepthMask(entity_gl_state.depth_write);",
     "const GLsizeiptr required_bytes =",
     "if (!entity_vbo_ || static_cast<std::size_t>(required_bytes) > entity_vbo_capacity_bytes_)",
     "glGenBuffers(1, &replacement_buffer);",
     "glBufferData(GL_ARRAY_BUFFER, required_bytes, upload_vertices, GL_STREAM_DRAW);",
     "glBufferData(GL_ARRAY_BUFFER,\n                         static_cast<GLsizeiptr>(entity_vbo_capacity_bytes_),\n                         nullptr, GL_STREAM_DRAW);",
     "glBufferSubData(GL_ARRAY_BUFFER, 0, required_bytes, upload_vertices);",
-    "if (water_mask)",
+    "case EntityBlendMode::Disabled:",
     "glDisable(GL_BLEND);",
     "draw_buffer_range(entity_program, entity_uniforms, entity_vbo_, 0,",
 ]:
@@ -1622,15 +1635,16 @@ entity_draw_end = source.find("bool Gles2TerrainRenderer::clear_depth_for_hand()
 if min(entity_draw_start, entity_draw_end) < 0:
     raise SystemExit("FAIL: could not isolate native entity material draw state")
 entity_draw = source[entity_draw_start:entity_draw_end]
-additive_branch = entity_draw.find("if (additive) {")
+blend_switch = entity_draw.find("switch (entity_gl_state.blend_mode)")
+additive_branch = entity_draw.find("case EntityBlendMode::Additive:", blend_switch)
 additive_blend = entity_draw.find("glBlendFunc(GL_SRC_ALPHA, GL_ONE);", additive_branch)
-ordinary_branch = entity_draw.find("} else {", additive_blend)
+ordinary_branch = entity_draw.find("case EntityBlendMode::Alpha:", additive_blend)
 ordinary_blend = entity_draw.find(
     "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,", ordinary_branch
 )
 ordinary_alpha = entity_draw.find("GL_ONE, GL_ONE_MINUS_SRC_ALPHA);", ordinary_blend)
-if min(additive_branch, additive_blend, ordinary_branch, ordinary_blend, ordinary_alpha) < 0 or not (
-    additive_branch < additive_blend < ordinary_branch < ordinary_blend < ordinary_alpha
+if min(blend_switch, additive_branch, additive_blend, ordinary_branch, ordinary_blend, ordinary_alpha) < 0 or not (
+    blend_switch < additive_branch < additive_blend < ordinary_branch < ordinary_blend < ordinary_alpha
 ):
     raise SystemExit("FAIL: ordinary entity alpha blending must match WGPU ALPHA_BLENDING while additive remains SRC_ALPHA/ONE")
 if "let alpha_blend = wgpu::BlendState::ALPHA_BLENDING;" not in pinned_gfx:

@@ -24,6 +24,7 @@ require(gfx, "wgpu::CompareFunction::GreaterEqual", "world depth comparison")
 require(gfx, "wgpu::LoadOp::Clear(0.0)", "world depth clear")
 
 terrain = read(CPP / "gles2_terrain_renderer.cpp")
+entity_policy = read(CPP / "gles2_frame_entity_pass_policy.h")
 sections_at = terrain.find("void Gles2TerrainRenderer::draw_sections(")
 entity_at = terrain.find("bool Gles2TerrainRenderer::draw_entity_batch(")
 if sections_at < 0 or entity_at < 0:
@@ -31,10 +32,13 @@ if sections_at < 0 or entity_at < 0:
 sections = terrain[sections_at:entity_at]
 entities = terrain[entity_at:]
 require(sections, "glDepthFunc(GL_GEQUAL);", "solid/translucent terrain depth")
-require(entities, "glDepthFunc((see_through || celestial) ? GL_ALWAYS : GL_GEQUAL);", "entity/water/shadow/celestial depth")
+require(entities, "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);", "shared entity/water/shadow/celestial depth policy")
+require(entities, "glDepthMask(entity_gl_state.depth_write);", "shared entity/water/shadow/celestial depth-write policy")
 require(terrain, "clip.z = 2.0 * clip.z - clip.w;", "WGPU [0,1] to GLES [-1,1] clip-depth remap")
-require(terrain, "glPolygonOffset(1.0f, 10.0f);", "reversed-Z text depth bias")
-require(terrain, "glPolygonOffset(0.015f, 128.0f);", "reversed-Z entity-shadow depth bias")
+require(entities, "glPolygonOffset(entity_gl_state.polygon_factor, entity_gl_state.polygon_units);", "shared entity polygon-offset application")
+require(entity_policy, "state.depth_function = (policy.see_through || policy.celestial)", "reversed-Z see-through/celestial comparison policy")
+require(entity_policy, "state.polygon_factor = policy.entity_shadow ? 0.015f : 1.0f;", "reversed-Z entity/text polygon factor")
+require(entity_policy, "state.polygon_units = policy.entity_shadow ? 128.0f : 10.0f;", "reversed-Z entity/text polygon units")
 if "GL_LEQUAL" in sections or "GL_LEQUAL" in entities:
     raise SystemExit("World terrain/entity draw path still contains forward-Z GL_LEQUAL")
 
