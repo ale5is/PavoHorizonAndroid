@@ -63,16 +63,32 @@ def main() -> None:
     require("fn terrain_recovery_replacement_peak_within_budget(" in rust
             and "replacement_peak_budget_accepts_under_and_exact_but_rejects_over" in rust,
             "Rust recovery helper and under/exact/over boundary test are required")
-    for method in ("fn check_section_cache_budget(", "fn check_lod_cache_budget(",
-                   "fn upload_section(", "fn upload_lod("):
-        # The file also embeds the lower-level native bridge methods with the
-        # same names. Check the Runtime implementation, which is the final
-        # occurrence and owns the recovery-cache accounting.
+    method_specs = (
+        ("fn check_section_cache_budget(", "replacement"),
+        ("fn check_lod_cache_budget(", "replacement"),
+        # Runtime's public upload methods own the final cached Vec allocations.
+        # Match their visibility explicitly: the replay-test FakeTarget also
+        # implements upload_section later in this generated source template.
+        ("pub(crate) fn upload_section(", "replacement_bytes"),
+        ("pub(crate) fn upload_lod(", "replacement_bytes"),
+    )
+    for method, replacement_name in method_specs:
         start = rust.rfind(method)
         require(start >= 0, f"Rust recovery method missing: {method}")
         body = rust[start: start + 9000]
-        require("terrain_recovery_replacement_peak_within_budget(self.recovery_cache_bytes," in body,
+        require(f"terrain_recovery_replacement_peak_within_budget(self.recovery_cache_bytes, {replacement_name})" in body,
                 f"{method} must count old cached bytes + replacement bytes")
+    section_upload_runtime = rust[rust.rfind("pub(crate) fn upload_section("):]
+    require("let previous_bytes = match self.cached_sections.get(&key)" in section_upload_runtime
+            and "checked_sub(previous_bytes)" in section_upload_runtime
+            and "checked_add(replacement_bytes)" in section_upload_runtime,
+            "Runtime section upload must subtract the previous cache entry before adding its replacement")
+    lod_upload_runtime = rust[rust.rfind("pub(crate) fn upload_lod("):]
+    require("let previous_cached_bytes = match self.cached_lods.get(&key)" in lod_upload_runtime
+            and "let previous_retiring_bytes = match self.retiring_lods.get(&key)" in lod_upload_runtime
+            and "checked_sub(previous_bytes)" in lod_upload_runtime
+            and "checked_add(replacement_bytes)" in lod_upload_runtime,
+            "Runtime LOD upload must subtract cached and retiring entries before adding its replacement")
     for method, copy_marker in (("fn upload_horizon_section(", "copy_section_vertices(&mesh.solid"),
                                 ("fn upload_lod_mesh(", "copy_section_vertices(&mesh.solid")):
         start = rust.find(method)
