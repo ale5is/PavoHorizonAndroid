@@ -188,6 +188,15 @@ REQUIRED_FILES = [
     "tools/android5_game_screen_hud_contract.py",
     "tools/check_android5_game_active_inventory_ui.py",
     "tools/test_android5_game_active_inventory_ui_patcher.py",
+    "patches/horizon-078/android5-touch-release.py",
+    "tools/test_android5_touch_release_patcher.py",
+    "tools/check_android5_touch_release.py",
+    "patches/horizon-078/android-opensl-audio.py",
+    "tools/test_android5_opensl_audio_patcher.py",
+    "tools/check_android5_opensl_audio.py",
+    "patches/horizon-078/gles2-font-context-recovery.py",
+    "tools/test_android5_gles2_font_context_recovery_patcher.py",
+    "tools/check_android5_gles2_font_context_recovery.py",
     "tools/android5_workflow_contract.py",
     "tools/test_android5_live_renderer_workflow_contract.py",
     "tools/run_android5_native_runtime_tests.py",
@@ -503,7 +512,8 @@ def check_source_map(pinned_source_root: Path | None = None) -> tuple[int, int, 
     subsystem_by_id = {item["id"]: item for item in subsystem_items}
     audio_subsystem = subsystem_by_id.get("audio", {})
     if audio_subsystem.get("migration_state") != "opensl-es-source-adapter-integrated-target-validation-pending" or not {
-        "patches/horizon-078/android-opensl-audio.py", "tools/check_android5_opensl_audio.py"
+        "patches/horizon-078/android-opensl-audio.py", "tools/check_android5_opensl_audio.py",
+        "tools/test_android5_opensl_audio_patcher.py"
     }.issubset(set(audio_subsystem.get("local_targets", []))):
         fail("audio source-map state must describe the integrated OpenSL adapter and pending target validation")
     narrator_subsystem = subsystem_by_id.get("narrator", {})

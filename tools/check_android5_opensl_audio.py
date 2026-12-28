@@ -93,7 +93,12 @@ def validate_installed_source(root: Path) -> None:
         "pavo_opensl_is_healthy", "pub(super) fn is_healthy(&self)",
         "PcmRing", "UnsafeCell<[i16; RING_SAMPLES]>", "AtomicUsize",
         '#[cfg(any(target_os = "android", test))]\n    fn free(&self) -> usize {',
-        "fn mixer_worker", "mix(&mut state", "callback.ring.pop(output)",
+        "fn mixer_worker", "mix(&mut state", "render_pcm(&callback.ring, output)",
+        "fn encode_pcm16_stereo(input: &[f32], output: &mut [i16]) -> bool",
+        "fn render_pcm(ring: &PcmRing, output: &mut [i16]) -> usize",
+        "mixer_pcm16_ring_and_callback_preserve_stereo_order_and_zero_underrun",
+        "floating[0] > 0.0 && floating[2] < 0.0",
+        "floating.chunks_exact(2).all(|frame| (frame[0] - frame[1]).abs() < 1.0e-6)",
         "RING_SAMPLES: usize = 16_384", "BUFFER_SAMPLES: usize = 2048",
         "preserves_order_across_wraparound", "rejects_overflow_without_publishing_partial_pcm",
         "partial_pop_reports_only_published_samples",
@@ -297,7 +302,14 @@ def main() -> None:
         "pavo_opensl_create", "pavo_opensl_destroy", "pavo_opensl_pause", "pavo_opensl_resume", "Arc<Mutex<Mixer>>",
             "pavo_opensl_is_healthy", "pub(super) fn is_healthy(&self)",
             "PcmRing", "UnsafeCell<[i16; RING_SAMPLES]>", "AtomicUsize",
-            "fn mixer_worker", "mix(&mut state", "callback.ring.pop(output)",
+            "fn mixer_worker", "mix(&mut state", "fn encode_pcm16_stereo(input: &[f32], output: &mut [i16]) -> bool",
+            "fn render_pcm(ring: &PcmRing, output: &mut [i16]) -> usize", "render_pcm(&callback.ring, output)",
+            "encode_pcm16_stereo(&floating, &mut pcm)",
+            "mixer_pcm16_ring_and_callback_preserve_stereo_order_and_zero_underrun",
+            "floating[0] > 0.0 && floating[2] < 0.0",
+            "floating.chunks_exact(2).all(|frame| (frame[0] - frame[1]).abs() < 1.0e-6)",
+            "pcm16_encoder_clamps_samples_and_rejects_malformed_buffers",
+            "callback_underflow_zero_fills_the_unavailable_tail",
             "RING_SAMPLES: usize = 16_384", "BUFFER_SAMPLES: usize = 2048",
             "preserves_order_across_wraparound", "rejects_overflow_without_publishing_partial_pcm",
             "partial_pop_reports_only_published_samples",
@@ -334,6 +346,20 @@ def main() -> None:
         callback = rust[callback_start:callback_end] if callback_start >= 0 and callback_end > callback_start else ""
         require(bool(callback) and all(marker not in callback for marker in ("Mutex", "mix(", "Vec<", "resize(", "thread::", "sleep(")),
                 "OpenSL real-time callback must only drain the preallocated lock-free PCM ring")
+        render_start = rust.find("fn render_pcm(ring: &PcmRing")
+        render_end = rust.find("\n}\n", render_start)
+        render_body = rust[render_start:render_end] if render_start >= 0 and render_end > render_start else ""
+        require(bool(render_body) and render_body.find("output.fill(0)") < render_body.find("ring.pop(output)"),
+                "callback render helper must zero-fill the complete output before draining available PCM")
+        worker_start = rust.find("fn mixer_worker(")
+        worker_end = rust.find("pub(super) struct OpenSlStream", worker_start)
+        worker_body = rust[worker_start:worker_end] if worker_start >= 0 and worker_end > worker_start else ""
+        prime_start = rust.find("pub(super) fn new(mixer: Arc<Mutex<Mixer>>)")
+        prime_end = rust.find("pub(super) fn is_healthy", prime_start)
+        prime_body = rust[prime_start:prime_end] if prime_start >= 0 and prime_end > prime_start else ""
+        require("encode_pcm16_stereo(&floating, &mut pcm)" in worker_body
+                and "encode_pcm16_stereo(&floating, &mut pcm)" in prime_body,
+                "mixer worker and initial queue priming must share one PCM16 encoder")
         require("fn push(&self, input: &[i16])" in rust and "fn pop(&self, output: &mut [i16])" in rust
                 and "Ordering::Release" in rust and "Ordering::Acquire" in rust,
                 "SPSC PCM ring is missing bounded producer/consumer publication ordering")

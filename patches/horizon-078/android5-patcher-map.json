@@ -21,7 +21,19 @@
     },
     {
       "file": "tools/check_android5_opensl_audio.py",
-      "purpose": "Replays the API-22 patch â†’ platform dependency split â†’ OpenSL patcher order, validates CPAL target gating and Cargo.lock, and optionally checks the actual patched source root supplied by the workflow."
+      "purpose": "Replays the API-22 patch â†’ platform dependency split â†’ OpenSL patcher order, validates CPAL target gating/Cargo.lock and the shared mixer/PCM16 encoder plus zero-filled callback drain helpers, and optionally checks the actual patched source root supplied by the workflow."
+    },
+    {
+      "file": "tools/test_android5_opensl_audio_patcher.py",
+      "purpose": "Runs the isolated OpenSL patcher/checker contract; the diagnostic workflow additionally runs the generated Rust audio::opensl::pcm_pipeline_tests host suite for Mixer→PCM16→SPSC ring→callback sample order, clipping, malformed buffers and underrun."
+    },
+    {
+      "file": "tools/test_android5_gles2_font_context_recovery_patcher.py",
+      "purpose": "Fixture-tests dynamic glyph replay after EGL context loss, stale HUD batch discard, presentation gating, idempotence and fail-closed no-partial-write behavior."
+    },
+    {
+      "file": "tools/check_android5_gles2_font_context_recovery.py",
+      "purpose": "Checks the generated Font pending-patch reset, Gles2HudFontRecovery state, EGL invalidation hooks and launcher/Game present-skip wiring."
     },
     {
       "file": "tools/run_android5_native_runtime_tests.py",
@@ -110,11 +122,13 @@
     "launcher-gles2-ui.py",
     "launcher-gles2-runtime-handoff.py",
     "android-api22-input.py",
+    "android5-touch-release.py",
     "android-opensl-audio.py",
     "android5-sprite-policy.py",
     "android5-streaming-mailbox-budget.py",
     "renderer-display-backend.py",
     "renderer-game-android-split.py",
+    "gles2-font-context-recovery.py",
     "android5-packaging.py"
   ],
   "patchers": [
@@ -156,6 +170,18 @@
         "gles2-egl-diagnostics.py"
       ],
       "reason": "Installs the event-thread Runtime and native bridge, bounded terrain/asset recovery, live lightmap updates, and per-section/per-LOD sprite-layer residency metadata used to select block animations without rescanning terrain vertices. Cloud CPU mesh/source bitmap survive EGL context loss; cloud VBO residency is invalidated by context generation and re-uploaded before drawing, including unchanged mesh keys. Atlas initialization preflights the padded 2 MiB packed atlas and complete raw/recovery/packed-CPU/GPU peak (68 MiB + 1 KiB) before recovery copies or packed allocation; raw recovery remains capped at 32 MiB and atlas replacement fails closed. Copies the bounded GLES2 field-40 glowing-entity outline renderer/contract into the Android native build; its four-vertex VBO is preflighted before frame clear and composited after the hand through silhouette, Sobel, separable blur, and alpha-blit passes. Copies and tracks the lightning-batch, End portal projection/time/atlas contract, and terrain-partition headers required by the C++ translation units. Field 60 shader game time and field 61 shared-atlas sprite rectangles feed the vanilla 15-layer End portal and 16-layer End gateway branch in the ordinary entity material pass; position-only portal quads, normalized sprite bounds, atlas pixels and time are validated before clear and again before native upload. Every entity, additive, see-through, celestial and first-person-hand position/UV/glint payload plus the selected dynamic-light values are also rejected as non-finite before frame clear, so malformed Frame v1 data cannot partially replace the previous presentable frame. Field-57 PackInputs use a pure fail-closed predicate before GLES2 begin_frame/frame clear; generated Rust regressions cover vanilla defaults and active packs with unknown/known biome metadata."
+    },
+    {
+      "file": "gles2-font-context-recovery.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": [
+        "gles2-native-build.py",
+        "gles2-hud-adapter.py",
+        "renderer-gles2-game-backend.py",
+        "renderer-loading-gles2.py",
+        "renderer-game-dispatch.py"
+      ],
+      "reason": "Clears never-uploaded glyph patches when Font::reset_cache runs, coalesces EGL/context/HUD invalidation, resets and skips already-built stale HUD batches before frame clear, and suppresses launcher/Game presentation for discarded batches. Failed native HUD draws, frame transactions and EGL swaps schedule a deterministic next-frame glyph replay."
     },
     {
       "file": "gles2-entity-overlay-textures.py",
@@ -278,12 +304,20 @@
       "reason": "Gates runtime permissions, WindowInsets and VibrationEffect to supported SDKs; preserves API22 install-time storage permission and fixes gamepad removal/Back-key semantics."
     },
     {
+      "file": "android5-touch-release.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": [
+        "android-api22-input.py"
+      ],
+      "reason": "Drains latched Shift/Ctrl modifiers together with held touch keys and routes their release edges through Game::mapped_key so ToggleKeyMappings cannot remain stuck after cancellation, focus loss or backgrounding; preserves custom-button-before-key release ordering and the F3 cancellation path."
+    },
+    {
       "file": "android-opensl-audio.py",
       "status": "active-diagnostic-workflow",
       "depends_on": [
         "platform-dependency-split.py"
       ],
-      "reason": "Replaces Android CPAL/AAudio output with an API22 OpenSL ES PCM backend; mixes on a worker thread and drains a bounded SPSC PCM ring in the native callback."
+      "reason": "Replaces Android CPAL/AAudio output with an API22 OpenSL ES PCM backend; mixes on a worker thread, shares one checked stereo-float-to-PCM16 encoder between worker and initial queue priming, and drains a bounded SPSC PCM ring through a zero-filling callback helper. Host tests exercise Mixer→PCM16→ring→callback ordering and underflow without Android FFI."
     },
     {
       "file": "android5-sprite-policy.py",
@@ -1249,6 +1283,16 @@
       "file": "test_android5_live_renderer_workflow_contract.py",
       "runs_after": "renderer-loading-android-gles2-only.py",
       "purpose": "Regression-tests the API-22 ARMv7 low-memory build command, exact guarded step count, and separation between native-library artifact upload and optional diagnostic APK packaging."
+    },
+    {
+      "file": "test_android5_touch_release_patcher.py",
+      "runs_after": "android5-touch-release.py",
+      "purpose": "Behavior-tests release draining for shared held keys, latched Shift/Ctrl and F3; verifies one release per logical key, idempotent second cleanup, patcher byte-idempotence and fail-closed missing anchors."
+    },
+    {
+      "file": "check_android5_touch_release.py",
+      "runs_after": "android5-touch-release.py",
+      "purpose": "Checks the generated Game cancellation path dispatches latched modifiers through mapped_key(false), preserves custom-button release ordering, and retains the F3 and ordinary-key release paths."
     },
     {
       "file": "test_gles2_terrain_adapter_patcher.py",

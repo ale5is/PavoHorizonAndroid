@@ -145,6 +145,17 @@ class WorkflowContractTests(unittest.TestCase):
         )
         self.assertTrue(any("single-line fail-closed" in item for item in workflow_contract_blockers(broken)))
 
+    def test_dynamic_gles2_font_recovery_is_patched_checked_and_rust_tested_before_live_gate(self):
+        start = self.workflow.index("- name: Recover dynamic GLES2 HUD glyphs after EGL context loss")
+        gate = self.workflow.index("- name: Check live GLES2 integration readiness")
+        step = self.workflow[start:gate]
+        self.assertIn("patches/horizon-078/gles2-font-context-recovery.py", step)
+        self.assertIn("tools/test_android5_gles2_font_context_recovery_patcher.py", step)
+        self.assertIn("tools/check_android5_gles2_font_context_recovery.py", step)
+        self.assertIn("cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry", step)
+        self.assertIn("cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again", step)
+        self.assertEqual(workflow_contract_blockers(self.workflow), [])
+
     def test_live_renderer_gate_matches_the_actual_single_line_wgpu_blend_call(self):
         checker = LIVE_RENDERER_CHECKER.read_text(encoding="utf-8")
         line_renderer = LINE_RENDERER.read_text(encoding="utf-8")

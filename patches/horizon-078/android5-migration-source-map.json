@@ -559,11 +559,14 @@
       "id": "resource-and-context-recovery",
       "scope": "baseline",
       "state": "partial",
-      "blocker": "The HUD adapter preserves ordered vertices/blend runs, glyph patches and animated atlas rectangles; EGL Runtime generation-aware suspend/resume and bounded atlas/lightmap/mesh replay exist. Complete world/GUI atlas, font/glyph, glint, portal, block/entity texture and resource-pack replacement/context-loss coverage are not all connected or verified on hardware.",
+      "blocker": "Dynamic HUD glyph replay now has a source-level recovery path: Font::reset_cache discards pending patches, EGL/context/HUD/draw/present invalidations coalesce, and launcher/Game skip stale batches before present. Complete world/GUI atlas, glint, portal, block/entity texture and resource-pack replacement/context-loss coverage are still not all connected or verified on hardware.",
       "evidence": [
         "patches/horizon-078/ANDROID5-GLES2-BACKEND-CONTRACT.md",
         "patches/horizon-078/ANDROID5-GAME-FRAME-MIGRATION.md",
-        "patches/horizon-078/gles2-native-build.py"
+        "patches/horizon-078/gles2-native-build.py",
+        "patches/horizon-078/gles2-font-context-recovery.py",
+        "tools/test_android5_gles2_font_context_recovery_patcher.py",
+        "tools/check_android5_gles2_font_context_recovery.py"
       ],
       "acceptance": "Every live texture/buffer/FBO has one owner and generation; all source data survives context loss within checked memory budgets; animations and atlas updates replay without duplicate full-atlas allocations."
     },
@@ -597,11 +600,14 @@
       "id": "android-input-hud-routing",
       "scope": "baseline",
       "state": "partial",
-      "blocker": "All in-game Screen variants and common chat, tab-list, toast, sign/book/document and mod-browser overlays now have a verified Game::hud/hud_layers -> HudBatch -> Gles2GameBackend -> EGL event-12 draw path; atlas patches upload before clear and animation state commits only after HUD draw. Game touch begin/move/end/cancel, touch UI ownership, controller, keyboard and IME routes remain in the Game input path. End-to-end multi-finger ownership, D-pad/gamepad reconnect, key-up/down, IME/focus-loss and visible HUD action behavior still need live Philips testing.",
+      "blocker": "All in-game Screen variants and common chat, tab-list, toast, sign/book/document and mod-browser overlays now have a verified Game::hud/hud_layers -> HudBatch -> Gles2GameBackend -> EGL event-12 draw path; atlas patches upload before clear and animation state commits only after HUD draw. Game touch begin/move/end/cancel, touch UI ownership, controller, keyboard and IME routes remain in the Game input path. Latched Shift/Ctrl cleanup now drains owned keys and sends mapped release edges on cancel/focus loss. End-to-end multi-finger ownership, D-pad/gamepad reconnect, key-up/down, IME/focus-loss and visible HUD action behavior still need live Philips testing.",
       "evidence": [
         "upstream/horizon-078/crates/horizon-client-render/src/touch.rs",
         "upstream/horizon-078/crates/horizon-client/src/game/android_input.rs",
-        "upstream/horizon-078/crates/horizon-client/src/touch_ui.rs"
+        "upstream/horizon-078/crates/horizon-client/src/touch_ui.rs",
+        "patches/horizon-078/android5-touch-release.py",
+        "tools/test_android5_touch_release_patcher.py",
+        "tools/check_android5_touch_release.py"
       ],
       "acceptance": "Touch begin/move/end/cancel, multi-finger ownership, remote/gamepad reconnect, D-pad, key up/down, IME and focus-loss behavior reach the same simulation actions and visible HUD on the live GLES2 Game."
     },
@@ -609,15 +615,16 @@
       "id": "android-audio-output",
       "scope": "feature-parity",
       "state": "partial",
-      "blocker": "The ordered patcher chain generates and connects the OpenSL ES Rust/C++ mixer backend, target-gates CPAL to non-Android and enables the Android audio feature. ARMv7/API-22 release compilation, native linking and APK packaging are verified; physical output, format conversion, pause/resume, device-loss, memory and callback-latency tests remain unverified.",
+      "blocker": "The ordered patcher chain generates and connects the OpenSL ES Rust/C++ mixer backend, target-gates CPAL to non-Android and enables the Android audio feature. Host CI now executes deterministic Mixer→stereo PCM16 conversion→SPSC ring→callback tests, including clipping, sample order and zero-filled underrun; ARMv7/API-22 release compilation, native linking and APK packaging are verified. Actual physical output, native queue pause/resume/device-loss recovery, memory and callback-latency tests remain unverified.",
       "evidence": [
         "upstream/horizon-078/crates/horizon-client-render/src/audio.rs",
         "upstream/horizon-078/crates/horizon-client-render/Cargo.toml",
         "patches/horizon-078/android-opensl-audio.py",
         "tools/check_android5_opensl_audio.py",
+        "tools/test_android5_opensl_audio_patcher.py",
         "patches/horizon-078/ANDROID5-PLATFORM-AUDIO-INPUT-AUDIT.md"
       ],
-      "acceptance": "The generated OpenSL ES backend compiles/links for armeabi-v7a and passes physical output, format conversion, pause/resume, device-loss, memory and callback-latency tests; preserve the existing mixer and sound semantics."
+      "acceptance": "The generated OpenSL ES backend compiles/links for armeabi-v7a and passes host mixer/PCM16/ring/callback tests plus physical output, native queue pause/resume, device-loss, memory and callback-latency tests; preserve the existing mixer and sound semantics."
     },
     {
       "id": "android-narrator-tts",
@@ -1582,6 +1589,7 @@
         "patches/horizon-078/platform-dependency-split.py",
         "patches/horizon-078/android-opensl-audio.py",
         "tools/check_android5_opensl_audio.py",
+        "tools/test_android5_opensl_audio_patcher.py",
         "patches/horizon-078/ANDROID5-PLATFORM-AUDIO-INPUT-AUDIT.md"
       ],
       "dependencies": [

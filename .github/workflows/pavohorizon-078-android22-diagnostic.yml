@@ -722,12 +722,21 @@ jobs:
           python3 patches/horizon-078/android-api22-input.py "$RUNNER_TEMP/horizon-078"
           python3 tools/test_android5_input_api22_patcher.py
           python3 tools/check_android5_input_api22.py "$RUNNER_TEMP/horizon-078"
+          python3 patches/horizon-078/android5-touch-release.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_touch_release_patcher.py
+          python3 tools/check_android5_touch_release.py "$RUNNER_TEMP/horizon-078"
 
       - name: Replace Android CPAL output with the API 22 OpenSL ES mixer backend
         run: |
           python3 patches/horizon-078/android-opensl-audio.py "$RUNNER_TEMP/horizon-078"
           python3 tools/test_android5_opensl_audio_patcher.py
           python3 tools/check_android5_opensl_audio.py "$RUNNER_TEMP/horizon-078"
+
+      - name: Host-test the OpenSL mixer-to-PCM16 callback pipeline
+        working-directory: ${{ runner.temp }}/horizon-078
+        env:
+          CARGO_BUILD_JOBS: 2
+        run: cargo test -p horizon-client-render --lib audio::opensl::pcm_pipeline_tests -- --nocapture
 
       - name: Install the Android5 low-memory sprite and resource-pack policy
         run: |
@@ -791,6 +800,15 @@ jobs:
           cargo test -p horizon-client-render --lib block_entity_render::tests
           cargo test -p horizon-client-render --lib gfx::entity_batch::tests
 
+      - name: Recover dynamic GLES2 HUD glyphs after EGL context loss
+        run: |
+          python3 patches/horizon-078/gles2-font-context-recovery.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_gles2_font_context_recovery_patcher.py
+          python3 tools/check_android5_gles2_font_context_recovery.py "$RUNNER_TEMP/horizon-078"
+          cd "$RUNNER_TEMP/horizon-078"
+          cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry
+          cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again
+
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate
         continue-on-error: true
@@ -837,7 +855,9 @@ jobs:
         working-directory: ${{ runner.temp }}/horizon-078
         env:
           CARGO_BUILD_JOBS: 2
-        run: cargo test -p horizon-client --bin horizon-client game::stream_upload::tests
+        run: |
+          cargo test -p horizon-client --lib touch_ui::tests::release_keys_drains_latched_modifiers_and_held_keys_once
+          cargo test -p horizon-client --bin horizon-client game::stream_upload::tests
 
       - name: Host-test cloud VBO residency across EGL context generations
         working-directory: ${{ runner.temp }}/horizon-078

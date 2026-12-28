@@ -79,7 +79,10 @@
         "lightmap/font/glyph/animation/glint/portal resource ownership",
         "generation-aware cache/recovery"
       ],
-      "acceptance": "Every upstream texture input is mapped; sprite array layers map deterministically to padded 2D cells; limits checked before allocation; all GPU objects rebuild from bounded CPU data after context loss."
+      "acceptance": "Every upstream texture input is mapped; sprite array layers map deterministically to padded 2D cells; limits checked before allocation; all GPU objects rebuild from bounded CPU data after context loss.",
+      "progress": [
+        "Dynamic glyph replay now clears pending never-uploaded patches during Font::reset_cache, tracks EGL generation/resume/HUD replacement/draw/present invalidation, and skips stale launcher/Game HUD batches before present. The patcher has idempotent/fail-closed fixtures, generated-source checks, and Rust tests for coalesced recovery plus deterministic glyph pixel replay. Full atlas/resource-pack, glint, portal, block/entity texture replay and physical EGL context-loss acceptance remain open."
+      ]
     },
     {
       "id": "terrain-streaming",
@@ -231,7 +234,11 @@
         "live Android touch/gamepad/keyboard/IME route",
         "integrated OpenSL ES API-22 mixer backend source; ARMv7 build/device proof still pending"
       ],
-      "acceptance": "Touch cancellation/multitouch, gamepad/remote reconnect, keyboard/IME and focus loss reach gameplay; the generated OpenSL ES backend is connected to Audio and CPAL is target-gated off Android; ARMv7/API-22 compile/link and physical playback tests must still pass."
+      "acceptance": "Touch cancellation/multitouch, gamepad/remote reconnect, keyboard/IME and focus loss reach gameplay; the generated OpenSL ES backend is connected to Audio and CPAL is target-gated off Android; ARMv7/API-22 compile/link and physical playback tests must still pass.",
+      "progress": [
+        "Android touch cleanup now drains latched Shift/Ctrl modifiers together with pointer-owned keys and routes modifier releases through Game::mapped_key, preserving ToggleKeyMappings release semantics after cancellation/focus loss/backgrounding. The patcher has idempotence, missing-anchor and behavioral drain tests; physical multi-finger and Philips focus/IME acceptance remains open.",
+        "OpenSL worker and initial queue priming now share one checked stereo PCM16 encoder, and the native callback uses a host-testable zero-filled ring drain helper. CI runs Mixer→PCM16→SPSC ring→callback tests for sample order, clamping, malformed buffers and underrun; actual OpenSL device playback/pause/resume/route-loss acceptance remains open."
+      ]
     },
     {
       "id": "optional-feature-policy",

@@ -13,6 +13,7 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     x86_build_command = 'cargo "+$RUST_TOOLCHAIN" build --release --manifest-path crates/horizon-android/Cargo.toml --target i686-linux-android --lib --no-default-features --features audio,android5-low-memory'
     game_host_compile_step = "Compile the Game WGPU consumer boundary and run section-upload tests"
     game_host_compile_command = "cargo test -p horizon-client --bin horizon-client game::stream_upload::tests"
+    touch_release_test_command = "cargo test -p horizon-client --lib touch_ui::tests::release_keys_drains_latched_modifiers_and_held_keys_once"
 
     if diagnostic_workflow.count(validation_job_condition) != 1:
         blockers.append("Android 5 API-22 source integration must run on pushes or explicit workflow_dispatch validation")
@@ -51,6 +52,16 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
         blockers.append("The API-22 emulator smoke must use a single-line fail-closed logcat fatal-signal check")
     if "if grep -E \"FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV\"" in smoke_step:
         blockers.append("The emulator runner must not split a multiline shell if/then/fi across independent script commands")
+    input_start = diagnostic_workflow.find("- name: Close Android API 22 input, permission and haptics compatibility")
+    input_end = diagnostic_workflow.find("\n      - name:", input_start + 1) if input_start >= 0 else -1
+    input_step = diagnostic_workflow[input_start:input_end if input_end >= 0 else len(diagnostic_workflow)]
+    for marker in (
+        "patches/horizon-078/android5-touch-release.py",
+        "tools/test_android5_touch_release_patcher.py",
+        "tools/check_android5_touch_release.py",
+    ):
+        if marker not in input_step:
+            blockers.append("Android API-22 input cleanup must patch, behavior-test and verify latched touch-key releases: " + marker)
     for marker in (
         'source_so="target/armv7-linux-androideabi/release/libhorizon_android.so"',
         'echo "profile=release"',
@@ -78,7 +89,7 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     ):
         blockers.append("The authorized ARMv7/x86 builds must install the NDK API-22 toolchains and report their build modes")
 
-    live_gate_at = diagnostic_workflow.find("tools/check_android5_live_renderer_integration.py")
+    live_gate_at = diagnostic_workflow.find("- name: Check live GLES2 integration readiness")
     armv7_build_at = diagnostic_workflow.find("Build the ARMv7 API-22 Android native library (no APK)")
     x86_build_at = diagnostic_workflow.find("Build the x86 API-22 Android native library for emulator testing (no APK)")
     if live_gate_at < 0 or armv7_build_at < 0 or armv7_build_at < live_gate_at or x86_build_at < live_gate_at:
@@ -94,6 +105,42 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
         or game_host_compile_command_at > x86_build_at
     ):
         blockers.append("The complete Game WGPU consumer boundary must compile after all Game adapter patchers and the live gate, before ARMv7/x86 cross-compilation")
+    touch_release_patcher_at = diagnostic_workflow.find("patches/horizon-078/android5-touch-release.py")
+    touch_release_test_at = diagnostic_workflow.find(touch_release_test_command)
+    if touch_release_patcher_at < 0 or touch_release_test_at < game_host_compile_at:
+        blockers.append("The Game input cancellation path must be patched before its Rust touch-release regression test runs")
+    audio_patcher_at = diagnostic_workflow.find("patches/horizon-078/android-opensl-audio.py")
+    audio_pipeline_test = "cargo test -p horizon-client-render --lib audio::opensl::pcm_pipeline_tests -- --nocapture"
+    audio_pipeline_test_at = diagnostic_workflow.find(audio_pipeline_test)
+    if audio_patcher_at < 0 or audio_pipeline_test_at < audio_patcher_at or audio_pipeline_test_at > game_host_compile_at:
+        blockers.append("The OpenSL mixer-to-PCM16 callback regression test must run after its patcher and before Android cross-compilation")
+
+    font_recovery_patcher = "patches/horizon-078/gles2-font-context-recovery.py"
+    font_recovery_test = "tools/test_android5_gles2_font_context_recovery_patcher.py"
+    font_recovery_checker = "tools/check_android5_gles2_font_context_recovery.py"
+    font_recovery_rust_tests = (
+        "cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry",
+        "cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again",
+    )
+    font_recovery_patcher_at = diagnostic_workflow.find(font_recovery_patcher)
+    font_recovery_test_at = diagnostic_workflow.find(font_recovery_test)
+    font_recovery_checker_at = diagnostic_workflow.find(font_recovery_checker)
+    launcher_pages_patcher_at = diagnostic_workflow.find("patches/horizon-078/launcher-gles2-ui.py")
+    loading_patcher_at = diagnostic_workflow.find("patches/horizon-078/renderer-loading-gles2.py")
+    game_backend_patcher_at = diagnostic_workflow.find("patches/horizon-078/renderer-gles2-game-backend.py")
+    if (
+        font_recovery_patcher_at < 0
+        or font_recovery_test_at < font_recovery_patcher_at
+        or font_recovery_checker_at < font_recovery_test_at
+        or font_recovery_checker_at > live_gate_at
+        or min(launcher_pages_patcher_at, loading_patcher_at, game_backend_patcher_at) < 0
+        or font_recovery_patcher_at < max(launcher_pages_patcher_at, loading_patcher_at, game_backend_patcher_at)
+    ):
+        blockers.append("EGL dynamic-glyph recovery must run after launcher/Loading/Game adapter generation, then fixture-test and verify the renderer before the live GLES2 gate")
+    for command in font_recovery_rust_tests:
+        command_at = diagnostic_workflow.find(command)
+        if command_at < font_recovery_checker_at or command_at > live_gate_at:
+            blockers.append("Dynamic-glyph recovery must pass its Rust regression test before the live GLES2 gate: " + command)
 
     if "gradle" in diagnostic_workflow.lower() and "Build API-22 ARMv7 diagnostic APK" in diagnostic_workflow:
         blockers.append("The source-validation workflow must not build or package an APK")

@@ -12,8 +12,10 @@ use std::{cell::UnsafeCell, sync::atomic::{AtomicBool, AtomicUsize, Ordering}, t
 use std::{ffi::c_void, ptr::NonNull, sync::{Arc, Mutex}, thread::JoinHandle};
 #[cfg(target_os = "android")]
 use std::time::Duration;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 use super::{mix, Mixer};
+#[cfg(test)]
+use super::{Channel, State};
 
 #[cfg(target_os = "android")]
 const BUFFER_SAMPLES: usize = 2048;
@@ -110,6 +112,26 @@ impl PcmRing {
     }
 }
 
+/// Convert the mixer's interleaved stereo floats to the fixed OpenSL PCM16
+/// format. Reject malformed buffers atomically rather than publishing a prefix.
+fn encode_pcm16_stereo(input: &[f32], output: &mut [i16]) -> bool {
+    if input.len() != output.len() || input.len() % 2 != 0 {
+        output.fill(0);
+        return false;
+    }
+    for (dst, sample) in output.iter_mut().zip(input.iter().copied()) {
+        *dst = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+    }
+    true
+}
+
+/// The serialized OpenSL callback's safe slice operation. Always initialize
+/// the complete device buffer; a short ring read is silence, never stale PCM.
+fn render_pcm(ring: &PcmRing, output: &mut [i16]) -> usize {
+    output.fill(0);
+    ring.pop(output)
+}
+
 #[cfg(test)]
 mod pcm_ring_tests {
     use super::PcmRing;
@@ -179,6 +201,68 @@ mod pcm_ring_tests {
     }
 }
 
+#[cfg(test)]
+mod pcm_pipeline_tests {
+    use super::{encode_pcm16_stereo, mix, render_pcm, Channel, Mixer, PcmRing, State};
+    use std::sync::Arc;
+
+    #[test]
+    fn mixer_pcm16_ring_and_callback_preserve_stereo_order_and_zero_underrun() {
+        let mut mixer = Mixer::default();
+        mixer.channels.insert(1, Channel {
+            samples: Some((Arc::new(vec![0.25, -0.5, 0.75, -1.0, 0.125]), 44_100)),
+            position: 0.0,
+            state: State::Playing,
+            gain: 1.0,
+            pitch: 1.0,
+            linear: None,
+            looping: true,
+            at: [0.0, 0.0, -1.0],
+            relative: true,
+            owner: 0,
+            world: 0,
+            started: None,
+        });
+        let mut floating = [0.0f32; 8];
+        mix(&mut mixer, &mut floating, 2, 44_100);
+        assert!(floating[0] > 0.0 && floating[2] < 0.0
+            && floating[4] > 0.0 && floating[6] < 0.0);
+        assert!(floating.chunks_exact(2).all(|frame| (frame[0] - frame[1]).abs() < 1.0e-6));
+        let mut pcm = [0i16; 8];
+        assert!(encode_pcm16_stereo(&floating, &mut pcm));
+
+        let ring = PcmRing::new();
+        assert!(ring.push(&pcm));
+        let mut callback = [123i16; 10];
+        assert_eq!(render_pcm(&ring, &mut callback), pcm.len());
+        assert_eq!(&callback[..pcm.len()], &pcm);
+        assert_eq!(&callback[pcm.len()..], &[0, 0]);
+    }
+
+    #[test]
+    fn pcm16_encoder_clamps_samples_and_rejects_malformed_buffers() {
+        let mut clamped = [0i16; 2];
+        assert!(encode_pcm16_stereo(&[-2.0, 2.0], &mut clamped));
+        assert_eq!(clamped, [i16::MIN + 1, i16::MAX]);
+
+        let mut odd = [99i16; 1];
+        assert!(!encode_pcm16_stereo(&[0.5], &mut odd));
+        assert_eq!(odd, [0]);
+        let mut mismatched = [99i16; 2];
+        assert!(!encode_pcm16_stereo(&[0.5, -0.5, 0.25, -0.25], &mut mismatched));
+        assert_eq!(mismatched, [0, 0]);
+    }
+
+    #[test]
+    fn callback_underflow_zero_fills_the_unavailable_tail() {
+        let ring = PcmRing::new();
+        assert!(ring.push(&[7, 8, 9]));
+        let mut callback = [123i16; 5];
+        assert_eq!(render_pcm(&ring, &mut callback), 3);
+        assert_eq!(callback, [7, 8, 9, 0, 0]);
+    }
+}
+
 struct CallbackTracker { active: AtomicUsize }
 
 impl CallbackTracker {
@@ -212,8 +296,7 @@ unsafe extern "C" fn render(user: *mut c_void, output: *mut i16, frames: usize) 
     let _in_flight = callback.tracker.enter();
     let Some(sample_count) = frames.checked_mul(2) else { return; };
     let output = unsafe { std::slice::from_raw_parts_mut(output, sample_count) };
-    output.fill(0);
-    callback.ring.pop(output);
+    render_pcm(&callback.ring, output);
 }
 
 #[cfg(target_os = "android")]
@@ -236,9 +319,7 @@ fn mixer_worker(mixer: Arc<Mutex<Mixer>>, ring: Arc<PcmRing>) {
         } else {
             floating.fill(0.0);
         }
-        for (dst, sample) in pcm.iter_mut().zip(floating.iter()) {
-            *dst = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-        }
+        if !encode_pcm16_stereo(&floating, &mut pcm) { pcm.fill(0); }
         if !ring.push(&pcm) {
             thread::sleep(Duration::from_millis(2));
         }
@@ -265,9 +346,7 @@ impl OpenSlStream {
         for _ in 0..2 {
             if let Ok(mut state) = mixer.lock() { mix(&mut state, &mut floating, 2, 44_100); }
             else { floating.fill(0.0); }
-            for (dst, sample) in pcm.iter_mut().zip(floating.iter()) {
-                *dst = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-            }
+            if !encode_pcm16_stereo(&floating, &mut pcm) { pcm.fill(0); }
             let _ = ring.push(&pcm);
         }
         let worker_ring = ring.clone();
