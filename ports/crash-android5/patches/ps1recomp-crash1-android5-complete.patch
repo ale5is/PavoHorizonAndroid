@@ -327,7 +327,7 @@ new file mode 100644
 index 0000000..6bbf7f0
 --- /dev/null
 +++ b/ps1Runtime/include/runtime/caller_address.h
-@@ -0,0 +1,11 @@
+@@ -0,0 +0,11 @@
 +#pragma once
 +
 +// Portable call-site address helper for opt-in runtime diagnostics.
@@ -524,7 +524,7 @@ new file mode 100644
 index 0000000..0750e2d
 --- /dev/null
 +++ b/ps1Runtime/include/runtime/pavo_recomp_api.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +0,90 @@
 +#ifndef PAVO_RECOMP_API_H
 +#define PAVO_RECOMP_API_H
 +
@@ -1921,7 +1921,7 @@ new file mode 100644
 index 0000000..6bbe595
 --- /dev/null
 +++ b/ps1Runtime/src/gpu/renderer_android.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +0,162 @@
 +#include "runtime/gpu/renderer_opengl.h"
 +
 +#include <algorithm>
@@ -2545,8 +2545,8 @@ index a5925f0..d0802c2 100644
        static auto next = steady_clock::now();
        const auto now = steady_clock::now();
 +      if (pumpCall <= 5 || (pumpCall % 120000) == 0) {
-+        fmt::print(stderr,
-+                   "[VBlankPumpTrace] call={} waiting={} deltaToNextUs={} vsync={} hwTicks={}\n",
++        fmt::print(stderr, fmt::runtime(
++                   "[VBlankPumpTrace] call={} waiting={} deltaToNextUs={} vsync={} hwTicks={}\n"),
 +                   pumpCall, waiting, duration_cast<microseconds>(next - now).count(),
 +                   ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed),
 +                   g_hwTicks.load(std::memory_order_relaxed));
@@ -2559,15 +2559,15 @@ index a5925f0..d0802c2 100644
        uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(
            1, std::memory_order_release) + 1;
 +      if (newCount <= 5 || (newCount % 600) == 0) {
-+        fmt::print(stderr,
-+                   "[VBlankTickTrace] count={} pumpCall={} waiting={} hwTicks={}\n",
++        fmt::print(stderr, fmt::runtime(
++                   "[VBlankTickTrace] count={} pumpCall={} waiting={} hwTicks={}\n"),
 +                   newCount, pumpCall, waiting,
 +                   g_hwTicks.load(std::memory_order_relaxed));
 +      }
        ps1::psyq::psyq_state().vblankPending.store(
            true, std::memory_order_release);
        ps1::psyq::applyRootCounterTicks(&ctx, 1);
-@@ -1330,6 +1528,85 @@ int main(int argc, char *argv[]) {
+@@ -1330,6 +1528,76 @@ int main(int argc, char *argv[]) {
                     poke[1], poke[2]);
        }
        gpu.snapshotDisplayBuffer();
@@ -2586,30 +2586,21 @@ index a5925f0..d0802c2 100644
 +            nonBlack += pixels[sy * ps1::gpu::GPU::VRAM_WIDTH + sx].raw != 0;
 +          }
 +        }
-+        fmt::print(stderr,
++        fmt::print(stderr, fmt::runtime(
 +                   "[AndroidBoot] vsync={} gp0_words={} gpustat=0x{:08X} "
 +                   "display_enabled={} mode_set={} area_set={} area=({}, {}) "
-+                   "nonblack_320x240={} cpu_v0=0x{:08X} cpu_a0=0x{:08X} "
-+                   "cpu_sp=0x{:08X} cpu_ra=0x{:08X} cpu_s1=0x{:08X} "
-+                   "game_wait_limit={} game_wait_elapsed={} guest_caller_ra=0x{:08X} "
-+                   "guest_caller2_ra=0x{:08X} guest_s0=0x{:08X} guest_s2=0x{:08X} "
-+                   "guest_s3=0x{:08X} guest_gp=0x{:08X} wait_state=0x{:08X} "
++                   "nonblack_320x240={} game_wait_limit={} game_wait_elapsed={} "
++                   "wait_state=0x{:08X} "
 +                   "sound_cb=0x{:08X} intr_cb0=0x{:08X} dma_cb4=0x{:08X} "
 +                   "spu_dpcr=0x{:08X} spu_madr=0x{:08X} spu_bcr=0x{:08X} "
 +                   "spu_chcr=0x{:08X} rcnt_addr=0x{:08X} rcnt_step={} "
 +                   "rcnt_word=0x{:08X} gpu_env=0x{:08X} intr_stack=0x{:08X} "
 +                   "spu_busy=0x{:04X} spu_status=0x{:04X} irq_vector=0x{:08X} "
-+                   "cd_dma3_madr=0x{:08X} cd_dma3_bcr=0x{:08X} cd_dma3_chcr=0x{:08X}\n",
++                   "cd_dma3_madr=0x{:08X} cd_dma3_bcr=0x{:08X} cd_dma3_chcr=0x{:08X}\n"),
 +                   newCount, gpu.gp0WordCount(), gpu.readGPUSTAT(),
 +                   gpu.isDisplayEnabled(), gpu.isDisplayModeSet(),
 +                   gpu.isDisplayAreaSet(), displayX, displayY, nonBlack,
-+                   ctx.r[ps1::V0], ctx.r[ps1::A0], ctx.r[ps1::SP],
-+                   ctx.r[ps1::RA], ctx.r[ps1::S1],
 +                   memory.read32(0x800571B0u), memory.read32(0x800571B4u),
-+                   memory.read32(ctx.r[ps1::SP] + 52u),
-+                   memory.read32(ctx.r[ps1::SP] + 72u),
-+                   ctx.r[16], ctx.r[18], ctx.r[19], ctx.r[28],
-+                   memory.read32(ctx.r[28] + 20u),
 +                   memory.read32(0x80055918u),
 +                   ps1::psyq::psyq_state().intrCallback[0],
 +                   ps1::psyq::psyq_state().dmaCallback[4],
@@ -2629,14 +2620,14 @@ index a5925f0..d0802c2 100644
 +                   dma.readRegister(0x1F8010B4u),
 +                   dma.readRegister(0x1F8010B8u));
 +        const auto &callbackState = ps1::psyq::psyq_state();
-+        fmt::print(stderr,
++        fmt::print(stderr, fmt::runtime(
 +                   "[AndroidBootCallbacks] intr0=0x{:08X} intr1=0x{:08X} intr2=0x{:08X} "
 +                   "intr3=0x{:08X} intr4=0x{:08X} intr5=0x{:08X} intr6=0x{:08X} "
 +                   "dma0=0x{:08X} "
 +                   "dma1=0x{:08X} dma2=0x{:08X} dma3=0x{:08X} "
 +                   "dma4=0x{:08X} dma5=0x{:08X} dma6=0x{:08X} dma7=0x{:08X} "
 +                   "wait55898=0x{:08X} state5589C=0x{:02X} state5589D=0x{:02X} "
-+                   "deadline=0x{:08X} elapsed=0x{:08X}\n",
++                   "deadline=0x{:08X} elapsed=0x{:08X}\n"),
 +                   callbackState.intrCallback[0], callbackState.intrCallback[1],
 +                   callbackState.intrCallback[2], callbackState.intrCallback[3],
 +                   callbackState.intrCallback[4], callbackState.intrCallback[5],
@@ -2653,7 +2644,7 @@ index a5925f0..d0802c2 100644
        input.latchFrame();
        bios.updatePadBuffers();
      }
-@@ -1349,7 +1626,22 @@ int main(int argc, char *argv[]) {
+@@ -1349,7 +1617,22 @@ int main(int argc, char *argv[]) {
      bios.setGameThreadId(std::this_thread::get_id());
      try {
        ctx.pc = entryPoint;
@@ -2676,7 +2667,7 @@ index a5925f0..d0802c2 100644
      } catch (const ps1::CpuException &e) {
        fmt::print("[Game] CPU Exception {} at PC=0x{:08X}\n",
                   static_cast<uint32_t>(e.cause), ctx.pc);
-@@ -1362,6 +1654,7 @@ int main(int argc, char *argv[]) {
+@@ -1362,6 +1645,7 @@ int main(int argc, char *argv[]) {
      gameThreadDone.store(true, std::memory_order_release);
    });
  
@@ -2684,7 +2675,7 @@ index a5925f0..d0802c2 100644
    if (const char *everyMs = std::getenv("PS1_STALL_SAMPLE")) {
      struct sigaction sa {};
      sa.sa_handler = stallSampler;
-@@ -1388,11 +1681,15 @@ int main(int argc, char *argv[]) {
+@@ -1388,11 +1672,15 @@ int main(int argc, char *argv[]) {
        }
      }).detach();
    }
@@ -2700,7 +2691,7 @@ index a5925f0..d0802c2 100644
    uint32_t presentedVBlank = 0;
    // `PS1_PACING_LOG=<file>`: one line per presented frame -- host ms, guest
    // VBlank, display start X.  The X flips when the game shows a new frame, so
-@@ -1446,7 +1743,9 @@ int main(int argc, char *argv[]) {
+@@ -1446,7 +1734,9 @@ int main(int argc, char *argv[]) {
            SDL_GameControllerClose(gamepad);
            gamepad = nullptr;
            fmt::print("[Input] GameController disconnected\n");
@@ -2710,7 +2701,7 @@ index a5925f0..d0802c2 100644
          }
          break;
        }
-@@ -1596,6 +1895,10 @@ int main(int argc, char *argv[]) {
+@@ -1596,6 +1886,10 @@ int main(int argc, char *argv[]) {
      }
    }
  
@@ -2726,7 +2717,7 @@ new file mode 100644
 index 0000000..f0e53f5
 --- /dev/null
 +++ b/ps1Runtime/src/pavo_recomp_api.cpp
-@@ -0,0 +1,213 @@
+@@ -0,0 +0,213 @@
 +#include "runtime/pavo_recomp_api.h"
 +
 +#include "runtime/bios/bios.h"
@@ -3480,7 +3471,7 @@ new file mode 100644
 index 0000000..2995456
 --- /dev/null
 +++ b/ps1Runtime/src/recomp_game_module.cpp
-@@ -0,0 +1,41 @@
+@@ -0,0 +0,41 @@
 +#include "runtime/cpu_context.h"
 +#include "runtime/pavo_recomp_api.h"
 +
@@ -3527,7 +3518,7 @@ new file mode 100644
 index 0000000..d92e826
 --- /dev/null
 +++ b/ps1Runtime/src/recomp_game_module_stub.cpp
-@@ -0,0 +1,15 @@
+@@ -0,0 +0,15 @@
 +#include "runtime/pavo_recomp_api.h"
 +
 +namespace {
@@ -3548,7 +3539,7 @@ new file mode 100644
 index 0000000..4504fac
 --- /dev/null
 +++ b/ps1Runtime/src/recomp_module_android.cpp
-@@ -0,0 +1,73 @@
+@@ -0,0 +0,73 @@
 +#include "runtime/cpu_context.h"
 +#include "runtime/pavo_recomp_api.h"
 +
@@ -3863,3 +3854,91 @@ index 0167a3c..eaa6b23 100644
  }
  
  TEST_F(PsyqLibapiTest, StSetMaskReturnsZero) {
+
+
+diff --git a/ps1Recomp/src/instruction_emitter.cpp b/ps1Recomp/src/instruction_emitter.cpp
+--- a/ps1Recomp/src/instruction_emitter.cpp
++++ b/ps1Recomp/src/instruction_emitter.cpp
+@@ -485,6 +485,10 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
+   // Function signature
+   result += fmt::format("void {}(uint8_t* rdram, recomp_context* ctx) {{\n",
+                         func.name);
++  result += "#if defined(__ANDROID__)\n";
++  result += fmt::format("    ctx->pc = 0x{:08X}u; // last guest function entry\n",
++                        func.address);
++  result += "#endif\n";
+ 
+   uint32_t pc = func.address;
+   size_t numInstr = func.instructions.size();
+
+diff --git a/ps1Recomp/src/hle_emitter.cpp b/ps1Recomp/src/hle_emitter.cpp
+--- a/ps1Recomp/src/hle_emitter.cpp
++++ b/ps1Recomp/src/hle_emitter.cpp
+@@ -13,8 +13,11 @@ std::string emitHleStub(const HleStub &stub) {
+ std::string emitHleStub(const HleStub &stub) {
+   return fmt::format(
+       "// HLE stub for 0x{:08X} -> psyq_dispatch(\"{}\")\n"
+       "void {}(uint8_t* rdram, recomp_context* ctx) {{\n"
++      "#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x{:08X}u; // last guest function entry\n"
++      "#endif\n"
+       "    psyq_dispatch(\"{}\", ctx);\n"
+       "}}\n",
+-      stub.address, stub.hleName, stub.funcName, stub.hleName);
++      stub.address, stub.hleName, stub.funcName, stub.address, stub.hleName);
+ }
+
+diff --git a/ps1Test/recompiler/test_instruction_emitter.cpp b/ps1Test/recompiler/test_instruction_emitter.cpp
+--- a/ps1Test/recompiler/test_instruction_emitter.cpp
++++ b/ps1Test/recompiler/test_instruction_emitter.cpp
+@@ -376,6 +376,7 @@ TEST(InstructionEmitter, EmitFunction) {
+   auto code = emitter.emitFunction(func);
+ 
+   // Should contain function signature
++  EXPECT_NE(code.find("ctx->pc = 0x80010000u;"), std::string::npos);
+   EXPECT_NE(code.find("test_func"), std::string::npos);
+   EXPECT_NE(code.find("rdram"), std::string::npos);
+   EXPECT_NE(code.find("recomp_context"), std::string::npos);
+
+diff --git a/ps1Test/recompiler/test_hle_emission.cpp b/ps1Test/recompiler/test_hle_emission.cpp
+--- a/ps1Test/recompiler/test_hle_emission.cpp
++++ b/ps1Test/recompiler/test_hle_emission.cpp
+@@ -48,6 +48,7 @@ TEST(HleEmitter, StubBodyLibapiVSync) {
+   EXPECT_NE(body.find("0x801ABCDE"), std::string::npos);
+   EXPECT_NE(body.find("void func_801ABCDE(uint8_t* rdram, recomp_context* ctx)"),
+             std::string::npos);
++  EXPECT_NE(body.find("ctx->pc = 0x801ABCDEu;"), std::string::npos);
+   EXPECT_NE(body.find("psyq_dispatch(\"libapi_VSync\", ctx);"),
+             std::string::npos);
+ }
+
+
+diff --git a/ps1Test/pipeline/test_cli.cpp b/ps1Test/pipeline/test_cli.cpp
+--- a/ps1Test/pipeline/test_cli.cpp
++++ b/ps1Test/pipeline/test_cli.cpp
+@@ -554,6 +554,14 @@ TEST_F(RecompCli, HleFunctionsDispatchByNameAndHonourHleFlag) {
+   auto cpp = output();
+   // Listed function: HLE body replaces translation under its own name.
+-  EXPECT_TRUE(has(cpp, def("leaf") + "\n    psyq_dispatch(\"libgpu_PutDispEnv\", ctx);"));
++  EXPECT_TRUE(has(cpp, def("leaf") +
++      "\n#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x80010020u; // last guest function entry\n"
++      "#endif\n"
++      "    psyq_dispatch(\"libgpu_PutDispEnv\", ctx);"));
+   // Unlisted HLE address: body emitted under func_<addr> and dispatch-mapped.
+-  EXPECT_TRUE(has(cpp, def("func_80030000") + "\n    psyq_dispatch(\"libetc_VSync\", ctx);"));
++  EXPECT_TRUE(has(cpp, def("func_80030000") +
++      "\n#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x80030000u; // last guest function entry\n"
++      "#endif\n"
++      "    psyq_dispatch(\"libetc_VSync\", ctx);"));
+   EXPECT_TRUE(has(cpp, "recomp_func_table[0x80030000] = func_80030000;"));
+@@ -733,3 +741,7 @@ TEST_F(RecompCli, HleFunctionListedOutsideTextKeepsItsConfiguredName) {
+   ASSERT_EQ(r.code, 0) << r.out;
+-  EXPECT_TRUE(has(output(), def("ghost") + "\n    psyq_dispatch(\"libgpu_DrawSync\", ctx);"));
++  EXPECT_TRUE(has(output(), def("ghost") +
++      "\n#if defined(__ANDROID__)\n"
++      "    ctx->pc = 0x80200000u; // last guest function entry\n"
++      "#endif\n"
++      "    psyq_dispatch(\"libgpu_DrawSync\", ctx);"));
+ }

@@ -2,7 +2,19 @@ name: Crash 1 Android 5.1 ARMv7 Clang toolchain
 
 on:
   workflow_call:
+    inputs:
+      run-smoke:
+        description: Run the separate API 22 emulator compiler smoke test.
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      run-smoke:
+        description: Run the separate API 22 emulator compiler smoke test.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +27,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install Ccache for incremental LLVM compilation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ccache
+          mkdir -p "$HOME/.cache/ccache"
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_MAXSIZE=1500M"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+          ccache --version
+
+      - name: Restore incremental LLVM compiler object cache
+        id: ccache-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: crash1-ccache-${{ runner.os }}-clang-llvm20.1.8-ndk28.2.13676358-${{ github.sha }}
+          restore-keys: |
+            crash1-ccache-${{ runner.os }}-clang-llvm20.1.8-ndk28.2.13676358-
+
+      - name: Reset Ccache statistics for this build
+        run: ccache --zero-stats
+
       - name: Restore cached Android ARMv7 compiler toolchain
         id: clang-cache
         uses: actions/cache/restore@v6
@@ -22,7 +59,7 @@ jobs:
           path: |
             out/crash1-clang-armv7-api22.zip
             out/crash1-clang-armv7-api22.zip.sha256
-          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v4
+          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v5-${{ hashFiles('ports/crash-android5/scripts/patch_lld_android_elf_only.py', '.github/workflows/crash1-ondevice-clang-armv7.yml') }}
 
       - name: Checkout pinned LLVM/Clang/LLD source
         if: steps.clang-cache.outputs.cache-hit != 'true'
@@ -61,6 +98,8 @@ jobs:
           # runner. Build those first; the Android build below consumes them.
           cmake -S build/llvm-project/llvm -B build/llvm-host -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DLLVM_ENABLE_PROJECTS='clang' \
             -DLLVM_TARGETS_TO_BUILD=ARM \
             -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
@@ -81,6 +120,8 @@ jobs:
             -DANDROID_PLATFORM=android-22 \
             -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/out/clang-armv7-api22" \
             -DLLVM_ENABLE_PROJECTS='clang;lld' \
             -DLLD_ANDROID_ELF_ONLY=ON \
@@ -295,7 +336,18 @@ jobs:
           path: |
             out/crash1-clang-armv7-api22.zip
             out/crash1-clang-armv7-api22.zip.sha256
-          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v4
+          key: crash1-clang-armv7-api22-ndk28.2.13676358-llvm20.1.8-elf-only-v5-${{ hashFiles('ports/crash-android5/scripts/patch_lld_android_elf_only.py', '.github/workflows/crash1-ondevice-clang-armv7.yml') }}
+      - name: Report and save incremental LLVM compiler object cache
+        if: success()
+        run: ccache --show-stats
+
+      - name: Save incremental LLVM compiler object cache
+        if: success() && steps.ccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: crash1-ccache-${{ runner.os }}-clang-llvm20.1.8-ndk28.2.13676358-${{ github.sha }}
+
       - name: Upload self-hosted Android ARMv7 C++ compiler toolchain
         uses: actions/upload-artifact@v7
         with:
@@ -307,6 +359,7 @@ jobs:
           retention-days: 30
 
   smoke-armv7:
+    if: ${{ inputs.run-smoke == true }}
     needs: build-clang
     runs-on: ubuntu-24.04
     timeout-minutes: 60

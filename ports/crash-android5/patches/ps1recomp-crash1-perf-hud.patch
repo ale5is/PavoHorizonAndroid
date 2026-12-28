@@ -1,0 +1,37 @@
+diff --git a/ps1Runtime/src/gpu/renderer_android.cpp b/ps1Runtime/src/gpu/renderer_android.cpp
+--- a/ps1Runtime/src/gpu/renderer_android.cpp
++++ b/ps1Runtime/src/gpu/renderer_android.cpp
+@@ -1,6 +1,7 @@
+ #include "runtime/gpu/renderer_opengl.h"
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <fmt/format.h>
+ #include <iostream>
+ 
+@@ -137,5 +138,25 @@ void RendererOpenGL::renderFrame() {
+   }
+   SDL_RenderPresent(renderer_);
++#if defined(__ANDROID__)
++  // Count successful SDL presents, not VBlanks or Choreographer callbacks.
++  // This keeps the HUD's FPS tied to frames actually submitted to GLES2.
++  static auto perfWindowStart = std::chrono::steady_clock::now();
++  static uint32_t perfWindowFrames = 0;
++  static uint64_t perfTotalFrames = 0;
++  ++perfWindowFrames;
++  ++perfTotalFrames;
++  const auto perfNow = std::chrono::steady_clock::now();
++  const auto perfElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
++      perfNow - perfWindowStart).count();
++  if (perfElapsed >= 1000) {
++    const double fps = static_cast<double>(perfWindowFrames) * 1000.0 /
++                       static_cast<double>(perfElapsed);
++    fmt::print(stderr, "[PavoPerf] frames_total={} fps={:.1f}\n",
++               perfTotalFrames, fps);
++    perfWindowFrames = 0;
++    perfWindowStart = perfNow;
++  }
++#endif
+ }
+ 
+ bool RendererOpenGL::processEvents() { return true; }
