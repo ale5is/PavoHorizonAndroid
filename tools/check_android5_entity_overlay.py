@@ -24,11 +24,11 @@ if min(entity_draw_start, entity_draw_end) < 0:
     raise SystemExit("Generated production GLES2 shader is missing the entity material draw path")
 entity_draw = shader[entity_draw_start:entity_draw_end]
 for marker in (
-    "switch (entity_gl_state.blend_mode)",
-    "case EntityBlendMode::Additive:",
-    "glBlendFunc(GL_SRC_ALPHA, GL_ONE);",
-    "case EntityBlendMode::Alpha:",
-    "glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,\n                                    GL_ONE, GL_ONE_MINUS_SRC_ALPHA);",
+    "if (entity_gl_state.blend_enabled)",
+    "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),",
+    "static_cast<GLenum>(entity_gl_state.dst_rgb),",
+    "static_cast<GLenum>(entity_gl_state.src_alpha),",
+    "static_cast<GLenum>(entity_gl_state.dst_alpha));",
 ):
     if marker not in entity_draw:
         raise SystemExit("Generated production GLES2 entity shader must preserve additive and WGPU alpha-component blending: " + marker)
@@ -63,6 +63,10 @@ for marker in (
     "case 9u:",
     "policy.field_id = 49u;",
     "entity_overlay_allowed(const EntityPassPolicy& policy",
+    "state.src_rgb = EntityBlendFactor::SrcAlpha;",
+    "state.dst_rgb = EntityBlendFactor::One;",
+    "state.src_alpha = EntityBlendFactor::SrcAlpha;",
+    "state.dst_alpha = EntityBlendFactor::One;",
 ):
     if marker not in native_pass_policy:
         raise SystemExit("Shared native Frame v1 entity overlay/material policy is missing " + marker)

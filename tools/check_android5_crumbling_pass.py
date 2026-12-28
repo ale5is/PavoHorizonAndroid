@@ -114,7 +114,11 @@ ordered(entity_draw, (
 ), "single ordered draw through the packed destroy-stage texture")
 if "CrumblingStageRange" in entity_draw or "crumbling_ranges" in entity_draw:
     raise SystemExit("FAIL: packed stage atlas must preserve source quad order without stage-range regrouping")
-require(CPP, "glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO)", "separate crumbling RGB/alpha blend")
+require(PASS_POLICY, "state.src_rgb = EntityBlendFactor::DstColor;", "crumbling RGB source blend")
+require(PASS_POLICY, "state.dst_rgb = EntityBlendFactor::SrcColor;", "crumbling RGB destination blend")
+require(PASS_POLICY, "state.src_alpha = EntityBlendFactor::One;", "crumbling alpha source blend")
+require(PASS_POLICY, "state.dst_alpha = EntityBlendFactor::Zero;", "crumbling alpha replacement")
+require(CPP, "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),", "shared separate RGB/alpha blend application")
 require(CPP, "crumbling_atlas_texture_ != entity_atlas_texture", "draw pass must use the atlas validated before frame clear")
 require(CPP, "crumbling_stage_origin_x_[stage] == origin_x", "prepared stage-origin lookup")
 require(CPP, "stage_index = stage;", "per-vertex lookup of the pre-copied stage slot")
@@ -132,7 +136,7 @@ entity_draw_start = CPP.find("bool Gles2TerrainRenderer::draw_entity_batch(")
 entity_draw_end = CPP.find("void Gles2TerrainRenderer::draw(", entity_draw_start)
 entity_draw = CPP[entity_draw_start:entity_draw_end]
 draw_guard = entity_draw.find("TerrainDrawBindings draw_bindings;")
-blend_state = entity_draw.find("glBlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ONE, GL_ZERO)")
+blend_state = entity_draw.find("glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),")
 if draw_guard < 0 or blend_state < 0 or draw_guard > blend_state:
     raise SystemExit("FAIL: crumbling blend/depth/cull/polygon-offset state must be scoped and restored")
 for marker in ("glBlendFuncSeparate", "GL_DEPTH_FUNC", "GL_DEPTH_WRITEMASK", "GL_CULL_FACE", "GL_POLYGON_OFFSET_FILL", "GL_POLYGON_OFFSET_FACTOR", "GL_POLYGON_OFFSET_UNITS"):

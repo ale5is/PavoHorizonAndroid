@@ -59,8 +59,8 @@ def main() -> None:
         )
 
         red = run(sys.executable, str(CHECKER), str(root), success=False)
-        if "admit the exact vanilla entity/additive overlay set" not in red.stderr:
-            raise SystemExit("TDD RED did not fail on the unpatched overlay gate")
+        if "GLES2 Runtime must admit the exact vanilla entity/additive overlay set" not in red.stderr:
+            raise SystemExit("TDD RED did not fail on the unpatched overlay gate; actual checker error: " + red.stderr.strip())
         print("TDD RED: pristine Runtime overlay guard/filter fails the parity checker")
 
         run(sys.executable, str(PATCHER), str(root))

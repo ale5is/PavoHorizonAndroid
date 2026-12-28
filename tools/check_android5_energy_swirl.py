@@ -78,7 +78,8 @@ require(CPP, (
     "bool Gles2TerrainRenderer::supports_energy_swirl(int atlas_width, int atlas_height) const",
     "fragment_highp_available_ || (atlas_width <= 512 && atlas_height <= 512)",
     "has_energy_swirl ? energy_swirl_program_ : translucent_program_",
-    "glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE)",
+    "if (entity_gl_state.blend_enabled)",
+    "glBlendFuncSeparate(static_cast<GLenum>(entity_gl_state.src_rgb),",
     "const EntityGlState entity_gl_state = entity_gl_state_for(entity_policy, has_energy_swirl);",
     "glDepthFunc(entity_gl_state.depth_function == EntityDepthFunction::Always ? GL_ALWAYS : GL_GEQUAL);",
     "glDepthMask(entity_gl_state.depth_write);",
@@ -93,7 +94,10 @@ require(PASS_POLICY, (
     "policy.field_id = 49u;",
     "state.depth_write = !policy.additive && !policy.see_through && !policy.entity_shadow &&",
     "!policy.translucent_item && !policy.celestial && !policy.crumbling && !has_energy_swirl;",
-    "if (has_energy_swirl) state.blend_mode = EntityBlendMode::EnergySwirl;",
+    "state.src_rgb = EntityBlendFactor::One;",
+    "state.dst_rgb = EntityBlendFactor::One;",
+    "state.src_alpha = EntityBlendFactor::One;",
+    "state.dst_alpha = EntityBlendFactor::One;",
 ), "shared Frame v1 entity policy preserves EnergySwirl additive/no-depth-write state")
 if "v_glint_uv = a_material;" in CPP:
     raise SystemExit("FAIL: EnergySwirlLayer must read its packed atlas origin from direct-UV attribute 7, not material attribute 6")
