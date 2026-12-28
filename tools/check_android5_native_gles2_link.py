@@ -316,7 +316,25 @@ print("PASS: native ordered Frame-body owns outline, screen, crosshair, HUD and 
 
 runtime_impl = egl_text.split("impl Runtime {", 1)[1]
 runtime_resume = runtime_impl.split("pub(crate) fn resume", 1)[1].split("pub(crate) fn is_initialized", 1)[0]
-resume_order = ("let generation = self.egl.resume(window)?;", "let context_changed = generation != self.context_generation;", "if context_changed {", "self.renderer = super::gles2_native::Backend::new()?;", "self.initialized = false;", "if self.initialized {", "return Ok(context_changed);", "let restore = (|| -> Result<(), String> {", "if let Err(error) = restore {", "return Err(error);", "self.initialized = true;", "self.context_generation = generation;")
+resume_order = (
+    "let generation = self.egl.resume(window)?;",
+    "self.advance_window_generation()?;",
+    "self.surface_attached = true;",
+    "let context_changed = generation != self.context_generation;",
+    "if context_changed {",
+    "self.initialized = false;",
+    "self.hud_animation_states.clear();",
+    "self.cloud_vbo.abandon_context();",
+    "if !context_changed && (self.initialized || self.cached_assets.is_none()) {",
+    "return Ok(context_changed);",
+    "self.renderer.abandon();",
+    "let mut candidate = super::gles2_native::Backend::new()?;",
+    "replay_cached_resources(",
+    "let old = std::mem::replace(&mut self.renderer, candidate);",
+    "drop(old);",
+    "self.initialized = self.cached_assets.is_some();",
+    "self.context_generation = generation;",
+)
 if ("let replacement = CachedSection {\n            solid, translucent, ranges, sprite_layers, block_entities, visibility,\n            uploaded_at: std::time::Instant::now(),\n        };" not in egl_text
         or "self.renderer.upload_section(key, &replacement.solid, &replacement.translucent, &replacement.ranges)?;" not in egl_text
         or "self.cached_sections.insert(key, replacement);" not in egl_text):
@@ -497,7 +515,7 @@ begin_frame_recovery = begin_frame_body.find("self.ensure_context_current()?;")
 begin_frame_clear = begin_frame_body.find("self.egl.begin_frame(clear)?;")
 if begin_frame_recovery < 0 or begin_frame_clear < 0 or begin_frame_recovery > begin_frame_clear:
     raise SystemExit("FAIL: frame begin bypasses EGL context-generation recovery")
-present_body = egl_text.split("pub(crate) fn present", 1)[1].split("/// Draw the currently supported terrain", 1)[0]
+present_body = egl_text.split("pub(crate) fn present", 1)[1].split("/// Prepare and cache the native End sky dome", 1)[0]
 present_recovery = present_body.find("self.ensure_context_current()?;")
 present_swap = present_body.find("self.egl.present()")
 if present_recovery < 0 or present_swap < 0 or present_recovery > present_swap:
