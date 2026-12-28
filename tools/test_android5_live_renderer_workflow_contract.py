@@ -132,6 +132,19 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("grep -F dev.horizon.android.dev", self.workflow)
         self.assertNotIn("adb shell pidof", self.workflow)
 
+    def test_android5_emulator_smoke_uses_single_command_fail_closed_logcat_guard(self):
+        smoke_start = self.workflow.index("- name: Smoke-test x86 APK on Android 5.1/API-22 emulator")
+        smoke_end = self.workflow.index("\n      - name:", smoke_start + 1)
+        smoke = self.workflow[smoke_start:smoke_end]
+        self.assertIn('! grep -E "FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV"', smoke)
+        self.assertNotIn('if grep -E "FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV"', smoke)
+        broken = self.workflow.replace(
+            '! grep -E "FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV"',
+            'if grep -E "FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV"',
+            1,
+        )
+        self.assertTrue(any("single-line fail-closed" in item for item in workflow_contract_blockers(broken)))
+
     def test_live_renderer_gate_matches_the_actual_single_line_wgpu_blend_call(self):
         checker = LIVE_RENDERER_CHECKER.read_text(encoding="utf-8")
         line_renderer = LINE_RENDERER.read_text(encoding="utf-8")

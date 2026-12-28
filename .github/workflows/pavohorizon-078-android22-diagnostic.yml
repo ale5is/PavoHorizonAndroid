@@ -1162,9 +1162,7 @@ jobs:
             test -s "$GITHUB_WORKSPACE/dist/android5-api22-emulator-screen.png"
             adb shell dumpsys meminfo dev.horizon.android.dev > "$GITHUB_WORKSPACE/dist/android5-api22-emulator-meminfo.txt"
             adb logcat -d > "$GITHUB_WORKSPACE/dist/android5-api22-emulator-logcat.txt"
-            if grep -E "FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV" "$GITHUB_WORKSPACE/dist/android5-api22-emulator-logcat.txt"; then
-              exit 1
-            fi
+            ! grep -E "FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV" "$GITHUB_WORKSPACE/dist/android5-api22-emulator-logcat.txt"
 
       - name: Upload Android 5 emulator smoke evidence
         if: always() && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[android5-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_apk))

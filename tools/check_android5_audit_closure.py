@@ -11,6 +11,7 @@ import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android5_vendor import load_vendor_pin, verify_upstream_source
+from android5_workflow_contract import workflow_contract_blockers
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIT = ROOT / "patches/horizon-078/ANDROID5-GLES2-MASTER-REPLACEMENT-AUDIT.md"
@@ -927,6 +928,8 @@ def main() -> None:
     except (OSError, RuntimeError) as exc:
         fail(f"upstream vendor identity is not verified: {exc}")
     workflow = WORKFLOW.read_text(encoding="utf-8")
+    for blocker in workflow_contract_blockers(workflow):
+        fail(f"Android 5 workflow contract: {blocker}")
     validation_job_gate = "if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_validation) }}"
     armv7_push_build_gate = "if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[armv7-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_library)"
     armv7_build_command = 'cargo "+$RUST_TOOLCHAIN" build --release --manifest-path crates/horizon-android/Cargo.toml --target armv7-linux-androideabi --lib --no-default-features --features audio,android5-low-memory'

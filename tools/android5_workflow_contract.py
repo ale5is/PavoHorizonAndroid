@@ -43,6 +43,14 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
         or diagnostic_workflow.count(x86_build_command) != 1
     ):
         blockers.append("The x86/API-22 emulator library build and artifact must require the manual input or one-shot [x86-api22-validation] commit marker")
+
+    smoke_start = diagnostic_workflow.find("- name: Smoke-test x86 APK on Android 5.1/API-22 emulator")
+    smoke_end = diagnostic_workflow.find("\n      - name:", smoke_start + 1) if smoke_start >= 0 else -1
+    smoke_step = diagnostic_workflow[smoke_start:smoke_end if smoke_end >= 0 else len(diagnostic_workflow)]
+    if "! grep -E \"FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV\"" not in smoke_step:
+        blockers.append("The API-22 emulator smoke must use a single-line fail-closed logcat fatal-signal check")
+    if "if grep -E \"FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV\"" in smoke_step:
+        blockers.append("The emulator runner must not split a multiline shell if/then/fi across independent script commands")
     for marker in (
         'source_so="target/armv7-linux-androideabi/release/libhorizon_android.so"',
         'echo "profile=release"',
