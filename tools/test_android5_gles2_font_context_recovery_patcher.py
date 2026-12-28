@@ -179,7 +179,7 @@ impl Runtime {
         if self.context_generation != self.frame_context_generation {
             return Err("GLES2 context changed before presentation; redraw the complete frame on the restored context".to_owned());
         }
-        self.egl.present()
+        self.egl.present()?
     }
     fn prepare_end_sky(&mut self) -> Result<(), String> { Ok(()) }
 }
@@ -264,6 +264,7 @@ def main() -> None:
         assert "if drawn { r.present(generation)" in patched["launcher"]
         assert "Ok(drawn)" in patched["launcher"]
         assert patched["game"].count(".and_then(|drawn| if drawn { renderer.present(generation) } else { Ok(()) })") == 1
+
 
     with tempfile.TemporaryDirectory(prefix="android5-gles2-font-recovery-fail-closed-") as temporary:
         root = Path(temporary)

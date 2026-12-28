@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Replay dynamic HUD glyphs after GLES2 EGL context loss or failed upload."""
 from pathlib import Path
+import re
 import sys
 
 
@@ -73,13 +74,15 @@ def wrap_present_transaction(source: str) -> str:
     if method.count(signature) != 1:
         raise SystemExit(f"present return signature: expected one anchor, found {method.count(signature)}")
     method = method.replace(signature, ") -> Result<(), String> {\n        let result = (|| -> Result<(), String> {", 1)
-    finish = "        self.egl.present()\n    }\n"
-    if method.count(finish) != 1:
-        raise SystemExit(f"present completion anchor: expected one source anchor, found {method.count(finish)}")
-    method = method.replace(
-        finish,
-        "        self.egl.present()?;\n        Ok(())\n        })();\n        if result.is_err() {\n            self.hud_ready = false;\n            self.hud_font_recovery.invalidate();\n        }\n        result\n    }\n",
-        1,
+    finish_pattern = re.compile(r"(?m)^(?P<indent>[ \t]*)self\.egl\.present\(\)\??;?[ \t]*$")
+    finishes = list(finish_pattern.finditer(method))
+    if len(finishes) != 1:
+        raise SystemExit(f"present completion anchor: expected one EGL swap expression, found {len(finishes)}")
+    finish = finishes[0]
+    method = (
+        method[:finish.start()]
+        + "        self.egl.present()?;\n        Ok(())\n        })();\n        if result.is_err() {\n            self.hud_ready = false;\n            self.hud_font_recovery.invalidate();\n        }\n        result"
+        + method[finish.end():]
     )
     body_start = method.index("        let result = (|| -> Result<(), String> {\n") + len("        let result = (|| -> Result<(), String> {\n")
     body_end = method.index("        })();\n        if result.is_err()", body_start)
