@@ -52,6 +52,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("cargo test -p horizon-client-render --lib block_entity_render::tests", self.workflow)
         self.assertIn("cargo test -p horizon-client-render --lib gfx::entity_batch::tests", self.workflow)
 
+    def test_player_camera_and_fog_runner_uses_absolute_repo_path_and_fast_profile(self):
+        start = self.workflow.index("- name: Run optimized Frame v1 player-camera and distant-terrain fog regressions (fast profile)")
+        end = self.workflow.index("\n      - name:", start + 1)
+        step = self.workflow[start:end]
+        self.assertIn("working-directory: ${{ runner.temp }}/horizon-078", step)
+        self.assertIn('python3 "$GITHUB_WORKSPACE/tools/run_android5_native_runtime_tests.py" "$RUNNER_TEMP/horizon-078" --profile fast', step)
+
     def test_android_resource_preparation_uses_the_exact_pinned_mojang_manifest(self):
         self.assertIn("Pin Mojang manifest used for Android resource preparation", self.workflow)
         self.assertIn("android5-prepare-pinned-manifest.py", self.workflow)
