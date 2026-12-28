@@ -275,6 +275,12 @@
       "id": "game-feature-modules",
       "glob": "crates/horizon-client/src/game/**/*.rs",
       "expected_count": 324,
+      "port_overlay_files": [
+        {
+          "path": "crates/horizon-client/src/game/stream_upload.rs",
+          "reason": "Backend-neutral bounded section-upload scheduling added by the Android 5 port; this file is absent from the pinned Horizon 0.7.8 upstream commit and is intentionally excluded from the upstream feature-module count."
+        }
+      ],
       "subsystems": [
         "game-loop",
         "game-simulation",
@@ -285,6 +291,24 @@
       "id": "android-client-modules",
       "glob": "crates/horizon-client/src/android/**/*.rs",
       "expected_count": 28,
+      "port_overlay_files": [
+        {
+          "path": "crates/horizon-client/src/android/gles2_egl.rs",
+          "reason": "Generated Android 5 EGL owner Runtime; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client/src/android/gles2_game_backend.rs",
+          "reason": "Generated native GLES2 Game backend; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client/src/android/gles2_game_runtime_adapter.rs",
+          "reason": "Generated native GLES2 Game frame adapter; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client/src/android/gles2_probe.rs",
+          "reason": "Generated GLES2 diagnostic probe; absent from the pinned upstream commit."
+        }
+      ],
       "subsystems": [
         "platform-input",
         "egl-lifecycle",
@@ -295,6 +319,36 @@
       "id": "render-crate-modules",
       "glob": "crates/horizon-client-render/src/**/*.rs",
       "expected_count": 188,
+      "port_overlay_files": [
+        {
+          "path": "crates/horizon-client-render/src/audio_opensl.rs",
+          "reason": "Generated OpenSL ES Android audio backend; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client-render/src/frame.rs",
+          "reason": "Generated backend-neutral Frame contract extracted from the pinned gfx.rs; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client-render/src/gles2_frame_v1.rs",
+          "reason": "Generated Frame v1 encoder and Rust wire validator; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client-render/src/gles2_hud.rs",
+          "reason": "Generated CPU HUD batch/atlas adapter; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client-render/src/gles2_lightmap.rs",
+          "reason": "Generated CPU lightmap builder for the native GLES2 backend; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client-render/src/gles2_lightning.rs",
+          "reason": "Generated native GLES2 lightning CPU adapter; absent from the pinned upstream commit."
+        },
+        {
+          "path": "crates/horizon-client-render/src/gles2_terrain.rs",
+          "reason": "Generated CPU terrain/sprite conversion adapter; absent from the pinned upstream commit."
+        }
+      ],
       "subsystems": [
         "renderer",
         "frame-v1",

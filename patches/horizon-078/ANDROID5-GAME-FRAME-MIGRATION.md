@@ -564,11 +564,21 @@ generated migration tree. A source-only check against the vendor tree must not
 mistake the not-yet-generated `frame.rs` for a missing upstream source.
 
 The 71-field source/wire manifests, nested payload layouts and WGSL inventories
-remain the reference. Field-35 HUD validation and the field-42/43 vanilla
-rain/snow consumer are partial pass consumers; the single
-`pavo_gles2_submit_frame_v1` transaction and most other world-pass consumers
-remain missing. No new Frame fields or hotbar behavior are changed by this
-weather-pass update.
+remain the reference. The native `pavo_gles2_submit_frame_prefix_v1` transaction
+is now wired from the live Rust `FrameArena` descriptor through the EGL-owner
+`Backend` into the C++ `FrameViewV1` consumer. The C++ preflight validates the
+descriptor once, returns the bounded 71-field borrowed view table, and binds
+the decoded entity context to the descriptor address, frame ID and EGL window
+generation. Rust compares every returned field ID/type/count/stride/byte span
+and borrowed pointer with its descriptor before staging the frame. The
+synchronous C++ prefix then orders native material passes and Rust-owned render
+barriers through EGL present, with a fail-closed stage result if any callback
+or native pass fails. This is a connected prefix transaction, not complete
+Frame parity: shader-pack entity spans/pack uniforms and shadow-map passes,
+water-plane reflection, menu blur/post effects, and unsupported material
+families remain rejected before framebuffer clear. The 71-field descriptor is
+validated and exposed, but not every optional field is rendered by GLES2.
+No new Frame fields or hotbar behavior are changed by this weather-pass update.
 
 The terrain vertex nested record is `TerrainVertexV1` (24 bytes). The native
 terrain FFI uses a separate 24-byte `HorizonTerrainVertex`, then C++ expands it

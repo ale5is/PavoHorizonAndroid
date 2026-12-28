@@ -176,7 +176,6 @@ for marker in (
 for marker in (
     "pub(crate) fn active_animated_layers(&self) -> Vec<u32>",
     "fn window_generation(&self) -> WindowGeneration",
-    "self.renderer.draw_hud(frame, framebuffer_size)?;",
     "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
     "chunk_fade_ms: u64,",
     "let frame_chunk_fade = super::gles2_native::decode_frame_v1_f32(native_frame_fields.field(70)?, 70)?;",

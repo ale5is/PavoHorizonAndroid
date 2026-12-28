@@ -531,8 +531,18 @@ def check_source_map(pinned_source_root: Path | None = None) -> tuple[int, int, 
     pinned_source_root = (pinned_source_root or vendor_root).resolve()
     for scope in scopes:
         matches = sorted(pinned_source_root.glob(scope["glob"]))
+        overlay_items = scope.get("port_overlay_files", [])
+        overlay_paths = [item.get("path") for item in overlay_items]
+        if len(overlay_paths) != len(set(overlay_paths)):
+            fail(f"coverage scope {scope['id']} has duplicate port-overlay declarations")
         if len(matches) != scope.get("expected_count"):
-            fail(f"coverage scope {scope['id']} has {len(matches)} files, expected {scope.get('expected_count')}: {scope['glob']}")
+            fail(f"coverage scope {scope['id']} has {len(matches)} pinned upstream files, expected {scope.get('expected_count')}: {scope['glob']}")
+        for overlay in overlay_items:
+            overlay_path = overlay.get("path")
+            overlay_source = vendor_root / overlay_path if overlay_path else None
+            if (not overlay_path or not overlay.get("reason") or overlay_source is None
+                    or not overlay_source.is_file() or (pinned_source_root / overlay_path).exists()):
+                fail(f"coverage scope {scope['id']} has an invalid or ungrounded port-overlay declaration: {overlay_path}")
         if not scope.get("subsystems"):
             fail(f"coverage scope {scope['id']} has no owning subsystem classification")
         for sid in scope["subsystems"]:
