@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""Fail-closed checker for the generated Horizon Android GLES2 title panorama path."""
+﻿#!/usr/bin/env python3
+"""Fail-closed checker for the generated title panorama and native Frame v1 screen/crosshair ordering."""
 import argparse
 from pathlib import Path
 import sys
