@@ -1,5 +1,5 @@
 name: Crash 1 Android 5.1 ARMv7 on-device compiler (build only)
-# Keep this parent path in the push filter when changing compiler, tools, smoke diagnostics, or SDK retry logic.
+# Keep this parent path in the push filter when changing compiler, tools, smoke diagnostics, SDK retry logic, or the Crash PC native build.
 
 on:
   push:
