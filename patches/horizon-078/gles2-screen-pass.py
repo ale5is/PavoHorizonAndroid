@@ -146,7 +146,7 @@ runtime_source = once(
 )
 
 screen_preflight = """        // Check the mediump atlas-size fallback before any frame clear or world draw.
-        if screen_field.element_count != 0 {
+        if screen_field.element_count() != 0 {
             self.renderer.ensure_screen_quads_supported(
                 frame_hud.atlas_width, frame_hud.atlas_height,
             )?;
@@ -161,7 +161,7 @@ runtime_source = once(
 
 for marker in (
     "native_frame_fields.field(56)?;",
-    "screen_field.element_count != 0",
+    "screen_field.element_count() != 0",
     "pavo_gles2_supports_screen_quads(",
     "ensure_screen_quads_supported(",
     "frame.menu_blur.is_some_and(|radius| radius > 0.0)",

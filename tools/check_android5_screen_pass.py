@@ -202,7 +202,7 @@ def main() -> None:
         print("PASS: native screen shaders compile as GLSL ES 1.00 in highp and mediump variants.")
 
     require(patcher, (
-        "native_frame_fields.field(56)?", "screen_field.element_count != 0",
+        "native_frame_fields.field(56)?", "screen_field.element_count() != 0",
         "pavo_gles2_supports_screen_quads", "ensure_screen_quads_supported",
         "frame.menu_blur.is_some_and(|radius| radius > 0.0)", "frame.menu_blur_cache",
         "post-processing or menu blur",
@@ -221,7 +221,7 @@ def main() -> None:
         if forbidden in native_rust:
             raise SystemExit(f"Generated Rust native backend still owns field 56: {forbidden}")
     require(runtime, (
-        "let screen_field = native_frame_fields.field(56)?;", "if screen_field.element_count != 0",
+        "let screen_field = native_frame_fields.field(56)?;", "if screen_field.element_count() != 0",
         "self.renderer.ensure_screen_quads_supported(",
         "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage",
         "frame.menu_blur_cache", 'Some("post-processing or menu blur")',

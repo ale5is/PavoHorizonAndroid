@@ -80,7 +80,7 @@ def main() -> None:
             assert forbidden not in native_text, forbidden
         for marker in (
             "let screen_field = native_frame_fields.field(56)?;",
-            "if screen_field.element_count != 0", "ensure_screen_quads_supported(",
+            "if screen_field.element_count() != 0", "ensure_screen_quads_supported(",
             "frame.menu_blur.is_some_and(|radius| radius > 0.0)", "frame.menu_blur_cache",
             'Some("post-processing or menu blur")',
             "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage",
