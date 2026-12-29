@@ -274,6 +274,86 @@ jobs:
           git -C build/crash-bandicoot-pc submodule status --recursive | tee build/upstream-submodules.txt
           git -C build/crash-bandicoot-pc rev-parse HEAD | tee build/upstream-commit.txt
 
+      - name: Adapt PS1 game stack switching for Android ARMv7
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build/crash-bandicoot-pc/src/platform/main.c")
+          s = p.read_text()
+          s = s.replace("#include <ucontext.h>", "#if !defined(__ANDROID__)\\n#include <ucontext.h>\\n#endif")
+          s = s.replace("static ucontext_t host_context, game_context;\\nstatic s32 game_result;", "#if !defined(__ANDROID__)\\nstatic ucontext_t host_context, game_context;\\n#endif\\nstatic s32 game_result;")
+          old = """/* ucontext is deprecated on macOS but still supported, and it keeps the
+           * game on the main thread, which SDL requires there. */
+          #if defined(__clang__)
+          #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+          #endif
+
+          static void run_game(void)
+          {
+              game_result = start_game();
+          }"""
+          new = """/* Keep the PS1 RAM stack and SDL main-thread requirement on Android.
+           * Bionic does not expose ucontext; switch SP with a small ARMv7 ABI
+           * bridge instead. */
+          #if defined(__ANDROID__) && defined(__arm__)
+          static s32 run_game_on_ps1_stack(void)
+          {
+              s32 result;
+              uintptr_t stack_top = ((uintptr_t)Ram_Ptr(GAME_STACK_BASE) +
+                                     GAME_STACK_SIZE) & ~(uintptr_t)7;
+              __asm__ volatile(
+                  "mov r4, sp\\n\\t"
+                  "mov sp, %1\\n\\t"
+                  "blx %2\\n\\t"
+                  "mov %0, r0\\n\\t"
+                  "mov sp, r4\\n\\t"
+                  : "=r"(result)
+                  : "r"(stack_top), "r"(start_game)
+                  : "r0", "r1", "r2", "r3", "r4", "r12", "lr",
+                    "cc", "memory");
+              return result;
+          }
+          #else
+          #if defined(__clang__)
+          #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+          #endif
+          static void run_game(void)
+          {
+              game_result = start_game();
+          }
+          #endif"""
+          if old not in s:
+              raise SystemExit("expected run_game/ucontext block not found; refusing fuzzy patch")
+          s = s.replace(old, new)
+          old_main = """    getcontext(&game_context);
+              game_context.uc_stack.ss_sp = Ram_Ptr(GAME_STACK_BASE);
+              game_context.uc_stack.ss_size = GAME_STACK_SIZE;
+              game_context.uc_link = &host_context;
+              makecontext(&game_context, run_game, 0);
+              if (swapcontext(&host_context, &game_context) != 0) {
+                  fprintf(stderr, "Cannot switch to the game stack\\n");
+                  return EXIT_FAILURE;
+              }"""
+          new_main = """#if defined(__ANDROID__) && defined(__arm__)
+              game_result = run_game_on_ps1_stack();
+          #else
+              getcontext(&game_context);
+              game_context.uc_stack.ss_sp = Ram_Ptr(GAME_STACK_BASE);
+              game_context.uc_stack.ss_size = GAME_STACK_SIZE;
+              game_context.uc_link = &host_context;
+              makecontext(&game_context, run_game, 0);
+              if (swapcontext(&host_context, &game_context) != 0) {
+                  fprintf(stderr, "Cannot switch to the game stack\\n");
+                  return EXIT_FAILURE;
+              }
+          #endif"""
+          if old_main not in s:
+              raise SystemExit("expected main ucontext invocation not found; refusing fuzzy patch")
+          s = s.replace(old_main, new_main)
+          p.write_text(s)
+          PY
+
       - name: Configure real Crash PC C11 engine for Android 5.1 ARMv7
         run: |
           set -euxo pipefail
