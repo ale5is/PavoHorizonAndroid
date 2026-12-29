@@ -89,6 +89,7 @@ def main() -> None:
     rust_abi_patcher = RUST_ABI_PATCHER.read_text(encoding="utf-8")
     screen_pass_patcher = SCREEN_PASS_PATCHER.read_text(encoding="utf-8")
     native_build_patcher = NATIVE_BUILD_PATCHER.read_text(encoding="utf-8")
+    native_build = native_build_patcher
     native_game_bridge = NATIVE_GAME_BRIDGE.read_text(encoding="utf-8")
     native_hud_renderer = CPP_HUD_RENDERER.read_text(encoding="utf-8")
     if "{{" in native_game_bridge or "}}" in native_game_bridge:
@@ -136,8 +137,7 @@ def main() -> None:
         'screen_field = next((field for field in schema.get("fields", []) if field.get("id") == 56), None)' not in screen_pass_patcher
         or 'max_screen_quads = screen_field.get("max_count") if screen_field else None' not in screen_pass_patcher
         or "if max_screen_quads != 256" not in screen_pass_patcher
-        or "kMaxFrameV1ScreenQuads = 256u" not in native_build
-        or "field.element_count > kMaxFrameV1ScreenQuads" not in native_build
+        or f"if field.element_count > {max_screen_quads}" not in native_game_bridge
     ):
         raise SystemExit("Native Frame v1 screen decoder cap differs from field 56 max_count")
     if f"n / 200u > {max_screen_quads}u" not in header:
@@ -526,7 +526,6 @@ def main() -> None:
         if marker not in cpp_test:
             raise SystemExit(f"native C++ Frame v1 regression coverage is missing {marker}")
 
-    native_build = (ROOT / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
     for marker in (
         "pub fn decode_lightning(",
         "const MAX_LIGHTNING_BOLTS: usize = 32",
