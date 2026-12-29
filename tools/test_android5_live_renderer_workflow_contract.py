@@ -165,6 +165,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('line_cpp_normalized = " ".join(line_cpp.split())', checker)
         self.assertNotIn(expected + ";", checker)
 
+    def test_live_renderer_gate_uses_frame_view_element_count_accessor(self):
+        checker = LIVE_RENDERER_CHECKER.read_text(encoding="utf-8")
+        self.assertIn('"screen_field.element_count() != 0"', checker)
+        self.assertIn('"if screen_field.element_count() != 0"', checker)
+        self.assertNotIn('"screen_field.element_count != 0"', checker)
+        self.assertNotIn('"if screen_field.element_count != 0"', checker)
+
     def test_unprotected_diagnostic_step_is_rejected(self):
         unguarded = self.workflow + "\n      - name: Build API-22 ARMv7 diagnostic APK\n        if: github.event_name == 'push'\n"
         self.assertTrue(any("complete guarded prepare/build/upload" in item for item in workflow_contract_blockers(unguarded)))

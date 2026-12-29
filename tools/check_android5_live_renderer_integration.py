@@ -2961,7 +2961,7 @@ else:
     screen_patcher = read_repo("patches/horizon-078/gles2-screen-pass.py")
     for marker in (
         "native_frame_fields.field(56)?;",
-        "screen_field.element_count != 0",
+        "screen_field.element_count() != 0",
         "pavo_gles2_supports_screen_quads",
         "ensure_screen_quads_supported(",
         "frame.menu_blur.is_some_and(|radius| radius > 0.0)",
@@ -2972,7 +2972,7 @@ else:
             blockers.append("Frame v1 field-56 screen pass patcher is incomplete: " + marker)
     for marker in (
         "let screen_field = native_frame_fields.field(56)?;",
-        "if screen_field.element_count != 0",
+        "if screen_field.element_count() != 0",
         "self.renderer.ensure_screen_quads_supported(",
         "frame.menu_blur.is_some_and(|radius| radius > 0.0)",
         "frame.menu_blur_cache",
