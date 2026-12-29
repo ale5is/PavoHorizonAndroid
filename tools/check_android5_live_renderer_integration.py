@@ -649,6 +649,7 @@ else:
         "self.draw_end_sky(uv, &native_mvp)?;",
         "pavo_gles2_submit_frame_prefix_v1(",
         "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr())",
     )
     positions = [runtime_frame.find(marker) for marker in ordered_calls]
     counts = [runtime_frame.count(marker) for marker in ordered_calls]
@@ -3581,7 +3582,7 @@ cloud_barrier = native_build_lifecycle[cloud_barrier_start:] if cloud_barrier_st
 cloud_weather_border_order = [cloud_barrier.find(marker) for marker in (
     "6 => {", "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
     "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
-    "8 => {", "context.renderer.draw_border(",
+    "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage",
 )]
 cloud_prepare_at = clouds_runtime.find("self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {")
 cloud_clear_at = clouds_runtime.find("self.begin_frame(generation, frame_clear)?")
@@ -3589,13 +3590,18 @@ weather_native_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_
 weather_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
 weather_native_draw = weather_native_bridge.find("handle->weather_renderer.draw(", weather_native_event)
 weather_native_error = weather_native_bridge.find("handle->weather_renderer.last_error()", weather_native_draw)
-weather_native_outline = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)", weather_native_event)
+border_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)")
+border_native_draw = weather_native_bridge.find("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", border_native_event)
+border_native_error = weather_native_bridge.find("return false;", border_native_draw)
+weather_native_outline = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)", border_native_event)
 if (not (0 <= cloud_prepare_at < cloud_clear_at)
         or any(position < 0 for position in cloud_weather_border_order)
         or cloud_weather_border_order != sorted(cloud_weather_border_order)
-        or min(weather_native_event, weather_native_draw, weather_native_error, weather_native_outline) < 0
-        or not weather_native_event < weather_native_draw < weather_native_error < weather_native_outline):
-    blockers.append("Cloud geometry must be prepared before clear; native weather must draw at event 7, before the ordered border callback")
+        or min(weather_native_event, weather_native_draw, weather_native_error,
+               border_native_event, border_native_draw, border_native_error, weather_native_outline) < 0
+        or not weather_native_event < weather_native_draw < weather_native_error <
+               border_native_event < border_native_draw < border_native_error < weather_native_outline):
+    blockers.append("Cloud geometry must be prepared before clear; native weather and border must draw at events 7/8 before post-Hand stages")
 if '.file(native.join("gles2_weather_renderer.cpp"))' not in build_rs:
     blockers.append("Android native build does not compile the GLES2 cloud/weather renderer")
 
@@ -3699,10 +3705,11 @@ for marker in ("pavo_gles2_initialize_border", "pavo_gles2_prepare_border", "pav
 border_prepare_at = border_runtime.find("self.renderer.prepare_border(")
 border_clear_at = border_runtime.find("self.begin_frame(generation, frame_clear)?")
 border_weather_at = cloud_barrier.find("7 => Err(")
-border_draw_at = cloud_barrier.find("context.renderer.draw_border(")
+border_draw_at = cloud_barrier.find("8 => Err(")
 border_see_through_at = native_prefix_header.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
-if not (0 <= border_prepare_at < border_clear_at and 0 <= border_weather_at < border_draw_at and border_see_through_at >= 0):
-    blockers.append("World border must upload before clear and the ordered Frame barrier must draw it after weather and before see-through text")
+if not (0 <= border_prepare_at < border_clear_at and 0 <= border_weather_at < border_draw_at
+        and border_native_event >= 0 and border_native_draw > border_native_event and border_see_through_at >= 0):
+    blockers.append("World border must upload before clear and the native Frame barrier must draw it after weather and before see-through text")
 if '.file(native.join("gles2_border_renderer.cpp"))' not in build_rs:
     blockers.append("Android native build does not compile the GLES2 world-border renderer")
 

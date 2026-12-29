@@ -47,8 +47,8 @@ inline bool hand_mvp_is_valid_v1(const float* hand_mvp) noexcept {
 
 // This is intentionally a tiny ordered transaction primitive. The barrier
 // dispatcher is synchronous and each stage advances only after the previous
-// stage succeeds. Events 2/3/7/9/10/11 are native stars/dark-disc/weather/
-// outline/screen/crosshair draws; remaining events dispatch synchronously to
+// stage succeeds. Events 2/3/7/8/9/10/11 are native stars/dark-disc/weather/
+// world-border/outline/screen/crosshair draws; remaining events dispatch synchronously to
 // Rust. The Hand stage owns only its explicit depth clear; frame clear/prelude
 // still stay outside.
 template <typename CacheIdentity, typename DrawPass, typename Barrier>

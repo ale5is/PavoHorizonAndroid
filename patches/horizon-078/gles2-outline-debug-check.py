@@ -374,7 +374,7 @@ for marker in (
     "PAVO_FRAME_BARRIER_DEFERRED_OUTLINE = 5u", "PAVO_FRAME_BARRIER_CLOUDS = 6u",
     "PAVO_FRAME_BARRIER_WEATHER = 7u", "PAVO_FRAME_BARRIER_WORLD_BORDER = 8u",
 ):
-    require(bridge_h, marker, "post-translucent Rust callback event")
+    require(bridge_h, marker, "post-translucent Frame barrier event ID")
 ordered(bridge_cpp, [
     "if (pass_id == 12u)",
     "pavo_gles2_draw_frame_lightning_v1(",
@@ -424,7 +424,7 @@ for marker in (
     "208u,       // native CrumblingTranslucent",
     "306u,       // cloud Rust barrier",
     "307u,       // native weather pass",
-    "308u,       // world-border Rust barrier",
+    "308u,       // native world-border pass",
     "210u,       // native SeeThrough",
     "213u,       // native Hand depth clear and field-54 draw",
     "FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier",
@@ -462,12 +462,14 @@ ordered(callback, [
     "false,\n                    true,",
 ], "post-Additive early outline/debug/translucent terrain callback order")
 ordered(callback, ["5 => {", "6 => {", "7 => Err(",
-                    "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => {"],
-        "deferred outline/cloud/native-weather/border callback event order")
+                    "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => Err(",
+                    "Frame v1 world border must be consumed by the native FrameViewV1 stage"],
+        "deferred outline/cloud/native-weather/native-border callback event order")
 for marker in (
     "context.outline_after_terrain && !context.outline_primary.is_empty()",
     "cloud_vbo.draw_if_ready(", "7 => Err(",
-    "Frame v1 weather must be consumed by the native FrameViewV1 stage", "context.renderer.draw_border(",
+    "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => Err(",
+    "Frame v1 world border must be consumed by the native FrameViewV1 stage",
 ):
     require(callback, marker, "post-translucent Rust callback implementation")
 require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
@@ -503,6 +505,8 @@ for marker in (
     "PAVO_FRAME_BARRIER_WEATHER",
     "handle->weather_renderer.draw(",
     "handle->weather_renderer.last_error()",
+    "PAVO_FRAME_BARRIER_WORLD_BORDER",
+    "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
 ):
     require(bridge_cpp, marker, "native Frame v1 screen/crosshair dispatch")
 require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
@@ -524,7 +528,7 @@ ordered(runtime_tail, [
     "18 => \"CrumblingTranslucent entity pass\"",
     "19 => \"clouds Rust barrier\"",
     "20 => \"weather native pass\"",
-    "21 => \"world-border Rust barrier\"",
+    "21 => \"world-border native pass\"",
     "22 => \"SeeThrough entity pass\"",
     "23 => \"first-person Hand depth clear/entity pass\"",
     "return Err(format!(\"Native Frame prefix",

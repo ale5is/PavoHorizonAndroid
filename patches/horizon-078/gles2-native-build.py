@@ -2787,6 +2787,12 @@ unsafe extern "C" {
         end_portal_sprites: *const f32,
         shader_game_time: f32,
         crumbling_sprite_size: *const f32,
+        border_color: *const f32,
+        border_model_offset: *const f32,
+        border_texture_offset: f32,
+        border_sides: *const u32,
+        border_side_count: usize,
+        draw_border: i32,
         callback: unsafe extern "C" fn(*mut c_void, u32) -> i32,
         user_data: *mut c_void,
         failed_stage: *mut u32,
@@ -6078,12 +6084,12 @@ impl Runtime {
             recovery_cache_bytes, detail_min_y, visible_section_keys,
             apply_occlusion, ..
         } = self;
+        let frame_border_draw = frame_border.as_ref().filter(|border| !border.sides.is_empty());
         let mut barrier_context = OpaqueTerrainBarrierContext {
             renderer,
             cloud_vbo,
             context_generation: *context_generation,
             cloud_draw,
-            frame_border: frame_border.as_ref(),
             retiring_lods,
             recovery_cache_bytes,
             detail_min_y: *detail_min_y,
@@ -6131,6 +6137,12 @@ impl Runtime {
                 frame_glint_alpha, frame_glint_ticks, i32::from(frame_nether_lighting),
                 frame_end_portal_sprites.as_ptr(), frame_shader_game_time,
                 frame_crumbling_sprite_size.as_ptr(),
+                frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr()),
+                frame_border_draw.map_or(std::ptr::null(), |border| border.model_offset.as_ptr()),
+                frame_border_draw.map_or(0.0, |border| border.texture_offset),
+                frame_border_draw.map_or(std::ptr::null(), |border| border.sides.as_ptr()),
+                frame_border_draw.map_or(0, |border| border.sides.len()),
+                i32::from(frame_border_draw.is_some()),
                 frame_prefix_opaque_terrain_barrier,
                 (&mut barrier_context as *mut OpaqueTerrainBarrierContext<'_>).cast(),
                 &mut failed_stage,
@@ -6161,7 +6173,7 @@ impl Runtime {
                 18 => "CrumblingTranslucent entity pass",
                 19 => "clouds Rust barrier",
                 20 => "weather native pass",
-                21 => "world-border Rust barrier",
+                21 => "world-border native pass",
                 22 => "SeeThrough entity pass",
                 23 => "first-person Hand depth clear/entity pass",
                 24 => "post-Hand native glowing-outline pass",
@@ -6313,7 +6325,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     cloud_vbo: &'a horizon_client_render::clouds::CloudVboResidency,
     context_generation: u64,
     cloud_draw: Option<(horizon_client_render::clouds::Uniform, [f32; 2])>,
-    frame_border: Option<&'a super::gles2_native::FrameV1Border>,
     retiring_lods: &'a mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
     recovery_cache_bytes: &'a mut usize,
     detail_min_y: i32,
@@ -6450,17 +6461,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
             7 => Err(
                 "Frame v1 weather must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
-            8 => {
-                if let Some(border) = context.frame_border {
-                    if !border.sides.is_empty() {
-                        context.renderer.draw_border(
-                            context.mvp, border.color, border.model_offset,
-                            border.texture_offset, &border.sides,
-                        )?;
-                    }
-                }
-                Ok(())
-            }
+            8 => Err(
+                "Frame v1 world border must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             9 => Err(
                 "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
@@ -6993,6 +6996,8 @@ if egl_module.exists() and egl_module.read_text(encoding="utf-8") != egl_source:
             or not any(marker in existing_egl for marker in (
                 "self.renderer.draw_border(",
                 "context.renderer.draw_border(",
+                "8 => Err(",
+                "Frame v1 world border must be consumed by the native FrameViewV1 stage",
             ))):
         raise SystemExit("Existing android/gles2_egl.rs does not contain the complete field-58 resource/draw path; refusing to overwrite")
     # The checked-in runtime template is the canonical source for Frame v1,

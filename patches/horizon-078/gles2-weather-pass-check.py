@@ -221,12 +221,18 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(",
         "7 => Err(",
         "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+        "8 => Err(",
+        "Frame v1 world border must be consumed by the native FrameViewV1 stage",
     ), "fail-closed Rust weather callback")
     _tokens(errors, native_bridge, (
         "if (event_id == PAVO_FRAME_BARRIER_WEATHER)",
         "handle->weather_renderer.draw(",
         "handle->weather_renderer.last_error()",
     ), "native FrameViewV1 weather draw")
+    _tokens(errors, native_bridge, (
+        "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)",
+        "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
+    ), "native FrameViewV1 world-border draw")
     _ordered(errors, frame_prefix, (
         "if (!draw_pass(7u)) return fail(FrameSubmitPrefixStageV1::TranslucentParticle);",
         "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
@@ -312,6 +318,7 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "6 => {", "cloud_vbo.draw_if_ready(context_generation, || {",
         "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
         "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+        "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage",
     ), "cloud/weather Frame barrier requires current-generation VBO and WGPU order")
     _tokens(errors, game_backend, (
         "pub struct Gles2Mesh", "if self.key.as_ref() == Some(&key)",

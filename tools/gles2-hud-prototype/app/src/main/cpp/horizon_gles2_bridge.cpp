@@ -478,6 +478,8 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     float glint_alpha, float glint_ticks, int nether_lighting,
     const float end_portal_sprites[8], float shader_game_time,
     const float crumbling_sprite_size[2],
+    const float border_color[4], const float border_model_offset[3], float border_texture_offset,
+    const std::uint32_t* border_sides, std::size_t border_side_count, int draw_border,
     PavoGles2FrameBarrierCallbackV1 callback, void* user_data,
     std::uint32_t* failed_stage) {
     using namespace pavo::gles2::abi_v1;
@@ -488,6 +490,9 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         !std::isfinite(stars_brightness) || stars_brightness < 0.0f || stars_brightness > 1.0f ||
         !sky_inverse_view || !sky_fog_color || !sky_color || !sky_sunrise || !sky_sunrise_fan ||
         (draw_dark_disc != 0 && draw_dark_disc != 1) ||
+        (draw_border != 0 && draw_border != 1) ||
+        (draw_border && (!border_color || !border_model_offset ||
+            (border_side_count != 0u && !border_sides) || border_side_count > 4u)) ||
         !crumbling_sprite_size || !callback) {
         if (handle) handle->frame_entity_context_cache.invalidate();
         set_error(handle, "Frame v1 prefix requires an initialized renderer, validated field table, uniforms and synchronous barrier callback");
@@ -577,6 +582,17 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                         handle->hud_renderer.shared_entity_atlas_height(),
                         handle->renderer.lightmap_texture(), mvp, fog_color, fog_range)) {
                     set_error(handle, handle->weather_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
+            if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER) {
+                if (!draw_border) return true;
+                pavo::Gles2BorderTransforms transforms{};
+                std::memcpy(transforms.color, border_color, sizeof(transforms.color));
+                std::memcpy(transforms.model_offset, border_model_offset, sizeof(transforms.model_offset));
+                transforms.texture_offset = border_texture_offset;
+                if (pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count) != 1) {
                     return false;
                 }
                 return true;
@@ -682,7 +698,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::WeatherBarrier)) {
             set_error(handle, "Frame v1 native weather pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::BorderBarrier)) {
-            set_error(handle, "Frame v1 prefix world-border Rust barrier failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native world-border pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::SeeThrough)) {
             set_error(handle, "Frame v1 prefix native SeeThrough pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Hand)) {

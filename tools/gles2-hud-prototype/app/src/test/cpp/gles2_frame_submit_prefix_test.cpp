@@ -35,7 +35,7 @@ void test_exact_prefix_order() {
         208u,       // native CrumblingTranslucent
         306u,       // cloud Rust barrier
         307u,       // native weather pass
-        308u,       // world-border Rust barrier
+        308u,       // native world-border pass
         210u,       // native SeeThrough
         213u,       // native Hand depth clear and field-54 draw
         309u,       // post-hand glowing outline

@@ -81,16 +81,20 @@ barrier_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_te
 barrier = native_patcher[barrier_start:] if barrier_start >= 0 else ""
 weather_event = barrier.find("7 => Err(")
 weather_fail_closed = barrier.find("Frame v1 weather must be consumed by the native FrameViewV1 stage", weather_event)
-border_event = barrier.find("8 => {")
-border_draw = barrier.find("context.renderer.draw_border(")
+border_event = barrier.find("8 => Err(")
+border_fail_closed = barrier.find("Frame v1 world border must be consumed by the native FrameViewV1 stage", border_event)
 native_weather_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
 native_weather_draw = bridge_template.find("handle->weather_renderer.draw(", native_weather_event)
 native_weather_error = bridge_template.find("handle->weather_renderer.last_error()", native_weather_draw)
+native_border_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)")
+native_border_draw = bridge_template.find("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", native_border_event)
+native_border_error = bridge_template.find("return false;", native_border_draw)
 weather_stage = frame_prefix.find("if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);")
 border_stage = frame_prefix.find("if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);")
 see_through_stage = frame_prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
-if not (0 <= prepare_at < clear_at and 0 <= weather_event < weather_fail_closed < border_event < border_draw
+if not (0 <= prepare_at < clear_at and 0 <= weather_event < weather_fail_closed < border_event < border_fail_closed
         and 0 <= native_weather_event < native_weather_draw < native_weather_error
+        and native_weather_event < native_border_event < native_border_draw < native_border_error
         and 0 <= weather_stage < border_stage < see_through_stage):
     blockers.append("Runtime must prepare border VBO before clear and the ordered Frame barrier must draw it after weather and before see-through")
 if "world-border geometry yet" in native_rs or "world-border geometry yet" in runtime:
@@ -158,19 +162,23 @@ require(native_patcher, (
     'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(',
     "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage",
-    "context.renderer.draw_border(",
+    "8 => Err(",
+    "Frame v1 world border must be consumed by the native FrameViewV1 stage",
+    "frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr())",
 ), "Native source copy, compilation and Cargo rerun tracking")
 require(bridge_template, (
     "PAVO_FRAME_BARRIER_WEATHER", "handle->weather_renderer.draw(",
     "handle->weather_renderer.last_error()",
-), "Native event-7 weather draw before the field58 border callback")
+    "PAVO_FRAME_BARRIER_WORLD_BORDER",
+    "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
+), "Native event-7 weather and event-8 border draws before see-through")
 require(cmake, 'gles2_border_renderer.cpp', "Prototype native CMake integration")
 require(shader_checker, (
     "kBorderVertexShader", "kBorderFragmentShader", "glslangValidator", "varying highp vec2 v_uv;",
 ), "Host GLES2 border shader compiler check")
 require(live_checker, (
     "Frame 58 source resource handoff", "fragment highp capability preflight",
-    "pixel unpack state capture", "ordered Frame barrier must draw it after weather and before see-through text",
+    "pixel unpack state capture", "native Frame barrier must draw it after weather and before see-through text",
 ), "Full live-renderer field58 integration checker")
 require(workflow, (
     "Verify and host-test the Frame v1 field58 world-border pass",

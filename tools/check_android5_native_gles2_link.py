@@ -114,6 +114,14 @@ if min(weather_event, weather_draw, weather_error) < 0 or not weather_event < we
 if "Frame v1 native weather pass failed; later stages were not submitted" not in bridge_cpp:
     raise SystemExit("FAIL: native weather failure must stop the ordered Frame prefix")
 print("PASS: WEATHER is consumed natively from the pre-cleared prepared weather VBO")
+border_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)")
+border_draw = bridge_cpp.find("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", border_event)
+border_error = bridge_cpp.find("return false;", border_draw)
+if min(border_event, border_draw, border_error) < 0 or not border_event < border_draw < border_error:
+    raise SystemExit("FAIL: world border must draw through the prepared native GLES2 border renderer")
+if "Frame v1 native world-border pass failed; later stages were not submitted" not in bridge_cpp:
+    raise SystemExit("FAIL: native world-border failure must stop the ordered Frame prefix")
+print("PASS: WORLD_BORDER is consumed natively from the pre-cleared prepared field-58 VBO")
 print("PASS: NIGHT_STARS is consumed natively from the pre-prepared stars VBO")
 print("PASS: debug crosshair is consumed natively from Frame v1 field 34")
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
@@ -353,6 +361,9 @@ for marker in (
     "4 => \"DARK_DISC native pass\"",
     "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+    "8 => Err(",
+    "Frame v1 world border must be consumed by the native FrameViewV1 stage",
+    "21 => \"world-border native pass\"",
     "9 => Err(",
     "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",
@@ -364,6 +375,14 @@ for marker in (
 ):
     if marker not in native_frame_patcher:
         raise SystemExit(f"FAIL: native ordered Frame-body post-Hand stage missing {marker}")
+for marker in (
+    "const float border_color[4]",
+    "const float border_model_offset[3]",
+    "const std::uint32_t* border_sides",
+    "std::size_t border_side_count, int draw_border",
+):
+    if marker not in bridge_header:
+        raise SystemExit(f"FAIL: native Frame prefix border inputs are missing {marker}")
 print("PASS: native ordered Frame-body fails closed for Rust outline/screen/crosshair routes and retains HUD/EGL ownership")
 
 runtime_impl = egl_text.split("impl Runtime {", 1)[1]
