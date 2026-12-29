@@ -50,8 +50,10 @@ h = once(h, "int pavo_gles2_draw_weather(PavoGles2Handle* handle, const float mv
 bridge_h.write_text(h, encoding="utf-8")
 
 cpp = bridge_cpp.read_text(encoding="utf-8")
-cpp = once(cpp, '#include "gles2-sky-background.h"\n', '#include "gles2-sky-background.h"\n#include "gles2-stars-renderer.h"\n', "bridge include")
-cpp = once(cpp, "    pavo::Gles2SkyBackground sky_background;\n", "    pavo::Gles2SkyBackground sky_background;\n    pavo::Gles2StarsRenderer stars_renderer;\n", "bridge owner")
+if '#include "gles2-stars-renderer.h"' not in cpp:
+    cpp = once(cpp, '#include "gles2-sky-background.h"\n', '#include "gles2-sky-background.h"\n#include "gles2-stars-renderer.h"\n', "bridge include")
+if "pavo::Gles2StarsRenderer stars_renderer;" not in cpp:
+    cpp = once(cpp, "    pavo::Gles2SkyBackground sky_background;\n", "    pavo::Gles2SkyBackground sky_background;\n    pavo::Gles2StarsRenderer stars_renderer;\n", "bridge owner")
 if "handle->stars_renderer.release();" not in cpp:
     cpp = once(cpp, "    delete handle;", "    handle->stars_renderer.release();\n    delete handle;", "bridge release")
 if "handle->stars_renderer.abandon_context();" not in cpp:
@@ -166,10 +168,14 @@ if visibility_counts == (0, 0):
 elif visibility_counts != (1, 1):
     raise SystemExit(f"Frame v1 sky visibility decoders: expected one each, found {visibility_counts}")
 rt = once(rt, "        self.renderer.prepare_weather(&self.weather_scratch)?;\n", "        self.renderer.prepare_weather(&self.weather_scratch)?;\n        if frame_stars.is_some() {\n            self.renderer.prepare_stars(&self.star_vertices)?;\n        }\n", "pre-clear stars VBO preparation")
-if "fn frame_prefix_night_stars_barrier(" in rt:
+if "pavo_gles2_submit_frame_prefix_v1(" in rt:
+    native_stars_args = "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),"
+    if native_stars_args not in rt or "2 => Err(" not in rt:
+        raise SystemExit("Native Frame prefix NIGHT_STARS dispatch is missing its matrix/brightness handoff or Rust fail-closed route")
+elif "fn frame_prefix_night_stars_barrier(" in rt:
     rt = once(rt, "            frame_stars: None,\n", "            frame_stars,\n", "Frame submit prefix stars payload")
     if "context.renderer.draw_stars(&matrix, brightness)?;" not in rt:
-        raise SystemExit("Frame submit prefix NIGHT_STARS callback hook is missing")
+        raise SystemExit("Legacy Frame submit prefix NIGHT_STARS callback hook is missing")
 else:
     dark_disc_anchor = "        // Horizon draws the dark disc after celestial bodies and night stars.\n"
     stars_draw = """        if let Some((matrix, brightness)) = frame_stars {

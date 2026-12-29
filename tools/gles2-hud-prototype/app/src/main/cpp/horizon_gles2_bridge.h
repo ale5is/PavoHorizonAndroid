@@ -118,8 +118,9 @@ int pavo_gles2_draw_frame_lightning_v1(
 // Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
 // deferred outline barrier -> CrumblingTranslucent -> cloud/weather/border
 // barriers -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
-// field-54 draw using hand_mvp) -> native glowing outline -> native screen
-// effects -> native field-34 crosshair -> HUD callback -> EGL present callback.
+// field-54 draw using hand_mvp) -> native night stars (event 2) -> native
+// glowing outline -> native screen effects -> native field-34 crosshair -> HUD
+// callback -> EGL present callback.
 // Remaining callbacks are synchronous on the EGL owner thread and never retained.
 // Hand may clear depth only; color clear/frame prelude stay outside.
 int pavo_gles2_submit_frame_prefix_v1(
@@ -130,6 +131,7 @@ int pavo_gles2_submit_frame_prefix_v1(
     std::uint64_t frame_id,
     std::uint32_t window_generation,
     int draw_celestial,
+    const float stars_clip_from_sky[16], float stars_brightness, int draw_stars,
     const double frame_camera[3],
     const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16],
     const float camera_position[3],

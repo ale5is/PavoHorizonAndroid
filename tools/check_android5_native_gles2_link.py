@@ -93,6 +93,12 @@ if min(crosshair_event, crosshair_field, crosshair_draw, crosshair_error) < 0 or
     raise SystemExit("FAIL: debug crosshair must consume validated Frame v1 field 34 natively before HUD")
 if "const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16]" not in bridge_header:
     raise SystemExit("FAIL: native Frame prefix does not receive the vanilla crosshair projection")
+stars_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS)")
+stars_draw = bridge_cpp.find("handle->stars_renderer.draw(stars_clip_from_sky, stars_brightness)", stars_event)
+stars_error = bridge_cpp.find("handle->stars_renderer.last_error()", stars_draw)
+if min(stars_event, stars_draw, stars_error) < 0 or not stars_event < stars_draw < stars_error:
+    raise SystemExit("FAIL: NIGHT_STARS must draw through the prepared native stars renderer")
+print("PASS: NIGHT_STARS is consumed natively from the pre-prepared stars VBO")
 print("PASS: debug crosshair is consumed natively from Frame v1 field 34")
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
 
@@ -278,6 +284,7 @@ for marker in (
     "pub(crate) const MAX_GLOWING_OUTLINE_VERTICES: usize = 65_536;",
     "pub(crate) fn decode_frame_v1_entity_outline_vertices_into(",
     "native.color = color.to_le_bytes();",
+    "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
     "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
     "23 => \"first-person Hand depth clear/entity pass\"",
 ):
@@ -321,6 +328,8 @@ for marker in ("pub(crate) struct Runtime", "pavo_egl_create", "pavo_egl_swap", 
 
 native_frame_patcher = (Path(__file__).resolve().parents[1] / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
 for marker in (
+    "2 => Err(",
+    "Frame v1 night stars must be consumed by the native FrameViewV1 stage",
     "9 => Err(",
     "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",

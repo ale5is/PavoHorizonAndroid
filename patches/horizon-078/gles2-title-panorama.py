@@ -243,12 +243,12 @@ rt = in_method(rt, "    pub(crate) fn draw_pages_at(\n", "    pub(crate) fn pres
 # Game title: preflight resource/matrix before clear, bind it to the native
 # Frame barrier, and draw at event 4 before terrain, screen overlays and HUD.
 rt = once(rt,
-    "    debug_crosshair: &'a [[f32; 8]],\n",
-    "    debug_crosshair: &'a [[f32; 8]],\n    title_panorama_view_proj: Option<&'a [f32; 16]>,\n",
+    "    frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,\n",
+    "    frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,\n    title_panorama_view_proj: Option<&'a [f32; 16]>,\n",
     "Frame title panorama callback context field")
 rt = once(rt,
-    "            debug_crosshair: &frame_debug_crosshair,\n",
-    "            debug_crosshair: &frame_debug_crosshair,\n            title_panorama_view_proj: title_view_proj.as_ref(),\n",
+    "            frame_hud: &frame_hud,\n",
+    "            frame_hud: &frame_hud,\n            title_panorama_view_proj: title_view_proj.as_ref(),\n",
     "Frame title panorama callback context binding")
 def patch_barrier_callback(method: str) -> str:
     # Earlier renderer passes may extend event 4, so anchor only on the event

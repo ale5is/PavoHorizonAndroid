@@ -1140,7 +1140,6 @@ def main() -> None:
         "self.renderer.prepare_frame_crumbling_atlas_v1(&native_frame_fields)?;",
         "pavo_gles2_submit_frame_prefix_v1(",
         "frame_prefix_opaque_terrain_barrier",
-        "frame_prefix_night_stars_barrier",
         "frame_prefix_dark_disc_barrier",
         "catch_unwind(std::panic::AssertUnwindSafe",
         "Runtime::draw_sections_parts(",
@@ -1148,7 +1147,6 @@ def main() -> None:
         "renderer: &'a mut super::gles2_native::Backend",
         "retiring_lods: &'a mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>",
         "OPAQUE_TERRAIN Rust barrier",
-        "frame_stars: Option<([f32; 16], f32)>",
         "draw_dark_disc: bool",
         "5 => {",
         "context.outline_after_terrain && !context.outline_primary.is_empty()",
@@ -1158,6 +1156,7 @@ def main() -> None:
         "cloud_fog_end,",
         "let draw_celestial = !frame_underwater && !frame_sky_blocked",
         "let hand_mvp = (hand_projection * frame_bob * frame_view.view).to_cols_array();",
+        "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
         "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
         "23 => \"first-person Hand depth clear/entity pass\"",
         "let origin_px = (f32::from(origin) * scale * dimension as f32).round();",
@@ -1328,8 +1327,12 @@ def main() -> None:
     border_at = prefix_header.find("barrier(8u)")
     see_through_at = prefix_header.find("draw_pass(10u)")
     hand_at = prefix_header.find("draw_pass(13u)")
+    stars_fallback_at = barrier_body.find("2 => Err(")
     outline_fallback_at = barrier_body.find("9 => Err(")
     screen_effects_at = barrier_body.find("10 => Err(")
+    native_stars_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS)")
+    native_stars_draw = native_bridge_cpp.find("handle->stars_renderer.draw(stars_clip_from_sky, stars_brightness)", native_stars_event)
+    native_stars_error = native_bridge_cpp.find("handle->stars_renderer.last_error()", native_stars_draw)
     native_outline_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)")
     native_outline_draw = native_bridge_cpp.find("handle->entity_outline_renderer.draw(mvp)", native_outline_event)
     native_outline_error = native_bridge_cpp.find("handle->entity_outline_renderer.last_error()", native_outline_draw)
@@ -1350,13 +1353,16 @@ def main() -> None:
     )
     if min(particle_at, translucent_terrain_at, translucent_terrain_args, deferred_outline_at, translucent_crumbling_at,
            clouds_at, weather_at, border_at, see_through_at, hand_at, outline_fallback_at, screen_effects_at,
+           stars_fallback_at, native_stars_event, native_stars_draw, native_stars_error,
            native_outline_event, native_outline_draw, native_outline_error,
            native_screen_event, native_screen_draw, native_crosshair_event, native_crosshair_draw, native_crosshair_error,
            crosshair_fallback_at, hud_event_at, hud_draw_at, present_event_at, present_at, *post_barrier_order) < 0 or not (
            translucent_terrain_at < translucent_terrain_args and
            particle_at < deferred_outline_at < translucent_crumbling_at < clouds_at < weather_at < border_at < see_through_at < hand_at and
            prefix_return_err_at < barrier_start and
-           native_outline_event < native_outline_draw < native_outline_error < native_screen_event < native_screen_draw <
+           stars_fallback_at < outline_fallback_at and
+           native_stars_event < native_stars_draw < native_stars_error < native_outline_event <
+           native_outline_draw < native_outline_error < native_screen_event < native_screen_draw <
            native_crosshair_event < native_crosshair_draw < native_crosshair_error and
            outline_fallback_at < screen_effects_at < crosshair_fallback_at < hud_event_at < hud_draw_at < present_event_at < present_at and
            post_barrier_order == tuple(sorted(post_barrier_order))):

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Verify exact upstream star geometry and generated GLES2 Frame v1 wiring."""
 import argparse
 from pathlib import Path
@@ -23,6 +23,8 @@ def check_sources(upstream):
     cpp = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2-stars-renderer.cpp").read_text(encoding="utf-8")
     header = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2-stars-renderer.h").read_text(encoding="utf-8")
     patcher = (HERE / "gles2-stars.py").read_text(encoding="utf-8")
+    bridge = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
+    native_build = (HERE / "gles2-native-build.py").read_text(encoding="utf-8")
 
     for marker in (
         "LegacyRandom::new(10842)", "for _ in 0..1500", "random.next_float() * 2.0 - 1.0",
@@ -57,12 +59,22 @@ def check_sources(upstream):
     require("Gles2StarsRenderer" in header,
             "native stars renderer class is missing")
     for marker in (
+        "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
+        "2 => Err(", "Frame v1 night stars must be consumed by the native FrameViewV1 stage",
+    ):
+        require(marker in native_build, "native Frame v1 stars route missing: " + marker)
+    for marker in (
+        "if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS)",
+        "handle->stars_renderer.draw(stars_clip_from_sky, stars_brightness)",
+        "handle->stars_renderer.last_error()",
+    ):
+        require(marker in bridge, "native NIGHT_STARS barrier missing: " + marker)
+    for marker in (
         "frame_v1_field_bytes(field, 53, 68)", "decode_frame_v1_stars",
         "pub fn gles2_star_triangles()", "gles2_star_triangles()",
         "glam::Mat4::from_cols_array(&native_mvp) * glam::Mat4::from_cols_array(&rotation)",
         "self.renderer.prepare_stars(&self.star_vertices)?",
-        "self.renderer.draw_stars(&matrix, brightness)?", "pavo_gles2_prepare_stars",
-        "pavo_gles2_draw_stars", "stars_renderer.prepare", "stars_renderer.draw",
+        "pavo_gles2_prepare_stars", "pavo_gles2_draw_stars", "stars_renderer.prepare", "stars_renderer.draw",
         "stars draw before dark disc",
     ):
         require(marker in patcher, "Frame v1 stars patcher missing: " + marker)
@@ -168,23 +180,17 @@ def make_prefix_fixture(root):
     runtime = runtime.replace(
         "        self.renderer.prepare_weather(&self.weather_scratch)?;\n",
         "        self.renderer.prepare_weather(&self.weather_scratch)?;\n"
-        "        let mut barrier_context = OpaqueTerrainBarrierContext {\n            frame_stars: None,\n        };\n",
+        "        let frame_stars: Option<([f32; 16], f32)> = None;\n"
+        "        let (stars_clip_from_sky, stars_brightness) = frame_stars.unwrap_or(([0.0; 16], 0.0));\n"
+        "        let mut barrier_context = OpaqueTerrainBarrierContext {};\n",
         1,
     )
     dark_disc_start = runtime.index("        // Horizon draws the dark disc after celestial bodies and night stars.\n")
     dark_disc_end = runtime.index("        // Match Horizon's entity ordering around the opaque and translucent terrain passes.\n", dark_disc_start)
-    runtime = runtime[:dark_disc_start] + "        pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?;\n" + runtime[dark_disc_end:]
-    runtime += '''
-struct OpaqueTerrainBarrierContext {
-    frame_stars: Option<([f32; 16], f32)>,
-}
-fn frame_prefix_night_stars_barrier(context: &mut OpaqueTerrainBarrierContext) -> Result<(), String> {
-    if let Some((matrix, brightness)) = context.frame_stars {
-        context.renderer.draw_stars(&matrix, brightness)?;
-    }
-    Ok(())
-}
-'''
+    runtime = runtime[:dark_disc_start] + (
+        "        pavo_gles2_submit_frame_prefix_v1(stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()), &mut barrier_context)?;\n"
+    ) + runtime[dark_disc_end:]
+    runtime += '''\nstruct OpaqueTerrainBarrierContext {}\nfn frame_prefix_opaque_terrain_barrier(event_id: u32) -> Result<(), String> {\n    match event_id {\n        2 => Err(\"Frame v1 night stars must be consumed by the native FrameViewV1 stage\".to_owned()),\n        _ => Ok(()),\n    }\n}\n'''
     runtime_path.write_text(runtime, encoding="utf-8")
 
 
@@ -258,16 +264,17 @@ def check_fixture():
         second = subprocess.run(command, capture_output=True, text=True)
         require(second.returncode == 0, "stars patcher is not idempotent for native-prefix fixture: " + first.stdout + first.stderr)
         runtime = (fixture / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
-        require("            frame_stars,\n" in runtime,
-                "native prefix context must receive the decoded Frame v1 stars payload")
-        require("context.renderer.draw_stars(&matrix, brightness)?;" in runtime,
-                "native NIGHT_STARS barrier must draw the decoded stars")
+        require("stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some())" in runtime,
+                "native prefix must receive the decoded stars matrix, brightness and visibility flag")
+        require("2 => Err(" in runtime and
+                "Frame v1 night stars must be consumed by the native FrameViewV1 stage" in runtime,
+                "Rust NIGHT_STARS callback route must fail closed")
         require("self.renderer.draw_stars(&matrix, brightness)?;" not in runtime,
-                "native-prefix stars must not be drawn after the terrain transaction")
+                "native-prefix stars must not be drawn through a Rust callback")
         require(runtime.index("self.renderer.prepare_stars(&self.star_vertices)?") <
                 runtime.index("self.begin_frame(generation, frame_clear)?") <
-                runtime.index("pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?"),
-                "native-prefix stars must be prepared before clear and submitted through the ordered callback")
+                runtime.index("pavo_gles2_submit_frame_prefix_v1(stars_clip_from_sky.as_ptr()"),
+                "native-prefix stars must be prepared before clear and submitted through the ordered native stage")
 
 
 def main():

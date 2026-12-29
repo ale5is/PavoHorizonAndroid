@@ -2761,6 +2761,9 @@ unsafe extern "C" {
         frame_id: u64,
         window_generation: u32,
         draw_celestial: i32,
+        stars_clip_from_sky: *const f32,
+        stars_brightness: f32,
+        draw_stars: i32,
         frame_camera: *const f64,
         mvp: *const f32,
         hand_mvp: *const f32,
@@ -6111,6 +6114,7 @@ impl Runtime {
             frame_hud: &frame_hud,
             error: None,
         };
+        let (stars_clip_from_sky, stars_brightness) = frame_stars.unwrap_or(([0.0; 16], 0.0));
         let mut failed_stage = 0u32;
         let submit_code = unsafe {
             crate::gles2_native::pavo_gles2_submit_frame_prefix_v1(
@@ -6119,6 +6123,7 @@ impl Runtime {
                 native_frame_fields.descriptor_address as *const c_void,
                 native_frame_fields.frame_id, native_frame_fields.window_generation,
                 i32::from(draw_celestial),
+                stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),
                 frame_camera.as_ptr(),
                 native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),
                 native_fog_color.as_ptr(), native_fog_range.as_ptr(),
@@ -6137,7 +6142,7 @@ impl Runtime {
             let stage_name = match failed_stage {
                 1 => "cache identity validation",
                 2 => "Celestial entity pass",
-                3 => "NIGHT_STARS Rust barrier",
+                3 => "NIGHT_STARS native pass",
                 4 => "DARK_DISC Rust barrier",
                 5 => "OPAQUE_TERRAIN Rust barrier",
                 6 => "Default entity pass",
@@ -6327,7 +6332,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     debug_lines: &'a [[f32; 8]],
     debug_lines_on_top: &'a [[f32; 8]],
     framebuffer_size: [u32; 2],
-    frame_stars: Option<([f32; 16], f32)>,
     draw_dark_disc: bool,
     sky_inverse_view: [f32; 16],
     aspect: f32,
@@ -6345,15 +6349,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],
     frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,
     error: Option<String>,
-}
-
-fn frame_prefix_night_stars_barrier(
-    context: &mut OpaqueTerrainBarrierContext<'_>,
-) -> Result<(), String> {
-    if let Some((matrix, brightness)) = context.frame_stars {
-        context.renderer.draw_stars(&matrix, brightness)?;
-    }
-    Ok(())
 }
 
 fn frame_prefix_dark_disc_barrier(
@@ -6384,7 +6379,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
     let context = unsafe { &mut *user_data.cast::<OpaqueTerrainBarrierContext<'_>>() };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
         match event_id {
-            2 => frame_prefix_night_stars_barrier(context),
+            2 => Err(
+                "Frame v1 night stars must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             3 => frame_prefix_dark_disc_barrier(context),
             1 => Runtime::draw_sections_parts(
                 context.renderer,

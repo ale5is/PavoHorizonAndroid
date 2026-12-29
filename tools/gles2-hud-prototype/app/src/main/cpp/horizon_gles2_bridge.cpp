@@ -3,6 +3,7 @@
 #include "horizon_terrain_adapter.h"
 #include "gles2_hud_renderer.h"
 #include "gles2-line-renderer.h"
+#include "gles2-stars-renderer.h"
 #include "gles2_weather_renderer.h"
 #include "gles2_frame_submit_prefix.h"
 #include "gles2_frame_v1_lightning.h"
@@ -53,6 +54,7 @@ struct PavoGles2Handle {
     pavo::Gles2TerrainRenderer renderer;
     pavo::Gles2HudRenderer hud_renderer;
     pavo::Gles2LineRenderer line_renderer;
+    pavo::Gles2StarsRenderer stars_renderer;
     pavo::Gles2WeatherRenderer weather_renderer;
     pavo::Gles2BorderRenderer border_renderer;
     pavo::Gles2EntityOutlineRenderer entity_outline_renderer;
@@ -464,6 +466,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     std::uint64_t frame_id,
     std::uint32_t window_generation,
     int draw_celestial,
+    const float stars_clip_from_sky[16], float stars_brightness, int draw_stars,
     const double frame_camera[3],
     const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16],
     const float camera_position[3], const float fog_color[4], const float fog_range[4],
@@ -476,6 +479,8 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     if (failed_stage) *failed_stage = static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::None);
     if (!handle || !handle->initialized || !fields || field_count != kFieldCount || !descriptor ||
         !frame_camera || !mvp || !hand_mvp || !crosshair_mvp || !camera_position || !fog_color || !fog_range || !end_portal_sprites ||
+        !stars_clip_from_sky || (draw_stars != 0 && draw_stars != 1) ||
+        !std::isfinite(stars_brightness) || stars_brightness < 0.0f || stars_brightness > 1.0f ||
         !crumbling_sprite_size || !callback) {
         if (handle) handle->frame_entity_context_cache.invalidate();
         set_error(handle, "Frame v1 prefix requires an initialized renderer, validated field table, uniforms and synchronous barrier callback");
@@ -542,6 +547,14 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
             // Field 56 is consumed directly from the validated borrowed Frame
             // view. The FrameArena bytes are copied into native-owned scratch;
             // Rust never materializes a second screen-quad Vec.
+            if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS) {
+                if (!draw_stars) return true;
+                if (!handle->stars_renderer.draw(stars_clip_from_sky, stars_brightness)) {
+                    set_error(handle, handle->stars_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
             if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE) {
                 // Field 40 was decoded and uploaded into the outline renderer's
                 // bounded native VBO before begin_frame(). The pass is ordered
@@ -616,7 +629,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CacheIdentity)) {
             set_error(handle, "Frame v1 prefix cache identity mismatch; no entity pass was submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::NightStarsBarrier)) {
-            set_error(handle, "Frame v1 prefix NIGHT_STARS Rust barrier failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native NIGHT_STARS pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::DarkDiscBarrier)) {
             set_error(handle, "Frame v1 prefix DARK_DISC Rust barrier failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::OpaqueTerrainBarrier)) {
@@ -799,6 +812,7 @@ extern "C" void pavo_gles2_destroy(PavoGles2Handle* handle) {
     handle->weather_renderer.release();
     handle->border_renderer.release();
     handle->cloud_renderer.release();
+    handle->stars_renderer.release();
     delete handle;
 }
 
@@ -812,6 +826,7 @@ extern "C" void pavo_gles2_abandon(PavoGles2Handle* handle) {
     handle->weather_renderer.abandon_context();
     handle->border_renderer.abandon_context();
     handle->cloud_renderer.abandon_context();
+    handle->stars_renderer.abandon_context();
     // The packed atlas is derived from Rust's retained source pixels. EGL
     // context loss invalidates its GL residency, so release this CPU copy too;
     // the transactional candidate backend will repack from CachedAssets.
