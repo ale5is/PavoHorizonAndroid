@@ -79,13 +79,15 @@ def main() -> None:
     schema = json.loads((PATCHES / "android5-frame-v1-wire-schema.json").read_text(encoding="utf-8"))
     screen_field = next((field for field in schema.get("fields", []) if field.get("id") == 56), None)
     max_screen_quads = screen_field.get("max_count") if screen_field else None
-    if not isinstance(max_screen_quads, int) or max_screen_quads <= 0:
-        raise SystemExit("Frame v1 field 56 must define a positive max_count")
+    if max_screen_quads != 256 or screen_field.get("value_type_id") != 33:
+        raise SystemExit("Frame v1 field 56 must remain a 200-byte record with a 256-quad bound")
+
     header = (CPP / "gles2_hud_renderer.h").read_text(encoding="utf-8")
     renderer = (CPP / "gles2_hud_renderer.cpp").read_text(encoding="utf-8")
     bridge_h = (CPP / "horizon_gles2_bridge.h").read_text(encoding="utf-8")
     bridge_cpp = (CPP / "horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
     abi = (CPP / "horizon_gles2_frame_v1.h").read_text(encoding="utf-8")
+    abi_test = (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/horizon_gles2_frame_v1_test.cpp").read_text(encoding="utf-8")
     patcher = (PATCHES / "gles2-screen-pass.py").read_text(encoding="utf-8")
     frame_patcher = (PATCHES / "gles2-native-build.py").read_text(encoding="utf-8")
     shader = (args.upstream_root / "crates/horizon-client-render/src/screen.wgsl").read_text(encoding="utf-8")
@@ -103,26 +105,38 @@ def main() -> None:
     require(abi, (
         "struct ScreenVertexV1", "struct ScreenQuadV1",
         "sizeof(ScreenVertexV1) == 48", "sizeof(ScreenQuadV1) == 200",
-        "inline bool validate_screen_quads", f"n / 200u > {max_screen_quads}u", "read_u32_le(b + at, 192) > 1",
-    ), "Frame v1 ABI")
+        "kMaxFrameV1ScreenQuads = 256u", "decode_frame_v1_screen_quads(",
+        "field.field_id != kScreenFieldId", "field.element_stride != sizeof(ScreenQuadV1)",
+        "field.payload_bytes != expected_bytes", "screen_has_nonfinite(field.data, field.payload_bytes)",
+        "validate_screen_quads(field.data, field.payload_bytes)", "rect[0] >= rect[2]", "std::memcpy(output, field.data",
+    ), "Frame v1 native screen decoder")
+    require(abi_test, (
+        "decode_frame_v1_screen_quads(", "decoded_screen_count == 1u",
+        "Empty field 56 is canonical", "Native decoding rejects malformed metadata",
+        "bad_screen_field.element_count = kMaxFrameV1ScreenQuads + 1u",
+        "nonfinite_screen_value", "invalid_screen_quad.vertices[0].rect[2]",
+    ), "Frame v1 native screen decoder tests")
     require(bridge_h, (
         "using PavoGles2ScreenQuad", "pavo_gles2_supports_screen_quads(",
-        "pavo_gles2_draw_screen_quads(",
-    ), "C bridge declaration")
+    ), "C bridge declarations")
+    if "pavo_gles2_draw_screen_quads(" in bridge_h:
+        raise SystemExit("Rust-facing screen draw export must be removed after native field-56 migration")
     require(bridge_cpp, (
-        "extern \"C\" int pavo_gles2_supports_screen_quads(",
-        "handle->hud_renderer.supports_screen_quads(",
-        "extern \"C\" int pavo_gles2_draw_screen_quads(",
+        "frame_screen_scratch", "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
+        "FrameFieldBytesV1 screen_field", "decode_frame_v1_screen_quads(",
         "handle->hud_renderer.draw_screen_quads(",
-    ), "C bridge implementation")
+        "Frame v1 native screen field 56 failed bounded decode",
+        "Frame v1 native field-56 screen pass failed",
+    ), "native ordered field-56 bridge dispatch")
+    if "extern \"C\" int pavo_gles2_draw_screen_quads(" in bridge_cpp:
+        raise SystemExit("C bridge must not expose a Rust-owned screen draw function")
 
     draw = function_body(renderer, "bool Gles2HudRenderer::draw_screen_quads(", "native screen draw")
     require(draw, (
         "check_owner_thread", f"quad_count > {max_screen_quads}u", "quad.blend_tag > 1", "quad.sampling & ~std::uint32_t{3}",
         "std::isfinite", "HudDrawState", "HudDrawTextureState",
         "HudTextureParametersState", "screen_vertex_buffer_", "glBufferSubData",
-        "atlas_texture_", "GL_TEXTURE_MIN_FILTER",
-        "GL_LINEAR", "GL_NEAREST",
+        "atlas_texture_", "GL_TEXTURE_MIN_FILTER", "GL_LINEAR", "GL_NEAREST",
         "GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE",
         "GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA", "GL_TRIANGLE_FAN",
     ), "native screen draw")
@@ -144,8 +158,7 @@ def main() -> None:
     release = function_body(renderer, "void Gles2HudRenderer::release()", "HUD/screen release")
     require(release, (
         "if (screen_vertex_buffer_) glDeleteBuffers(1, &screen_vertex_buffer_)",
-        "if (screen_program_) glDeleteProgram(screen_program_)",
-        "screen_fragment_highp_ = false",
+        "if (screen_program_) glDeleteProgram(screen_program_)", "screen_fragment_highp_ = false",
     ), "screen resource release")
     abandon = function_body(renderer, "void Gles2HudRenderer::abandon_context()", "HUD/screen context loss")
     require(abandon, (
@@ -160,21 +173,18 @@ def main() -> None:
     create_program = function_body(renderer, "bool Gles2HudRenderer::create_program()", "HUD/screen shader setup")
     require(create_program, (
         "glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT",
-        "screen_fragment_highp_ = highp_precision > 0",
-        "#define SCREEN_HIGHP 1", "#define SCREEN_HIGHP 0",
+        "screen_fragment_highp_ = highp_precision > 0", "#define SCREEN_HIGHP 1", "#define SCREEN_HIGHP 0",
     ), "fragment precision negotiation")
-    require(draw, (
-        "!screen_fragment_highp_ && (atlas_width_ > 512 || atlas_height_ > 512)",
-    ), "mediump atlas safety gate")
+    require(draw, ("!screen_fragment_highp_ && (atlas_width_ > 512 || atlas_height_ > 512)",), "mediump atlas safety gate")
     empty_return = draw.find("if (quad_count == 0) { error_.clear(); return true; }")
     precision_gate = draw.find("!screen_fragment_highp_ && (atlas_width_ > 512 || atlas_height_ > 512)")
     if empty_return < 0 or precision_gate < 0 or empty_return > precision_gate:
         raise SystemExit("Empty screen frames must not fail the highp atlas-size capability gate")
     require(shader, (
         "out.clip = vec4(pos, 0.0, 1.0)", "f = fract(f)",
-        "return clamp(uv, in.edges.xy, in.edges.zw)",
-        "fs_screen_blur", "fs_vignette", "fs_vignette_blur",
+        "return clamp(uv, in.edges.xy, in.edges.zw)", "fs_screen_blur", "fs_vignette", "fs_vignette_blur",
     ), "upstream screen shader")
+
     validator = shutil.which("glslangValidator")
     if args.require_glslang and not validator:
         raise SystemExit("glslangValidator is required for the Android 5 screen shader validation")
@@ -186,81 +196,78 @@ def main() -> None:
                     source = f"#version 100\n#define SCREEN_HIGHP {highp}\n" + cpp_string_initializer(renderer, name)
                     shader_path = temporary_path / f"screen-{highp}.{stage}"
                     shader_path.write_text(source, encoding="utf-8")
-                    result = subprocess.run(
-                        [validator, "-S", stage, str(shader_path)],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
+                    result = subprocess.run([validator, "-S", stage, str(shader_path)], capture_output=True, text=True, check=False)
                     if result.returncode != 0:
-                        raise SystemExit(
-                            f"GLSL ES 1.00 {stage} shader (SCREEN_HIGHP={highp}) validation failed:\n{result.stdout}{result.stderr}"
-                        )
+                        raise SystemExit(f"GLSL ES 1.00 {stage} shader (SCREEN_HIGHP={highp}) validation failed:\n{result.stdout}{result.stderr}")
         print("PASS: native screen shaders compile as GLSL ES 1.00 in highp and mediump variants.")
 
     require(patcher, (
-        "decode_frame_v1_screen_quads", "frame_v1_field_bytes(field, 56, 200)",
-        "ScreenQuadV1::default()", "if field.element_count > __MAX_SCREEN_QUADS__", "blend > 1", "sampling & !3",
-        "pavo_gles2_supports_screen_quads", "ensure_screen_quads_supported", "if !frame_screen_quads.is_empty()",
-        'screen_field = next((field for field in schema.get("fields", []) if field.get("id") == 56), None)',
-        'max_screen_quads = screen_field.get("max_count") if screen_field else None',
-        "pavo_gles2_draw_screen_quads", "pub(crate) fn draw_screen_quads(",
-        "frame.menu_blur.is_some_and(|radius| radius > 0.0)",
-        "frame.menu_blur_cache",
+        "native_frame_fields.field(56)?", "screen_field.element_count != 0",
+        "pavo_gles2_supports_screen_quads", "ensure_screen_quads_supported",
+        "frame.menu_blur.is_some_and(|radius| radius > 0.0)", "frame.menu_blur_cache",
         "post-processing or menu blur",
-    ), "screen pass patcher")
+    ), "native screen pass patcher")
+    # The patcher source names forbidden legacy symbols in its own fail-closed
+    # guard. Its generated output is covered by the patcher fixture and by the
+    # generated native_rust/runtime checks below; scanning the patcher source
+    # itself would reject those intentional guard strings.
     if "!frame.screen.is_empty()" not in patcher:
         raise SystemExit("Patcher must explicitly remove the obsolete field-56 rejection")
+
     require(native_rust, (
-        "decode_frame_v1_screen_quads", "frame_v1_field_bytes(field, 56, 200)",
-        "ScreenQuadV1::default()", "quad.blend_tag = blend",
         "fn pavo_gles2_supports_screen_quads(", "ensure_screen_quads_supported(",
-        "fn pavo_gles2_draw_screen_quads(", "pub(crate) fn draw_screen_quads(",
-    ), "generated Rust native consumer")
+    ), "generated Rust native capability preflight")
+    for forbidden in ("decode_frame_v1_screen_quads", "pavo_gles2_draw_screen_quads", "pub(crate) fn draw_screen_quads("):
+        if forbidden in native_rust:
+            raise SystemExit(f"Generated Rust native backend still owns field 56: {forbidden}")
     require(runtime, (
-        "decode_frame_v1_screen_quads(native_frame_fields.field(56)?)?;",
+        "let screen_field = native_frame_fields.field(56)?;", "if screen_field.element_count != 0",
         "self.renderer.ensure_screen_quads_supported(",
-        "frame.menu_blur_cache",
-        "Some(\"post-processing or menu blur\")",
-    ), "generated Game Runtime")
+        "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage",
+        "frame.menu_blur_cache", 'Some("post-processing or menu blur")',
+    ), "generated Game Runtime native screen handoff")
+    for forbidden in ("frame_screen_quads", "context.renderer.draw_screen_quads", "decode_frame_v1_screen_quads"):
+        if forbidden in runtime:
+            raise SystemExit(f"Game Runtime still owns screen field 56: {forbidden}")
     require(frame_patcher, (
-        "frame_screen_quads: &'a [horizon_client_render::gles2_frame_v1::ScreenQuadV1]",
-        "frame_screen_quads: &frame_screen_quads",
-        "10 => context.renderer.draw_screen_quads(",
-        '25 => "screen-effects Rust barrier"',
-    ), "native ordered Frame-body screen stage")
-    if "self.renderer.draw_screen_quads(&frame_screen_quads, framebuffer_size)?;" in runtime:
-        raise SystemExit("Game Runtime must not draw screen effects outside the native ordered Frame body")
-    if "!frame.screen.is_empty()" in runtime:
-        raise SystemExit("Game Runtime still rejects implemented Frame v1 field 56")
-    if "frame.menu_blur.is_some()" in runtime:
-        raise SystemExit("Game Runtime must not reject Android's zero-radius stationary-overlay sentinel")
+        "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage",
+        '25 => "screen-effects native field-56 pass"',
+    ), "native Frame-body fail-closed screen barrier")
+    for forbidden in ("frame_screen_quads", "context.renderer.draw_screen_quads"):
+        if forbidden in frame_patcher:
+            raise SystemExit(f"Native-build template still routes field 56 through Rust: {forbidden}")
+
     prefix = (CPP / "gles2_frame_submit_prefix.h").read_text(encoding="utf-8")
     require(prefix, (
         "ScreenEffectsBarrier = 25u",
         "if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);",
+        "if (!barrier(11u)) return fail(FrameSubmitPrefixStageV1::CrosshairBarrier);",
+        "if (!barrier(12u)) return fail(FrameSubmitPrefixStageV1::HudBarrier);",
+        "if (!barrier(13u)) return fail(FrameSubmitPrefixStageV1::PresentBarrier);",
     ), "native Frame-body screen ordering")
     hand = prefix.find("if (!draw_pass(13u)) return fail(FrameSubmitPrefixStageV1::Hand);")
     see_through = prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
+    screen = prefix.find("if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);")
+    crosshair = prefix.find("if (!barrier(11u)) return fail(FrameSubmitPrefixStageV1::CrosshairBarrier);")
+    hud = prefix.find("if (!barrier(12u)) return fail(FrameSubmitPrefixStageV1::HudBarrier);")
+    present = prefix.find("if (!barrier(13u)) return fail(FrameSubmitPrefixStageV1::PresentBarrier);")
     submit = runtime.find("pavo_gles2_submit_frame_prefix_v1(")
     hud_init = runtime.find("self.renderer.ensure_hud_initialized(&frame_hud)?;")
     preflight = runtime.find("ensure_screen_quads_supported(")
     begin_frame = runtime.find("self.begin_frame(generation, frame_clear)?;")
-    screen = frame_patcher.find("10 => context.renderer.draw_screen_quads(")
-    crosshair = frame_patcher.find("11 => context.renderer.draw_lines(")
-    hud = frame_patcher.find("12 => {\n                *context.hud_ready = false;")
-    present = frame_patcher.find("13 => {\n                if !context.surface_attached {")
-    if (min(hand, see_through, submit, screen, crosshair, hud, present) < 0
-            or not see_through < hand or not screen < crosshair < hud < present
-            or "NativeFrameEntityPassV1::Hand" in runtime):
-        raise SystemExit("Game pass order must remain see-through -> native Hand -> screen -> crosshair -> HUD -> present")
+    if min(hand, see_through, screen, crosshair, hud, present, submit) < 0 or not (
+        see_through < hand < screen < crosshair < hud < present
+    ):
+        raise SystemExit("Game pass order must remain see-through -> Hand -> native screen -> crosshair -> HUD -> present")
     if min(hud_init, preflight, begin_frame) < 0 or not hud_init < preflight < begin_frame:
         raise SystemExit("Screen fragment precision and HudAtlas capability must be checked before begin_frame clears the surface")
-    if runtime.find("self.renderer.upload_hud_patches(&frame_hud)?;") > screen:
-        raise SystemExit("HUD atlas glyph/animation patches must be uploaded before screen sampling")
+    if runtime.find("self.renderer.upload_hud_patches(&frame_hud)?;") > submit:
+        raise SystemExit("HUD atlas glyph/animation patches must be uploaded before native screen sampling")
 
-    print("Frame v1 field-56 screen pass contract checks passed.")
+    print("Frame v1 field-56 native screen pass contract checks passed.")
 
 
 if __name__ == "__main__":
     main()
+
+

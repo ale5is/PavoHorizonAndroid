@@ -305,14 +305,15 @@ native_frame_patcher = (Path(__file__).resolve().parents[1] / "patches/horizon-0
 for marker in (
     "9 => {",
     "context.renderer.draw_entity_outline(context.mvp)?;",
-    "10 => context.renderer.draw_screen_quads(",
+    "10 => Err(",
+    "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage",
     "11 => context.renderer.draw_lines(",
     "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
     "context.egl.present()",
 ):
     if marker not in native_frame_patcher:
         raise SystemExit(f"FAIL: native ordered Frame-body post-Hand stage missing {marker}")
-print("PASS: native ordered Frame-body owns outline, screen, crosshair, HUD and EGL present")
+print("PASS: native ordered Frame-body owns outline, fail-closed native screen field 56, crosshair, HUD and EGL present")
 
 runtime_impl = egl_text.split("impl Runtime {", 1)[1]
 runtime_resume = runtime_impl.split("pub(crate) fn resume", 1)[1].split("pub(crate) fn is_initialized", 1)[0]

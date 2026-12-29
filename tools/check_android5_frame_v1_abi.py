@@ -134,12 +134,12 @@ def main() -> None:
         raise SystemExit("Rust Frame v1 field-56 encoder must reject oversized quads before writing into the final arena")
     if (
         'screen_field = next((field for field in schema.get("fields", []) if field.get("id") == 56), None)' not in screen_pass_patcher
-        or
-        'max_screen_quads = screen_field.get("max_count") if screen_field else None' not in screen_pass_patcher
-        or "if field.element_count > __MAX_SCREEN_QUADS__" not in screen_pass_patcher
-        or 'decoder = decoder.replace("__MAX_SCREEN_QUADS__", str(max_screen_quads))' not in screen_pass_patcher
+        or 'max_screen_quads = screen_field.get("max_count") if screen_field else None' not in screen_pass_patcher
+        or "if max_screen_quads != 256" not in screen_pass_patcher
+        or "kMaxFrameV1ScreenQuads = 256u" not in native_build
+        or "field.element_count > kMaxFrameV1ScreenQuads" not in native_build
     ):
-        raise SystemExit("Rust Frame v1 screen decoder cap differs from field 56 max_count")
+        raise SystemExit("Native Frame v1 screen decoder cap differs from field 56 max_count")
     if f"n / 200u > {max_screen_quads}u" not in header:
         raise SystemExit("native Frame v1 validator screen-quad cap differs from field 56 max_count")
     if "kMaxFrameV1EmissiveLayers = 32u" not in header or "expected_id == 46u && payload.element_count > kMaxFrameV1EmissiveLayers" not in header:
@@ -1330,7 +1330,7 @@ def main() -> None:
     see_through_at = prefix_header.find("draw_pass(10u)")
     hand_at = prefix_header.find("draw_pass(13u)")
     outline_draw_at = barrier_body.find("context.renderer.draw_entity_outline(context.mvp)?;")
-    screen_effects_at = barrier_body.find("10 => context.renderer.draw_screen_quads(")
+    screen_effects_at = barrier_body.find('10 => Err("Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage".to_owned())')
     crosshair_draw_at = barrier_body.find("11 => context.renderer.draw_lines(")
     hud_event_at = barrier_body.find("12 => {")
     hud_draw_at = barrier_body.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")

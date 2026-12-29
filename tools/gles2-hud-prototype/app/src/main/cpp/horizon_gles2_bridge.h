@@ -272,10 +272,6 @@ int pavo_gles2_draw_hud(
     int framebuffer_width, int framebuffer_height);
 int pavo_gles2_supports_screen_quads(
     PavoGles2Handle* handle, int atlas_width, int atlas_height);
-int pavo_gles2_draw_screen_quads(
-    PavoGles2Handle* handle,
-    const PavoGles2ScreenQuad* quads, std::size_t quad_count,
-    int framebuffer_width, int framebuffer_height);
 void pavo_gles2_hud_release(PavoGles2Handle* handle);
 const char* pavo_gles2_last_error(const PavoGles2Handle* handle);
 

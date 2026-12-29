@@ -372,8 +372,117 @@ int main() {
     assert(validate_frame(&frame, 9u).error == FrameError::InvalidStride);
     fields[34].payload.payload_bytes = kExpectedStrides[35u] + 40u;
 
+    // Supply a valid field-56 atlas rectangle for the native FrameView decoder.
+    ScreenQuadV1 valid_screen{};
+    for (std::uint32_t vertex = 0u; vertex < 4u; ++vertex) {
+        valid_screen.vertices[vertex].pos[0] = static_cast<float>(vertex);
+        valid_screen.vertices[vertex].pos[1] = static_cast<float>(vertex + 1u);
+        valid_screen.vertices[vertex].uv[0] = 0.25f;
+        valid_screen.vertices[vertex].uv[1] = 0.75f;
+        valid_screen.vertices[vertex].rect[0] = 0.1f;
+        valid_screen.vertices[vertex].rect[1] = 0.2f;
+        valid_screen.vertices[vertex].rect[2] = 0.8f;
+        valid_screen.vertices[vertex].rect[3] = 0.9f;
+        valid_screen.vertices[vertex].color[0] = 1.0f;
+        valid_screen.vertices[vertex].color[1] = 0.5f;
+        valid_screen.vertices[vertex].color[2] = 0.25f;
+        valid_screen.vertices[vertex].color[3] = 1.0f;
+    }
+    valid_screen.blend_tag = 1u;
+    valid_screen.sampling = 3u;
+    std::memcpy(screen_payload, &valid_screen, sizeof(valid_screen));
+    fields[55].payload.data = screen_payload;
+
     FrameViewV1 view;
     assert(view.bind(&frame, 9u));
+    FrameFieldBytesV1 screen_field{};
+    assert(view.read_field_bytes(FrameFieldId::Screen, &screen_field));
+    std::array<ScreenQuadV1, kMaxFrameV1ScreenQuads> decoded_screen{};
+    std::uint32_t decoded_screen_count = 99u;
+    const auto decoded_screen_result = decode_frame_v1_screen_quads(
+        screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(decoded_screen_result && decoded_screen_count == 1u);
+    assert(decoded_screen[0].vertices[3].pos[1] == 4.0f);
+    assert(decoded_screen[0].vertices[0].rect[2] == 0.8f);
+    assert(decoded_screen[0].blend_tag == 1u && decoded_screen[0].sampling == 3u);
+
+    // Empty field 56 is canonical and does not require output scratch.
+    const auto saved_screen_slice = fields[55].payload;
+    fields[55].payload.element_count = 0u;
+    fields[55].payload.payload_bytes = 0u;
+    fields[55].payload.data = nullptr;
+    assert(view.bind(&frame, 9u));
+    FrameFieldBytesV1 empty_screen_field{};
+    assert(view.read_field_bytes(FrameFieldId::Screen, &empty_screen_field));
+    decoded_screen_count = 99u;
+    assert(decode_frame_v1_screen_quads(
+        empty_screen_field, nullptr, 0u, &decoded_screen_count));
+    assert(decoded_screen_count == 0u);
+    fields[55].payload = saved_screen_slice;
+    assert(view.bind(&frame, 9u));
+    assert(view.read_field_bytes(FrameFieldId::Screen, &screen_field));
+
+    // Native decoding rejects malformed metadata, capacity, tags and rectangles
+    // before copying any borrowed FrameArena bytes into renderer-owned scratch.
+    auto bad_screen_field = screen_field;
+    bad_screen_field.field_id = 55u;
+    decoded_screen_count = 99u;
+    auto bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::FieldOrder &&
+        bad_screen_result.field_id == 56u && decoded_screen_count == 0u);
+    bad_screen_field = screen_field;
+    bad_screen_field.value_type = kExpectedValueTypes[55u];
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::WrongValueType);
+    bad_screen_field = screen_field;
+    bad_screen_field.element_stride = 196u;
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::InvalidStride);
+    bad_screen_field = screen_field;
+    bad_screen_field.payload_bytes -= 4u;
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::InvalidStride);
+    bad_screen_field = screen_field;
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, nullptr, 0u, &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::InvalidCount);
+    bad_screen_field = screen_field;
+    bad_screen_field.element_count = kMaxFrameV1ScreenQuads + 1u;
+    bad_screen_field.payload_bytes = bad_screen_field.element_count * sizeof(ScreenQuadV1);
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::InvalidCount);
+
+    std::array<std::uint8_t, sizeof(ScreenQuadV1)> bad_screen_bytes{};
+    std::memcpy(bad_screen_bytes.data(), &valid_screen, sizeof(valid_screen));
+    const float nonfinite_screen_value = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(bad_screen_bytes.data(), &nonfinite_screen_value, sizeof(nonfinite_screen_value));
+    bad_screen_field = screen_field;
+    bad_screen_field.data = bad_screen_bytes.data();
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::NonFinite);
+    std::memcpy(bad_screen_bytes.data(), &valid_screen, sizeof(valid_screen));
+    auto invalid_screen_quad = valid_screen;
+    invalid_screen_quad.vertices[0].rect[2] = 0.05f;
+    std::memcpy(bad_screen_bytes.data(), &invalid_screen_quad, sizeof(invalid_screen_quad));
+    bad_screen_field = screen_field;
+    bad_screen_field.data = bad_screen_bytes.data();
+    bad_screen_result = decode_frame_v1_screen_quads(
+        bad_screen_field, decoded_screen.data(),
+        static_cast<std::uint32_t>(decoded_screen.size()), &decoded_screen_count);
+    assert(bad_screen_result.error == FrameError::InvalidCount);
     const std::uint8_t* hud_arena = nullptr;
     std::uint32_t hud_arena_bytes = 0u;
     assert(view.read_composite(

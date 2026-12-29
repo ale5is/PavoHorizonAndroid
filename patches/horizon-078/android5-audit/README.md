@@ -1,4 +1,4 @@
-# Android 5.1 / ARMv7 / GLES2 audit
+﻿# Android 5.1 / ARMv7 / GLES2 audit
 
 This directory is the GitHub entry point for the Android 5 low-end migration
 audit. The linked files are the authoritative documents and machine-readable
@@ -30,7 +30,7 @@ inventories; they are not copied here, so each contract has one source of truth.
 Run the static audit-closure verifier from the repository root:
 
 ```powershell
-..\python-runtime\python.exe tools/check_android5_audit_closure.py
+.\python-runtime\python.exe tools/check_android5_audit_closure.py
 ```
 
 A PASS means the audit inventory is internally consistent. It does not mean
@@ -49,3 +49,5 @@ The authoritative continuation rules are in
 [`ANDROID5_CONTINUATION_RULES.md`](../../../ANDROID5_CONTINUATION_RULES.md),
 and pinned upstream agent guidance is in
 [`upstream/horizon-078/AGENTS.md`](../../../upstream/horizon-078/AGENTS.md).
+
+

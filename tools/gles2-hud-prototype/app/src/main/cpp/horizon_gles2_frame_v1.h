@@ -16,6 +16,7 @@ constexpr std::uint32_t kFieldCount = 71;
 constexpr std::uint32_t kMaxFieldBytes = 8u * 1024u * 1024u;
 constexpr std::uint32_t kMaxFrameV1ColoredLights = 16u;
 constexpr std::uint32_t kMaxFrameV1EmissiveLayers = 32u;
+constexpr std::uint32_t kMaxFrameV1ScreenQuads = 256u;
 constexpr std::uint64_t kMaxFrameBytes = 16ull * 1024ull * 1024ull;
 constexpr std::uint32_t kMaxDrawableDimension = 16384u;
 
@@ -1086,6 +1087,69 @@ enum class FrameEntityDecodeError : std::uint32_t {
 // FrameViewV1, then reuse it for every entity quad/material batch; its light
 // cache is 256 bytes and avoids reparsing field 44 for every vertex or pass. A bound
 // context is call-scoped and must never outlive its borrowed Frame descriptor.
+
+// Copy the validated Frame v1 screen field into native-owned scratch storage.
+// The FrameArena contains serialized bytes, never live C++ objects; memcpy is
+// required even when the native destination has the same wire layout.
+template <typename NativeScreenQuad>
+inline FrameValidation decode_frame_v1_screen_quads(
+    const FrameFieldBytesV1& field, NativeScreenQuad* output,
+    std::uint32_t output_capacity, std::uint32_t* output_count) noexcept {
+    constexpr std::uint32_t kScreenFieldId = 56u;
+    if (output_count) *output_count = 0u;
+    static_assert(std::is_trivially_copyable_v<NativeScreenQuad>,
+        "Native Frame v1 screen quad must be trivially copyable");
+    static_assert(std::is_standard_layout_v<NativeScreenQuad>,
+        "Native Frame v1 screen quad must be standard layout");
+    static_assert(sizeof(NativeScreenQuad) == sizeof(ScreenQuadV1),
+        "Native Frame v1 screen quad must match the 200-byte wire record");
+    if (!output_count) return {FrameError::InvalidCount, kScreenFieldId};
+    if (field.field_id != kScreenFieldId)
+        return {FrameError::FieldOrder, kScreenFieldId};
+    if (field.value_type != kExpectedValueTypes[kScreenFieldId] ||
+        field.element_type != kExpectedValueTypes[kScreenFieldId])
+        return {FrameError::WrongValueType, kScreenFieldId};
+    if (field.element_stride != sizeof(ScreenQuadV1))
+        return {FrameError::InvalidStride, kScreenFieldId};
+    if (field.element_count > kMaxFrameV1ScreenQuads)
+        return {FrameError::InvalidCount, kScreenFieldId};
+    const std::uint64_t expected_bytes =
+        static_cast<std::uint64_t>(field.element_count) * sizeof(ScreenQuadV1);
+    if (expected_bytes > kMaxFieldBytes || field.payload_bytes > kMaxFieldBytes)
+        return {FrameError::FieldTooLarge, kScreenFieldId};
+    if (field.payload_bytes != expected_bytes)
+        return {FrameError::InvalidStride, kScreenFieldId};
+    if (field.element_count == 0u) {
+        if (field.data != nullptr) return {FrameError::NullPayload, kScreenFieldId};
+        return {FrameError::Ok, 0u};
+    }
+    if (!field.data) return {FrameError::NullPayload, kScreenFieldId};
+    if (!output || output_capacity < field.element_count)
+        return {FrameError::InvalidCount, kScreenFieldId};
+    if (screen_has_nonfinite(field.data, field.payload_bytes))
+        return {FrameError::NonFinite, kScreenFieldId};
+    if (!validate_screen_quads(field.data, field.payload_bytes))
+        return {FrameError::InvalidCount, kScreenFieldId};
+    for (std::uint32_t index = 0u; index < field.element_count; ++index) {
+        ScreenQuadV1 quad{};
+        const auto offset = static_cast<std::size_t>(index) * sizeof(ScreenQuadV1);
+        std::memcpy(&quad, field.data + offset, sizeof(quad));
+        const auto& rect = quad.vertices[0].rect;
+        if (rect[0] < 0.0f || rect[1] < 0.0f || rect[2] > 1.00001f ||
+            rect[3] > 1.00001f || rect[0] >= rect[2] || rect[1] >= rect[3])
+            return {FrameError::InvalidCount, kScreenFieldId};
+        for (std::uint32_t vertex = 1u; vertex < 4u; ++vertex) {
+            for (std::uint32_t component = 0u; component < 4u; ++component) {
+                if (quad.vertices[vertex].rect[component] != rect[component])
+                    return {FrameError::InvalidCount, kScreenFieldId};
+            }
+        }
+    }
+    std::memcpy(output, field.data, static_cast<std::size_t>(expected_bytes));
+    *output_count = field.element_count;
+    return {FrameError::Ok, 0u};
+}
+
 struct FrameEntityDecodeContextV1 {
     std::array<std::array<float, 4>, 16> dynamic_lights{};
     std::size_t dynamic_light_count = 0u;

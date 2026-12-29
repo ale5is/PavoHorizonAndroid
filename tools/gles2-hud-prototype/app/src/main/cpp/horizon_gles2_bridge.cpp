@@ -37,6 +37,16 @@ static_assert(sizeof(pavo::gles2::abi_v1::FrameEntityVertexV1Native) == sizeof(P
 static_assert(offsetof(PavoGles2EntityVertex, glint_uv) ==
               offsetof(pavo::gles2::abi_v1::FrameEntityVertexV1Native, glint_uv),
     "Frame v1 native entity decoder glint UV offset must match the renderer");
+static_assert(sizeof(PavoGles2ScreenQuad) == sizeof(pavo::gles2::abi_v1::ScreenQuadV1),
+    "Frame v1 native screen quad must match the 200-byte wire record");
+static_assert(offsetof(PavoGles2ScreenQuad, blend_tag) ==
+              offsetof(pavo::gles2::abi_v1::ScreenQuadV1, blend_tag),
+    "Frame v1 native screen blend tag offset must match the wire record");
+static_assert(offsetof(PavoGles2ScreenQuad, sampling) ==
+              offsetof(pavo::gles2::abi_v1::ScreenQuadV1, sampling),
+    "Frame v1 native screen sampling offset must match the wire record");
+static_assert(sizeof(pavo::Gles2ScreenVertex) == sizeof(pavo::gles2::abi_v1::ScreenVertexV1),
+    "Frame v1 native screen vertex must match the wire record");
 
 struct PavoGles2Handle {
     static constexpr std::size_t kFrameEntityScratchVertices = 16380u; // 2730 quads, ~0.94 MiB.
@@ -50,6 +60,7 @@ struct PavoGles2Handle {
     pavo::Gles2TerrainAtlas atlas;
     pavo::gles2::abi_v1::FrameEntityDecodeContextCacheV1 frame_entity_context_cache;
     std::array<PavoGles2EntityVertex, kFrameEntityScratchVertices> frame_entity_scratch{};
+    std::array<PavoGles2ScreenQuad, pavo::gles2::abi_v1::kMaxFrameV1ScreenQuads> frame_screen_scratch{};
     std::string error;
     float uv_steps = 32768.0f;
     bool initialized = false;
@@ -528,8 +539,36 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                 shader_game_time, crumbling_sprite_size) == 1;
         },
         [&](std::uint32_t event_id) {
-            // The callback is borrowed only for this call. No callback pointer,
-            // user data or Frame pointer is stored on PavoGles2Handle.
+            // Field 56 is consumed directly from the validated borrowed Frame
+            // view. The FrameArena bytes are copied into native-owned scratch;
+            // Rust never materializes a second screen-quad Vec.
+            if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS) {
+                const auto& source = fields[55u];
+                const FrameFieldBytesV1 screen_field{
+                    source.field_id, source.value_type, source.element_count,
+                    source.element_stride, source.element_type,
+                    source.payload_bytes, source.data,
+                };
+                std::uint32_t screen_quad_count = 0u;
+                const auto decoded = decode_frame_v1_screen_quads(
+                    screen_field, handle->frame_screen_scratch.data(),
+                    static_cast<std::uint32_t>(handle->frame_screen_scratch.size()),
+                    &screen_quad_count);
+                if (!decoded) {
+                    set_error(handle, "Frame v1 native screen field 56 failed bounded decode");
+                    return false;
+                }
+                if (!handle->hud_renderer.draw_screen_quads(
+                        handle->frame_screen_scratch.data(), screen_quad_count,
+                        static_cast<int>(descriptor->drawable_width),
+                        static_cast<int>(descriptor->drawable_height))) {
+                    set_error(handle, handle->hud_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
+            // All remaining callbacks are borrowed only for this call. No
+            // callback pointer, user data or Frame pointer is stored on the handle.
             return callback(user_data, event_id) == 0;
         },
         failed_stage);
@@ -575,7 +614,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::PostHandOutlineBarrier)) {
             set_error(handle, "Frame v1 post-Hand glowing-outline Rust barrier failed; screen effects and later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::ScreenEffectsBarrier)) {
-            set_error(handle, "Frame v1 screen-effects Rust barrier failed; crosshair, HUD and present were not submitted");
+            set_error(handle, "Frame v1 native field-56 screen pass failed; crosshair, HUD and present were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrosshairBarrier)) {
             set_error(handle, "Frame v1 debug-crosshair Rust barrier failed; HUD and present were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::HudBarrier)) {
@@ -1389,22 +1428,6 @@ extern "C" int pavo_gles2_supports_screen_quads(
     return 1;
 }
 
-extern "C" int pavo_gles2_draw_screen_quads(
-    PavoGles2Handle* handle,
-    const PavoGles2ScreenQuad* quads, std::size_t quad_count,
-    int framebuffer_width, int framebuffer_height) {
-    if (!handle || (quad_count && !quads)) {
-        set_error(handle, "Invalid GLES2 screen-effects frame arguments");
-        return 0;
-    }
-    if (!handle->hud_renderer.draw_screen_quads(
-            quads, quad_count, framebuffer_width, framebuffer_height)) {
-        set_error(handle, handle->hud_renderer.last_error());
-        return 0;
-    }
-    handle->error.clear();
-    return 1;
-}
 
 extern "C" void pavo_gles2_hud_release(PavoGles2Handle* handle) {
     if (!handle) return;

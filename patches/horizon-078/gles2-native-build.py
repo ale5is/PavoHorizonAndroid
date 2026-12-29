@@ -6096,7 +6096,6 @@ impl Runtime {
             hud_ready,
             hud_animation_states,
             glowing_scratch,
-            frame_screen_quads: &frame_screen_quads,
             debug_crosshair: &frame_debug_crosshair,
             crosshair_mvp: &crosshair_mvp,
             frame_hud: &frame_hud,
@@ -6150,7 +6149,7 @@ impl Runtime {
                 22 => "SeeThrough entity pass",
                 23 => "first-person Hand depth clear/entity pass",
                 24 => "post-Hand glowing-outline Rust barrier",
-                25 => "screen-effects Rust barrier",
+                25 => "screen-effects native field-56 pass",
                 26 => "debug-crosshair Rust barrier",
                 27 => "HUD Rust barrier",
                 28 => "EGL present Rust barrier",
@@ -6334,7 +6333,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     hud_ready: &'a mut bool,
     hud_animation_states: &'a mut Vec<(usize, usize, u32)>,
     glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],
-    frame_screen_quads: &'a [horizon_client_render::gles2_frame_v1::ScreenQuadV1],
     debug_crosshair: &'a [[f32; 8]],
     crosshair_mvp: &'a [f32; 16],
     frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,
@@ -6495,8 +6493,8 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
                 }
                 Ok(())
             }
-            10 => context.renderer.draw_screen_quads(
-                context.frame_screen_quads, context.framebuffer_size,
+            10 => Err(
+                "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
             11 => context.renderer.draw_lines(
                 context.debug_crosshair, context.crosshair_mvp, &[0.0; 4], context.fog_range,

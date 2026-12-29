@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Verify the pinned upstream clone and the tracked port-overlay source snapshot."""
 from __future__ import annotations
 
@@ -18,6 +18,10 @@ def _git_executable() -> str:
     candidates = (
         ROOT.parent / "PortableGit/cmd/git.exe",
         ROOT.parent / "PortableGit/bin/git.exe",
+        ROOT / "PortableGit/cmd/git.exe",
+        ROOT / "PortableGit/bin/git.exe",
+        ROOT.parent / "minecraft-android5/PortableGit/cmd/git.exe",
+        ROOT.parent / "minecraft-android5/PortableGit/bin/git.exe",
     )
     for candidate in candidates:
         if candidate.is_file():
@@ -109,3 +113,5 @@ def verify_upstream_source(source_root: Path, expected_commit: str) -> str:
             "refusing to validate a source tree different from the pinned commit"
         )
     return f"clean upstream checkout {actual} (tree {tree}) at {source}"
+
+

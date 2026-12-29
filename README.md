@@ -1,41 +1,29 @@
-# PavoHorizon
+# Minecraft Horizon Android — port 0.7.8 / Android 5
 
-Port de Horizon Android 0.7.8 con objetivo de Native Hooks API 359 y compatibilidad con mods nativos como Simple Voice Chat.
+Port nativo de Minecraft Horizon 0.7.8 para Android 5.1 (API 22), ARMv7 `armeabi-v7a`, OpenGL ES 2.0 / GLSL ES 1.00 y dispositivos de gama baja con Mali-450.
 
-## Base y referencias
+Este es el proyecto Android de Minecraft Horizon. Es independiente de PavoHorizon PC, PvZ Eco Pavo y Crash1. El repositorio Git remoto se conserva como `ale5is/pvz-port-c-unity`; el nombre de la carpeta local no cambia el repositorio ni su historial.
 
-- Runtime Android objetivo: Horizon 0.7.8, commit `68a2c4dd1b9a9e511ad3758a79ab772b6f9e5b29`.
-- API nativa de referencia: Starling, commit `c4e44c1e0df785373572a479a9adb4fb99eff7fb`.
-- Las dos fuentes completas están fijadas como submódulos en `upstream/horizon-078` y `upstream/starling-api359`.
+## Fuente y estado
 
-Clonar el proyecto correctamente:
+- Repositorio: `ale5is/pvz-port-c-unity`.
+- Rama: `port/android-5-low-end`.
+- Base Horizon: 0.7.8, según los pins y reglas del proyecto.
+- Trabajo pendiente: completar el consumidor nativo de Frame v1, el grafo de pases GLES2 y los adaptadores de renderizado.
+- No declarar APK funcional ni compatibilidad completa hasta validar compilación ARMv7/API 22 e instalación/renderizado en el emulador o dispositivo.
 
-```sh
-git clone --recurse-submodules https://github.com/ale5is/pvz-port-c-unity.git
-cd pvz-port-c-unity
-git checkout port/horizon-078-hooks-359
-git submodule update --init --recursive
-```
+## Estructura local
 
-## Auditoría verificada
+- `builds/`: compilaciones y validaciones por plataforma/ABI/variante.
+- `screenshots/`, `recordings/`: capturas y vídeos.
+- `evidence/`, `logs/`, `reports/`: evidencias, diagnósticos e informes.
+- `patches/`: parches de auditoría y cambios preservados.
+- `references/`, `reference/`, `archive/`: fuentes de consulta y snapshots históricos; no sustituir la fuente activa.
+- `upstream/`, `sources/`: fuentes upstream fijadas y submódulos.
+- `tools/`: verificadores y herramientas específicas.
+- `emulator/`: junction al AVD Minecraft independiente; no borrar userdata/SD ni cambiar orientación sin necesidad.
+- `PortableGit/` y `python-runtime/`: junctions a herramientas compartidas; no son copias locales.
 
-- Horizon 0.7.8: API 80, 108 entradas de catálogo.
-- Starling actual: API 359, 386 entradas de catálogo.
-- 108 hooks compartidos, 278 nuevos y ninguno eliminado.
-- 219 métodos `native_*` en Horizon 0.7.8 y 498 en Starling; 283 nombres nuevos.
-- El catálogo y los métodos no bastan por sí solos: también hay que portar los puntos de llamada del motor y las dependencias.
+## Reglas
 
-## Estado
-
-La rama ya incluye una adaptación específica de Simple Voice Chat para Horizon 0.7.8 / API 80: 24 pruebas Linux del crate pasaron, se añadió un puente de posiciones para audio de proximidad y se corrigió el filtrado de comandos. La integración del bundle en el código Horizon y la compilación Android ARM64 siguen en validación.
-
-**El backport general de los 278 hooks API 359 todavía no está implementado. No hay APK funcional ni prueba en dispositivo; no se declara compatibilidad API 359.
-
-## Documentación
-
-- [Estado y tareas pendientes](PORTING_STATUS.md)
-- [Auditoría técnica API 359](HOOKS_API_359_PORT.md)
-- [Revisiones upstream](UPSTREAM.md)
-- [Workflow de auditoría](.github/workflows/native-hooks-audit.yml)
-- [Comparador de catálogos](tools/compare_native_hooks.py)
-- [Fuentes de referencia](reference/README.md)
+Leer `../REGLAS_GLOBALES_TRABAJO.md` y `ANDROID5_CONTINUATION_RULES.md` antes de cada continuación. No mezclar con PavoHorizon PC, PvZ Eco Pavo ni Crash1. Preservar cambios locales y datos del emulador. No compilar APK ni probar en dispositivo sin autorización explícita.
