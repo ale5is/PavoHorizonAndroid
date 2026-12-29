@@ -35,31 +35,30 @@ permissions:
   actions: write
 
 jobs:
-  # Build-only: compiler packaging does not boot QEMU1.
-  build-tools:
-    uses: ./.github/workflows/crash1-ondevice-tools-armv7.yml
-
-  build-compiler:
-    uses: ./.github/workflows/crash1-ondevice-clang-armv7.yml
-
+  # Package-only: reuse the compiler and analyzer artifacts from verified run
+  # 52117436949. Its code inputs match this branch; changes since that run are
+  # limited to workflow controls and documentation.
   package-bootstrap:
-    needs: [build-tools, build-compiler]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
 
-      - name: Download ARMv7 on-device generator and compiler artifacts
+      - name: Download verified ARMv7 analyzer and recompiler tools
         uses: actions/download-artifact@v8
         with:
           name: crash1-ondevice-tools-api22-armv7
           path: build/artifacts/tools
+          run-id: 52117436949
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download ARMv7 self-hosted Clang and sysroot
+      - name: Download verified self-hosted Android ARMv7 Clang and sysroot
         uses: actions/download-artifact@v8
         with:
           name: crash1-selfhosted-clang-api22-armv7
           path: build/artifacts/compiler
+          run-id: 52117436949
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Checkout pinned PS1Recomp runtime
         uses: actions/checkout@v7
