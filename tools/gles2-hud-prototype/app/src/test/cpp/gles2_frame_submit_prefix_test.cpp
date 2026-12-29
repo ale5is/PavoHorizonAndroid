@@ -34,7 +34,7 @@ void test_exact_prefix_order() {
         305u,       // deferred outline Rust barrier
         208u,       // native CrumblingTranslucent
         306u,       // cloud Rust barrier
-        307u,       // weather Rust barrier
+        307u,       // native weather pass
         308u,       // world-border Rust barrier
         210u,       // native SeeThrough
         213u,       // native Hand depth clear and field-54 draw

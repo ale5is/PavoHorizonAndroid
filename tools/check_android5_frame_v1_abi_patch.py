@@ -270,7 +270,8 @@ for marker in (
     "cloud_fog_end,",
     "frame_border: frame_border.as_ref()",
     "cloud_vbo.draw_if_ready(",
-    "context.renderer.draw_weather(",
+    "7 => Err(",
+    "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "context.renderer.draw_border(",
     "Runtime::draw_sections_parts(",
     "std::panic::catch_unwind(std::panic::AssertUnwindSafe",
@@ -295,6 +296,8 @@ for marker in (
     "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
     "decode_frame_v1_screen_quads(",
     "hud_renderer.draw_screen_quads(",
+    "PAVO_FRAME_BARRIER_WEATHER",
+    "handle->weather_renderer.draw(",
     "PAVO_FRAME_BARRIER_CROSSHAIR",
     "handle->line_renderer.draw(",
 ):

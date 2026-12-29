@@ -247,18 +247,25 @@ ordered(post_additive, (
 ), "early outline/debug/translucent terrain callback order")
 runtime_start = BUILD.find("let submit_code = unsafe {")
 runtime_tail = BUILD[runtime_start:]
-ordered(callback, ("5 => {", "6 => {", "7 => {", "8 => {"), "deferred outline/cloud/weather/border callback order")
+ordered(callback, ("5 => {", "6 => {", "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => {"), "deferred outline/cloud/native-weather/border callback order")
 for marker in (
     "context.outline_after_terrain && !context.outline_primary.is_empty()",
-    "cloud_vbo.draw_if_ready(", "context.renderer.draw_weather(",
+    "cloud_vbo.draw_if_ready(", "7 => Err(",
+    "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "context.renderer.draw_border(",
 ):
     require(callback, marker, "post-translucent Rust callback implementation")
+ordered(BRIDGE, (
+    "if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)",
+    "if (event_id == PAVO_FRAME_BARRIER_WEATHER)",
+    "handle->weather_renderer.draw(",
+    "if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)",
+), "native Frame v1 sky/weather/post-Hand barrier order")
 require(BUILD, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
 ordered(runtime_tail, (
     "if submit_code != 1 {", "17 => \"deferred outline Rust barrier\"",
     "18 => \"CrumblingTranslucent entity pass\"", "19 => \"clouds Rust barrier\"",
-    "20 => \"weather Rust barrier\"", "21 => \"world-border Rust barrier\"",
+    "20 => \"weather native pass\"", "21 => \"world-border Rust barrier\"",
     "22 => \"SeeThrough entity pass\"", "23 => \"first-person Hand depth clear/entity pass\"",
 ), "post-translucent native prefix failure reporting")
 prefix_test = (ROOT / "tools/gles2-hud-prototype/app/src/test/cpp/gles2_frame_submit_prefix_test.cpp").read_text(encoding="utf-8")
@@ -271,6 +278,7 @@ for marker in (
     "FrameSubmitPrefixStageV1::CrumblingTranslucent",
     "FrameSubmitPrefixStageV1::CloudsBarrier",
     "FrameSubmitPrefixStageV1::WeatherBarrier",
+    "307u,       // native weather pass",
     "FrameSubmitPrefixStageV1::BorderBarrier",
     "FrameSubmitPrefixStageV1::SeeThrough",
     "FrameSubmitPrefixStageV1::Hand",

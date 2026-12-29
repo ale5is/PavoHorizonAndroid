@@ -29,6 +29,7 @@ build_rs = read(ROOT / "crates/horizon-android/build.rs")
 border_cpp = read(NATIVE / "gles2_border_renderer.cpp")
 border_header = read(NATIVE / "gles2_border_renderer.h")
 bridge_cpp = read(NATIVE / "horizon_gles2_bridge.cpp")
+bridge_template = read(REPO / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp")
 bridge_header = read(NATIVE / "horizon_gles2_bridge.h")
 frame_header = read(NATIVE / "horizon_gles2_frame_v1.h")
 frame_prefix = read(REPO / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h")
@@ -78,14 +79,18 @@ prepare_at = runtime.find("self.renderer.prepare_border(&border.vertices, border
 clear_at = runtime.find("self.begin_frame(generation, frame_clear)?", prepare_at)
 barrier_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
 barrier = native_patcher[barrier_start:] if barrier_start >= 0 else ""
-weather_event = barrier.find("7 => {")
-weather_draw = barrier.find("context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;")
+weather_event = barrier.find("7 => Err(")
+weather_fail_closed = barrier.find("Frame v1 weather must be consumed by the native FrameViewV1 stage", weather_event)
 border_event = barrier.find("8 => {")
 border_draw = barrier.find("context.renderer.draw_border(")
+native_weather_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
+native_weather_draw = bridge_template.find("handle->weather_renderer.draw(", native_weather_event)
+native_weather_error = bridge_template.find("handle->weather_renderer.last_error()", native_weather_draw)
 weather_stage = frame_prefix.find("if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);")
 border_stage = frame_prefix.find("if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);")
 see_through_stage = frame_prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
-if not (0 <= prepare_at < clear_at and 0 <= weather_event < weather_draw < border_event < border_draw
+if not (0 <= prepare_at < clear_at and 0 <= weather_event < weather_fail_closed < border_event < border_draw
+        and 0 <= native_weather_event < native_weather_draw < native_weather_error
         and 0 <= weather_stage < border_stage < see_through_stage):
     blockers.append("Runtime must prepare border VBO before clear and the ordered Frame barrier must draw it after weather and before see-through")
 if "world-border geometry yet" in native_rs or "world-border geometry yet" in runtime:
@@ -129,7 +134,7 @@ require(border_header, (
     "class Gles2BorderRenderer", "static_assert(sizeof(Gles2BorderTransforms) == 32)",
     "bool initialize(", "bool prepare(", "bool draw(", "void release()", "void abandon_context()",
 ), "Native border renderer interface")
-require(bridge_cpp, (
+require(bridge_template, (
     "pavo_gles2_initialize_border", "pavo_gles2_prepare_border", "pavo_gles2_draw_border",
     "handle->border_renderer.release()", "handle->border_renderer.abandon_context()",
 ), "Native bridge border lifecycle")
@@ -151,9 +156,14 @@ require(native_patcher, (
     '.file(native.join("gles2_border_renderer.cpp"))',
     "Frame v1 border field has an invalid ID, type, or stride",
     'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(',
-    "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
+    "7 => Err(",
+    "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "context.renderer.draw_border(",
 ), "Native source copy, compilation and Cargo rerun tracking")
+require(bridge_template, (
+    "PAVO_FRAME_BARRIER_WEATHER", "handle->weather_renderer.draw(",
+    "handle->weather_renderer.last_error()",
+), "Native event-7 weather draw before the field58 border callback")
 require(cmake, 'gles2_border_renderer.cpp', "Prototype native CMake integration")
 require(shader_checker, (
     "kBorderVertexShader", "kBorderFragmentShader", "glslangValidator", "varying highp vec2 v_uv;",

@@ -92,6 +92,7 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
 
     rust = repo["patches/horizon-078/gles2-native-build.py"]
     game_backend = repo["patches/horizon-078/renderer-gles2-game-backend.py"]
+    native_bridge = repo["tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp"]
     encoder = repo["patches/horizon-078/renderer-frame-v1-abi.py"]
     frame_header = repo["tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_frame_v1.h"]
     frame_prefix = repo["tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h"]
@@ -218,8 +219,14 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
           "MVP/fog finite checks must run before GL initialization and framebuffer clear")
     _tokens(errors, rust, (
         "unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(",
-        "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
-    ), "synchronous Frame barrier weather draw")
+        "7 => Err(",
+        "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+    ), "fail-closed Rust weather callback")
+    _tokens(errors, native_bridge, (
+        "if (event_id == PAVO_FRAME_BARRIER_WEATHER)",
+        "handle->weather_renderer.draw(",
+        "handle->weather_renderer.last_error()",
+    ), "native FrameViewV1 weather draw")
     _ordered(errors, frame_prefix, (
         "if (!draw_pass(7u)) return fail(FrameSubmitPrefixStageV1::TranslucentParticle);",
         "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
@@ -304,7 +311,7 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
     _tokens(errors, cloud_barrier, (
         "6 => {", "cloud_vbo.draw_if_ready(context_generation, || {",
         "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
-        "7 => {", "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
+        "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     ), "cloud/weather Frame barrier requires current-generation VBO and WGPU order")
     _tokens(errors, game_backend, (
         "pub struct Gles2Mesh", "if self.key.as_ref() == Some(&key)",

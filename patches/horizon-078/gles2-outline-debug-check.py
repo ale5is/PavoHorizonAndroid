@@ -423,7 +423,7 @@ for marker in (
     "305u,       // deferred outline Rust barrier",
     "208u,       // native CrumblingTranslucent",
     "306u,       // cloud Rust barrier",
-    "307u,       // weather Rust barrier",
+    "307u,       // native weather pass",
     "308u,       // world-border Rust barrier",
     "210u,       // native SeeThrough",
     "213u,       // native Hand depth clear and field-54 draw",
@@ -461,10 +461,13 @@ ordered(callback, [
     "Runtime::draw_sections_parts(",
     "false,\n                    true,",
 ], "post-Additive early outline/debug/translucent terrain callback order")
-ordered(callback, ["5 => {", "6 => {", "7 => {", "8 => {"], "deferred outline/cloud/weather/border callback event order")
+ordered(callback, ["5 => {", "6 => {", "7 => Err(",
+                    "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => {"],
+        "deferred outline/cloud/native-weather/border callback event order")
 for marker in (
     "context.outline_after_terrain && !context.outline_primary.is_empty()",
-    "cloud_vbo.draw_if_ready(", "context.renderer.draw_weather(", "context.renderer.draw_border(",
+    "cloud_vbo.draw_if_ready(", "7 => Err(",
+    "Frame v1 weather must be consumed by the native FrameViewV1 stage", "context.renderer.draw_border(",
 ):
     require(callback, marker, "post-translucent Rust callback implementation")
 require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
@@ -497,6 +500,9 @@ for marker in (
     "PAVO_FRAME_BARRIER_CROSSHAIR",
     "source.field_id != 34u",
     "handle->line_renderer.draw(",
+    "PAVO_FRAME_BARRIER_WEATHER",
+    "handle->weather_renderer.draw(",
+    "handle->weather_renderer.last_error()",
 ):
     require(bridge_cpp, marker, "native Frame v1 screen/crosshair dispatch")
 require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
@@ -517,7 +523,7 @@ ordered(runtime_tail, [
     "17 => \"deferred outline Rust barrier\"",
     "18 => \"CrumblingTranslucent entity pass\"",
     "19 => \"clouds Rust barrier\"",
-    "20 => \"weather Rust barrier\"",
+    "20 => \"weather native pass\"",
     "21 => \"world-border Rust barrier\"",
     "22 => \"SeeThrough entity pass\"",
     "23 => \"first-person Hand depth clear/entity pass\"",
