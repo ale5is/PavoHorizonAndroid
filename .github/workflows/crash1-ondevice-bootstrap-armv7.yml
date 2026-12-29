@@ -281,8 +281,8 @@ jobs:
           from pathlib import Path
           p = Path("build/crash-bandicoot-pc/src/platform/main.c")
           s = p.read_text()
-          s = s.replace("#include <ucontext.h>", "#if !defined(__ANDROID__)\\n#include <ucontext.h>\\n#endif")
-          s = s.replace("static ucontext_t host_context, game_context;\\nstatic s32 game_result;", "#if !defined(__ANDROID__)\\nstatic ucontext_t host_context, game_context;\\n#endif\\nstatic s32 game_result;")
+          s = s.replace("#include <ucontext.h>", "#if !defined(__ANDROID__)\n#include <ucontext.h>\n#endif")
+          s = s.replace("static ucontext_t host_context, game_context;\nstatic s32 game_result;", "#if !defined(__ANDROID__)\nstatic ucontext_t host_context, game_context;\n#endif\nstatic s32 game_result;")
           old = """/* ucontext is deprecated on macOS but still supported, and it keeps the
            * game on the main thread, which SDL requires there. */
           #if defined(__clang__)
