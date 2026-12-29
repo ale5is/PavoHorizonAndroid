@@ -268,16 +268,16 @@ for marker in (
     "fn pavo_gles2_initialize_border(",
     "mips.as_ptr(), mips.len(), width, height, levels",
     "fn pavo_gles2_prepare_border(",
-    "fn pavo_gles2_draw_border(",
     "pub(crate) fn initialize_border(",
     "pub(crate) fn prepare_border(",
-    "pub(crate) fn draw_border(",
     "fn pavo_gles2_prepare_crumbling_atlas(",
     "pub(crate) fn prepare_crumbling_atlas(",
     "pavo_gles2_prepare_crumbling_atlas(handle, vertices.as_ptr(), vertices.len(), sprite_size.as_ptr())",
 ):
     if marker not in ffi_text:
         raise SystemExit(f"FAIL: Rust FFI is missing the pre-clear crumbling atlas contract: {marker}")
+if "fn pavo_gles2_draw_border(" in ffi_text or "pub(crate) fn draw_border(" in ffi_text:
+    raise SystemExit("FAIL: world-border draw must be owned by native Frame v1 event 8, not a Rust Backend wrapper")
 print("PASS: Rust FFI validates and pre-copies destroy-stage sprites before frame clear")
 initialize_start = ffi_text.find("pub(crate) fn initialize(")
 initialize_end = ffi_text.find("pub(crate) fn upload_section(", initialize_start)

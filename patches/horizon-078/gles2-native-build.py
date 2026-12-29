@@ -2538,13 +2538,6 @@ impl NativeFrameFieldViewV1 {
     }
 }
 
-#[repr(C)]
-pub(crate) struct Gles2BorderTransforms {
-    color: [f32; 4],
-    model_offset: [f32; 3],
-    texture_offset: f32,
-}
-
 const _: () = assert!(std::mem::offset_of!(NativeFrameFieldViewV1, data) == 24);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<NativeFrameFieldViewV1>() == 28);
@@ -2609,10 +2602,6 @@ unsafe extern "C" {
         width: u32, height: u32, levels: u32,
     ) -> i32;
     fn pavo_gles2_prepare_border(handle: *mut c_void, vertices: *const f32, rebuilt: i32) -> i32;
-    fn pavo_gles2_draw_border(
-        handle: *mut c_void, mvp: *const f32, transforms: *const Gles2BorderTransforms,
-        sides: *const u32, side_count: usize,
-    ) -> i32;
     fn pavo_gles2_upload_section(
         handle: *mut c_void, key: *const i32,
         solid: *const HorizonTerrainVertex, solid_count: usize,
@@ -3095,16 +3084,6 @@ impl Backend {
     pub(crate) fn prepare_border(&mut self, vertices: &[[f32; 5]; 16], rebuilt: bool) -> Result<(), String> {
         let handle = self.check_owner()?;
         let ok = unsafe { pavo_gles2_prepare_border(handle, vertices.as_ptr().cast::<f32>(), i32::from(rebuilt)) };
-        if ok == 1 { Ok(()) } else { Err(self.native_error()) }
-    }
-
-    pub(crate) fn draw_border(
-        &mut self, mvp: &[f32; 16], color: [f32; 4], model_offset: [f32; 3],
-        texture_offset: f32, sides: &[u32],
-    ) -> Result<(), String> {
-        let handle = self.check_owner()?;
-        let transforms = Gles2BorderTransforms { color, model_offset, texture_offset };
-        let ok = unsafe { pavo_gles2_draw_border(handle, mvp.as_ptr(), &transforms, sides.as_ptr(), sides.len()) };
         if ok == 1 { Ok(()) } else { Err(self.native_error()) }
     }
 
@@ -6974,8 +6953,6 @@ if egl_module.exists() and egl_module.read_text(encoding="utf-8") != egl_source:
     )
     if (not all(marker in existing_egl for marker in required_border_runtime)
             or not any(marker in existing_egl for marker in (
-                "self.renderer.draw_border(",
-                "context.renderer.draw_border(",
                 "8 => Err(",
                 "Frame v1 world border must be consumed by the native FrameViewV1 stage",
             ))):

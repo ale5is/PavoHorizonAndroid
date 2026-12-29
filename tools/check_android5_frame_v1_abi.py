@@ -608,7 +608,6 @@ def main() -> None:
         "border_decoder_rejects_bad_metadata_non_finite_values_and_noncanonical_sides",
         "native_frame_fields.field(58)?",
         "self.renderer.prepare_border(&border.vertices, border.rebuilt)?;",
-        "self.renderer.draw_border(",
         "horizon_client_render::gles2_frame_v1::decode_border_draw(bytes, field.element_count)",
         "field.payload_bytes > 384",
         "forcefield_mip_chain_tests",

@@ -3711,9 +3711,11 @@ for marker in (
 for marker in ("Gles2BorderRenderer", "pavo_gles2_initialize_border", "pavo_gles2_prepare_border", "pavo_gles2_draw_border"):
     if marker not in border_bridge_header and marker not in border_header:
         blockers.append("Native field58 declarations are missing " + marker)
-for marker in ("pavo_gles2_initialize_border", "pavo_gles2_prepare_border", "pavo_gles2_draw_border", "pub(crate) fn initialize_border", "pub(crate) fn prepare_border", "pub(crate) fn draw_border"):
+for marker in ("pavo_gles2_initialize_border", "pavo_gles2_prepare_border", "pub(crate) fn initialize_border", "pub(crate) fn prepare_border"):
     if marker not in border_native_rs:
         blockers.append("Rust field58 FFI adapter is missing " + marker)
+if "fn pavo_gles2_draw_border(" in border_native_rs or "pub(crate) fn draw_border(" in border_native_rs:
+    blockers.append("Field58 draw must be owned by native Frame v1 event 8, not a Rust Backend wrapper")
 border_prepare_at = border_runtime.find("self.renderer.prepare_border(")
 border_clear_at = border_runtime.find("self.begin_frame(generation, frame_clear)?")
 border_weather_at = cloud_barrier.find("7 => Err(")

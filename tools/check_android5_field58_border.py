@@ -116,8 +116,9 @@ require(native_rs, (
     "field.field_id != 58", "field.value_type != 35", "field.element_type != 35",
     "field.element_stride != 364", "gles2_frame_v1::decode_border_draw(bytes, field.element_count)",
     "pub(crate) fn initialize_border(", "pub(crate) fn prepare_border(",
-    "pub(crate) fn draw_border(",
 ), "Native typed field58 decoder and Runtime bridge")
+if "pub(crate) fn draw_border(" in native_patcher or "fn pavo_gles2_draw_border(" in native_patcher:
+    blockers.append("Field-58 patcher still emits a redundant Rust FFI wrapper; native Frame v1 event 8 owns the draw")
 require(frame_api, (
     "pub fn decode_border_draw(", "fn validate_border_arena(",
     "typed_border_decoder_preserves_vertex_transforms_and_ordered_sides",

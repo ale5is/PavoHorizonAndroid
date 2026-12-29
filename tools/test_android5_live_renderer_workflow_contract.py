@@ -12,6 +12,8 @@ PINNED_MANIFEST_PATCHER = ROOT / "patches/horizon-078/android5-prepare-pinned-ma
 LIVE_RENDERER_CHECKER = ROOT / "tools/check_android5_live_renderer_integration.py"
 OUTLINE_CHECKER = ROOT / "patches/horizon-078/gles2-outline-debug-check.py"
 NATIVE_LINK_CHECKER = ROOT / "tools/check_android5_native_gles2_link.py"
+NATIVE_BUILD_PATCHER = ROOT / "patches/horizon-078/gles2-native-build.py"
+BRIDGE_CPP = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp"
 LINE_RENDERER = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2-line-renderer.cpp"
 DIAGNOSTIC_GATE = "if: github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_diagnostic_apk"
 
@@ -194,6 +196,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('"handle->cloud_renderer.prepare(vertices, vertex_count)"', checker)
         self.assertIn('"handle->cloud_renderer.draw(handle->hud_renderer.shared_entity_atlas_texture()"', checker)
         self.assertIn('"handle->cloud_renderer.abandon_context()"', checker)
+
+    def test_world_border_draw_is_native_and_has_no_redundant_rust_wrapper(self):
+        native_build = NATIVE_BUILD_PATCHER.read_text(encoding="utf-8")
+        bridge = BRIDGE_CPP.read_text(encoding="utf-8")
+        self.assertIn("self.renderer.prepare_border(&border.vertices, border.rebuilt)?;", native_build)
+        self.assertNotIn("fn pavo_gles2_draw_border(", native_build)
+        self.assertNotIn("pub(crate) fn draw_border(", native_build)
+        self.assertIn("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)", bridge)
+        self.assertIn("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", bridge)
 
     def test_host_bridge_compile_includes_patcher_owned_sky_header(self):
         start = self.workflow.index("- name: Host-compile the GLES2 HUD and screen-effects renderer")
