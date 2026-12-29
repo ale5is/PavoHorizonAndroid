@@ -141,3 +141,17 @@ The pinned PS1Recomp source was checked directly at `49c4a5164149a0b0eeaf1299f7c
 - Therefore the reported `0x0005A2B0` should already be retried as `0x8005A2B0`. Do **not** add another alias-normalization workaround. If it still fails, the remaining question is whether `0x8005A2B0` is a real function entry present in the generated dispatch table, or whether the task-table entry/index is wrong.
 - The pinned analyzer's function finder has computed-jump-array detection and a validated linear sweep, but a callback reached only through a data table can still be absent if its body is not independently identified. The private generated `recompiled_out.cpp` is not in Git, so presence/absence of `func_8005A2B0` has not yet been verified.
 - Next instrumentation should hook the two suspected indirect sites in `func_80012F10` (`0x80013060` and `0x8001328C`) and log `r3`, `r5`, `[r5+8]`, the `*28` offset, effective slot in table `0x800514EC`, raw slot value, indirect target, site PC and RA. The addresses and index calculation remain hypotheses until that runtime capture.
+
+### New semantic identification from the C1 reference
+
+A read-only cross-check against the public C1 symbol/type documentation resolves the meaning of the suspected base address:
+
+- `0x80012F10` is identified as `Ns_PageUpdateEntries`, which processes entries in a loaded NS physical page and calls each entry's `on_load` handler.
+- `0x800514EC` is identified as `g_ns_page_free_sentinel`, not a generic task-manager dispatch table. The relevant expression is `g_ns_page_free_sentinel[entry->kind].callback`.
+- `ResourceEntry.kind` is at offset `+8`; `ResourceHandler` is `0x1C` (28) bytes, with `callback` as its first word. This matches the observed multiply-by-28 pattern.
+- The next named data symbol, `g_eid_charset_table`, is at `0x80051728`, only `0x23C` bytes after the handler-array base. That spacing is consistent with about 20 handler records, not 0x510 records. The exact array bound still needs confirmation from the retail data image, but an index of `0x510` is overwhelmingly outside the plausible handler range.
+- If the dynamic value really is `entry->kind = 0x510`, the read at `0x8005A2AC` is an out-of-range handler lookup; `0x0005A2B0` is then unrelated data being mistaken for a callback, not a function to add to the recompiler. The leading causes become a bad `ResourceEntry*`, incorrect NS page offset translation, or corrupted `entry->kind`.
+
+This changes the next diagnostic target: capture both candidate argument registers `r4/a0` and `r5/a1` at the two indirect call sites, because the handler call in the reference takes `ResourceEntry*` as its first argument (`a0`). For each candidate pointer, log the raw pointer, `[ptr+8]` kind, `[ptr+4]` ID, `[ptr+0x10]` data pointer, the computed `0x800514EC + kind*0x1C` slot, and the actual indirect target. Also capture the current NS page header kind/count, loop index, and physical page request pointer/state. Never dereference a computed handler slot outside the confirmed handler-array bounds.
+
+The next fix must follow the captured chain back through `Ns_PageTranslateOffsets` / page-entry construction. Do not register `0x8005A2B0` as a function, widen the callback table, or patch the dispatch target based only on the current static hypothesis.
