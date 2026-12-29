@@ -172,6 +172,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn('"screen_field.element_count != 0"', checker)
         self.assertNotIn('"if screen_field.element_count != 0"', checker)
 
+    def test_night_stars_gate_matches_native_prefix_handoff_not_old_rust_callback(self):
+        checker = LIVE_RENDERER_CHECKER.read_text(encoding="utf-8")
+        self.assertIn('"stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),"', checker)
+        self.assertIn('egl.find("i32::from(frame_stars.is_some()),", stars_prepare_at)', checker)
+        self.assertNotIn('egl.find("frame_stars,", stars_prepare_at)', checker)
+        self.assertNotIn('"frame_stars,",', checker)
+
     def test_host_bridge_compile_includes_patcher_owned_sky_header(self):
         start = self.workflow.index("- name: Host-compile the GLES2 HUD and screen-effects renderer")
         end = self.workflow.index("\n      - name:", start + 1)

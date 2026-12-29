@@ -3247,7 +3247,6 @@ else:
         "let frame_skybox = super::gles2_native::decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)?;",
         "if frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky {",
         "self.renderer.prepare_stars(&self.star_vertices)?",
-        "frame_stars,",
         "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
         "2 => Err(",
     )
@@ -3257,7 +3256,10 @@ else:
     stars_decode_at = egl.find("let decoded_stars = super::gles2_native::decode_frame_v1_stars(native_frame_fields.field(53)?)?;")
     stars_prepare_at = egl.find("self.renderer.prepare_stars(&self.star_vertices)?")
     stars_clear_at = egl.find("self.begin_frame(generation, frame_clear)?")
-    stars_payload_at = egl.find("frame_stars,", stars_prepare_at)
+    # The native submit-prefix ABI consumes only the presence bit plus matrix
+    # and brightness. Do not require the obsolete Rust callback's `frame_stars,`
+    # context member: event 2 draws from the VBO prepared above on the EGL thread.
+    stars_payload_at = egl.find("i32::from(frame_stars.is_some()),", stars_prepare_at)
     prefix_at = egl.find("pavo_gles2_submit_frame_prefix_v1(", stars_clear_at)
     if not (0 <= stars_decode_at < stars_prepare_at < stars_clear_at < stars_payload_at < prefix_at):
         blockers.append("Field-53 stars must be decoded and their VBO prepared before clear, then passed into the synchronous Frame prefix")
