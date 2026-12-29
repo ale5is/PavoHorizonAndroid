@@ -3580,15 +3580,22 @@ cloud_barrier_start = native_build_lifecycle.find("unsafe extern \"C\" fn frame_
 cloud_barrier = native_build_lifecycle[cloud_barrier_start:] if cloud_barrier_start >= 0 else ""
 cloud_weather_border_order = [cloud_barrier.find(marker) for marker in (
     "6 => {", "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
-    "7 => {", "context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;",
+    "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "8 => {", "context.renderer.draw_border(",
 )]
 cloud_prepare_at = clouds_runtime.find("self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {")
 cloud_clear_at = clouds_runtime.find("self.begin_frame(generation, frame_clear)?")
+weather_native_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+weather_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
+weather_native_draw = weather_native_bridge.find("handle->weather_renderer.draw(", weather_native_event)
+weather_native_error = weather_native_bridge.find("handle->weather_renderer.last_error()", weather_native_draw)
+weather_native_outline = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)", weather_native_event)
 if (not (0 <= cloud_prepare_at < cloud_clear_at)
         or any(position < 0 for position in cloud_weather_border_order)
-        or cloud_weather_border_order != sorted(cloud_weather_border_order)):
-    blockers.append("Cloud geometry must be prepared before clear and the synchronous Frame barrier must draw clouds, weather and border in WGPU order")
+        or cloud_weather_border_order != sorted(cloud_weather_border_order)
+        or min(weather_native_event, weather_native_draw, weather_native_error, weather_native_outline) < 0
+        or not weather_native_event < weather_native_draw < weather_native_error < weather_native_outline):
+    blockers.append("Cloud geometry must be prepared before clear; native weather must draw at event 7, before the ordered border callback")
 if '.file(native.join("gles2_weather_renderer.cpp"))' not in build_rs:
     blockers.append("Android native build does not compile the GLES2 cloud/weather renderer")
 
@@ -3691,7 +3698,7 @@ for marker in ("pavo_gles2_initialize_border", "pavo_gles2_prepare_border", "pav
         blockers.append("Rust field58 FFI adapter is missing " + marker)
 border_prepare_at = border_runtime.find("self.renderer.prepare_border(")
 border_clear_at = border_runtime.find("self.begin_frame(generation, frame_clear)?")
-border_weather_at = cloud_barrier.find("context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;")
+border_weather_at = cloud_barrier.find("7 => Err(")
 border_draw_at = cloud_barrier.find("context.renderer.draw_border(")
 border_see_through_at = native_prefix_header.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
 if not (0 <= border_prepare_at < border_clear_at and 0 <= border_weather_at < border_draw_at and border_see_through_at >= 0):

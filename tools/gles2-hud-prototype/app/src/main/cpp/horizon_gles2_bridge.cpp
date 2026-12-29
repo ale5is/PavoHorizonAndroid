@@ -570,6 +570,17 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                 }
                 return true;
             }
+            if (event_id == PAVO_FRAME_BARRIER_WEATHER) {
+                if (!handle->weather_renderer.draw(
+                        handle->hud_renderer.shared_entity_atlas_texture(),
+                        handle->hud_renderer.shared_entity_atlas_width(),
+                        handle->hud_renderer.shared_entity_atlas_height(),
+                        handle->renderer.lightmap_texture(), mvp, fog_color, fog_range)) {
+                    set_error(handle, handle->weather_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
             if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE) {
                 // Field 40 was decoded and uploaded into the outline renderer's
                 // bounded native VBO before begin_frame(). The pass is ordered
@@ -669,7 +680,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CloudsBarrier)) {
             set_error(handle, "Frame v1 prefix clouds Rust barrier failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::WeatherBarrier)) {
-            set_error(handle, "Frame v1 prefix weather Rust barrier failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native weather pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::BorderBarrier)) {
             set_error(handle, "Frame v1 prefix world-border Rust barrier failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::SeeThrough)) {

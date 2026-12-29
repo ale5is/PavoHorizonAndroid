@@ -172,6 +172,14 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn('"screen_field.element_count != 0"', checker)
         self.assertNotIn('"if screen_field.element_count != 0"', checker)
 
+    def test_host_bridge_compile_includes_patcher_owned_sky_header(self):
+        start = self.workflow.index("- name: Host-compile the GLES2 HUD and screen-effects renderer")
+        end = self.workflow.index("\n      - name:", start + 1)
+        step = self.workflow[start:end]
+        self.assertIn("-I tools/gles2-hud-prototype/app/src/main/cpp", step)
+        self.assertIn("-I patches/horizon-078", step)
+        self.assertIn("horizon_gles2_bridge.cpp", step)
+
     def test_unprotected_diagnostic_step_is_rejected(self):
         unguarded = self.workflow + "\n      - name: Build API-22 ARMv7 diagnostic APK\n        if: github.event_name == 'push'\n"
         self.assertTrue(any("complete guarded prepare/build/upload" in item for item in workflow_contract_blockers(unguarded)))

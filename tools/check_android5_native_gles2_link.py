@@ -106,6 +106,14 @@ dark_disc_error = bridge_cpp.find("handle->sky_background.last_error()", dark_di
 if min(dark_disc_event, dark_disc_draw, dark_disc_error) < 0 or not dark_disc_event < dark_disc_draw < dark_disc_error:
     raise SystemExit("FAIL: dark disc must draw through the initialized native sky renderer")
 print("PASS: DARK_DISC is consumed natively by the prepared GLES2 sky renderer")
+weather_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
+weather_draw = bridge_cpp.find("handle->weather_renderer.draw(", weather_event)
+weather_error = bridge_cpp.find("handle->weather_renderer.last_error()", weather_draw)
+if min(weather_event, weather_draw, weather_error) < 0 or not weather_event < weather_draw < weather_error:
+    raise SystemExit("FAIL: weather must draw through the prepared native GLES2 weather renderer")
+if "Frame v1 native weather pass failed; later stages were not submitted" not in bridge_cpp:
+    raise SystemExit("FAIL: native weather failure must stop the ordered Frame prefix")
+print("PASS: WEATHER is consumed natively from the pre-cleared prepared weather VBO")
 print("PASS: NIGHT_STARS is consumed natively from the pre-prepared stars VBO")
 print("PASS: debug crosshair is consumed natively from Frame v1 field 34")
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
@@ -343,6 +351,8 @@ for marker in (
     "3 => Err(",
     "Frame v1 dark disc must be consumed by the native FrameViewV1 stage",
     "4 => \"DARK_DISC native pass\"",
+    "7 => Err(",
+    "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "9 => Err(",
     "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",

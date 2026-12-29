@@ -599,6 +599,7 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror \
             -I tools/gles2-hud-prototype/app/src/main/cpp \
+            -I patches/horizon-078 \
             -fsyntax-only \
             tools/gles2-hud-prototype/app/src/main/cpp/gles2_hud_renderer.cpp \
             tools/gles2-hud-prototype/app/src/main/cpp/gles2_entity_outline_renderer.cpp \

@@ -6074,7 +6074,7 @@ impl Runtime {
         let Runtime {
             renderer, egl, context_generation, frame_context_generation,
             hud_ready, hud_animation_states, surface_attached, glowing_scratch,
-            player_camera, cloud_vbo, weather_scratch, retiring_lods,
+            player_camera, cloud_vbo, retiring_lods,
             recovery_cache_bytes, detail_min_y, visible_section_keys,
             apply_occlusion, ..
         } = self;
@@ -6083,7 +6083,6 @@ impl Runtime {
             cloud_vbo,
             context_generation: *context_generation,
             cloud_draw,
-            weather_ready: !weather_scratch.is_empty(),
             frame_border: frame_border.as_ref(),
             retiring_lods,
             recovery_cache_bytes,
@@ -6161,7 +6160,7 @@ impl Runtime {
                 17 => "deferred outline Rust barrier",
                 18 => "CrumblingTranslucent entity pass",
                 19 => "clouds Rust barrier",
-                20 => "weather Rust barrier",
+                20 => "weather native pass",
                 21 => "world-border Rust barrier",
                 22 => "SeeThrough entity pass",
                 23 => "first-person Hand depth clear/entity pass",
@@ -6314,7 +6313,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     cloud_vbo: &'a horizon_client_render::clouds::CloudVboResidency,
     context_generation: u64,
     cloud_draw: Option<(horizon_client_render::clouds::Uniform, [f32; 2])>,
-    weather_ready: bool,
     frame_border: Option<&'a super::gles2_native::FrameV1Border>,
     retiring_lods: &'a mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
     recovery_cache_bytes: &'a mut usize,
@@ -6449,12 +6447,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
                 }
                 Ok(())
             }
-            7 => {
-                if context.weather_ready {
-                    context.renderer.draw_weather(context.mvp, context.fog_color, context.fog_range)?;
-                }
-                Ok(())
-            }
+            7 => Err(
+                "Frame v1 weather must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             8 => {
                 if let Some(border) = context.frame_border {
                     if !border.sides.is_empty() {

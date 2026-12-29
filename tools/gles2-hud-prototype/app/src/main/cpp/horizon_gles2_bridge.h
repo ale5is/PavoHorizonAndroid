@@ -112,15 +112,14 @@ int pavo_gles2_draw_frame_lightning_v1(
     const float mvp[16], const float camera_position[3],
     const float fog_color[4], const float fog_range[4],
     float glint_alpha, float glint_ticks, int nether_lighting);
-// Partial synchronous Frame v1 prefix only: Celestial -> Rust NIGHT_STARS,
-// native NIGHT_STARS and DARK_DISC -> OPAQUE_TERRAIN -> Default/Text/TranslucentItem/
+// Partial synchronous Frame v1 prefix only: Celestial -> native NIGHT_STARS ->
+// native DARK_DISC -> OPAQUE_TERRAIN -> Default/Text/TranslucentItem/
 // CrumblingOpaque/Shadow/WaterMask -> Lightning/EnergySwirl/Additive ->
 // Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
-// deferred outline barrier -> CrumblingTranslucent -> cloud/weather/border
-// barriers -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
-// field-54 draw using hand_mvp) -> native night stars (event 2) -> native
-// glowing outline -> native screen effects -> native field-34 crosshair -> HUD
-// callback -> EGL present callback.
+// deferred outline barrier -> CrumblingTranslucent -> clouds -> native WEATHER
+// -> border -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
+// field-54 draw using hand_mvp) -> native glowing outline -> native screen
+// effects -> native field-34 crosshair -> HUD callback -> EGL present callback.
 // Remaining callbacks are synchronous on the EGL owner thread and never retained.
 // Hand may clear depth only; color clear/frame prelude stay outside.
 int pavo_gles2_submit_frame_prefix_v1(
