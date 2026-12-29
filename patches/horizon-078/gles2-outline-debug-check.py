@@ -474,7 +474,9 @@ ordered(callback, [
     "9 => {",
     "if !context.glowing_scratch.is_empty()",
     "context.renderer.draw_entity_outline(context.mvp)?;",
-    "10 => context.renderer.draw_screen_quads(",
+    # Rust deliberately fails closed at the screen event; field 56 is drawn
+    # synchronously by the native FrameView barrier before this callback.
+    "10 => Err(",
     "11 => context.renderer.draw_lines(\n                context.debug_crosshair, context.crosshair_mvp",
     "12 => {",
     "*context.hud_ready = false;",
@@ -483,6 +485,14 @@ ordered(callback, [
     "13 => {",
     "context.egl.present()",
 ], "post-hand outline, screen effects, debug crosshair, HUD draw and EGL present callback order")
+require(prefix_header, "if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);",
+        "native Frame v1 field-56 screen barrier order")
+for marker in (
+    "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
+    "decode_frame_v1_screen_quads(",
+    "hud_renderer.draw_screen_quads(",
+):
+    require(bridge_cpp, marker, "native Frame v1 field-56 screen dispatch")
 ordered(native_build, [
     "debug_crosshair: &frame_debug_crosshair,",
     "crosshair_mvp: &crosshair_mvp,",

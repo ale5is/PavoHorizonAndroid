@@ -416,6 +416,8 @@ int main() {
     FrameFieldBytesV1 empty_screen_field{};
     assert(view.read_field_bytes(FrameFieldId::Screen, &empty_screen_field));
     decoded_screen_count = 99u;
+    // The zero-count path permits null scratch, but the template still needs
+    // an explicit element type for its NativeScreenQuad parameter.
     assert(decode_frame_v1_screen_quads(
         empty_screen_field, static_cast<ScreenQuadV1*>(nullptr), 0u, &decoded_screen_count));
     assert(decoded_screen_count == 0u);
