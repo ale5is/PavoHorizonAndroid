@@ -141,7 +141,14 @@ def title_panorama_blockers(root: Path) -> list[str]:
     panorama = event4.find("context.renderer.draw_title_panorama(view_proj)?;")
     terrain = event4.find("Runtime::draw_sections_parts(")
     screen = prefix.find("if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);")
-    crosshair = callback.find("context.debug_crosshair, context.crosshair_mvp")
+    crosshair_stage = prefix.find("if (!barrier(11u)) return fail(FrameSubmitPrefixStageV1::CrosshairBarrier);")
+    hud_stage = prefix.find("if (!barrier(12u)) return fail(FrameSubmitPrefixStageV1::HudBarrier);")
+    native_crosshair = (
+        "PAVO_FRAME_BARRIER_CROSSHAIR" in bridge
+        and "source.field_id != 34u" in bridge
+        and "handle->line_renderer.draw(" in bridge
+        and "crosshair_mvp" in header
+    )
     hud = callback.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")
     present = callback.find("context.egl.present()")
     native_screen = (
@@ -149,11 +156,12 @@ def title_panorama_blockers(root: Path) -> list[str]:
         and "decode_frame_v1_screen_quads(" in bridge
         and "hud_renderer.draw_screen_quads(" in bridge
     )
-    if (min(panorama, terrain, screen, crosshair, hud, present) < 0
+    if (min(panorama, terrain, screen, crosshair_stage, hud_stage, hud, present) < 0
             or not panorama < terrain
-            or not crosshair < hud < present
-            or not native_screen):
-        blockers.append("Game title panorama callback must draw before terrain, screen effects, crosshair, HUD and EGL present")
+            or not screen < crosshair_stage < hud_stage
+            or not hud < present
+            or not native_screen or not native_crosshair):
+        blockers.append("Game title panorama must draw before terrain; native screen/crosshair passes must precede HUD and EGL present")
 
     set_ui = _method(game, "fn set_ui(&mut self, mut gui: UiResources, root: PathBuf)", "fn about_to_wait(")
     if "renderer.set_title_panorama(bundle.panorama.clone())" not in set_ui:
