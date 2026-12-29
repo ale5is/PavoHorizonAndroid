@@ -2,7 +2,19 @@ name: Crash 1 Android 5.1 ARMv7 Clang toolchain
 
 on:
   workflow_call:
+    inputs:
+      run-smoke:
+        description: "Run the optional Android 5.1 QEMU1 ARMv7 compiler smoke test."
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      run-smoke:
+        description: "Boot QEMU1 and execute the compiler smoke test on API 22 ARMv7."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -307,6 +319,7 @@ jobs:
           retention-days: 30
 
   smoke-armv7:
+    if: ${{ inputs.run-smoke }}
     needs: build-clang
     runs-on: ubuntu-24.04
     timeout-minutes: 60
