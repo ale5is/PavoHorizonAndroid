@@ -7,6 +7,7 @@ on:
       - port/crash-trilogy-android5-armv7
     paths:
       - '.github/workflows/crash1-ondevice-bootstrap-armv7.yml'
+      - '.github/workflows/crash-pc-android5-armv7.yml'
       - '.github/workflows/crash1-ondevice-tools-armv7.yml'
       - '.github/workflows/crash1-ondevice-clang-armv7.yml'
       - '.github/actions/crash1-android22-env/**'
@@ -251,3 +252,8 @@ jobs:
           retention-days: 30
 
 # This build ends after uploading the compiler/bootstrap APK. QEMU1 launch/gameplay tests are separate.
+
+  build-crash-pc-c11:
+    uses: ./.github/workflows/crash-pc-android5-armv7.yml
+    permissions:
+      contents: read
