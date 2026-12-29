@@ -22,6 +22,7 @@ def title_panorama_blockers(root: Path) -> list[str]:
     blockers: list[str] = []
     header = _read(root, "crates/horizon-android/gles2-native/horizon_gles2_bridge.h", blockers)
     bridge = _read(root, "crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp", blockers)
+    prefix = _read(root, "crates/horizon-android/gles2-native/gles2_frame_submit_prefix.h", blockers)
     native = _read(root, "crates/horizon-android/gles2_native.rs", blockers)
     sky_header = _read(root, "crates/horizon-android/gles2-native/gles2-sky-background.h", blockers)
     sky_cpp = _read(root, "crates/horizon-android/gles2-native/gles2-sky-background.cpp", blockers)
@@ -139,12 +140,19 @@ def title_panorama_blockers(root: Path) -> list[str]:
     event4 = _method(callback, "4 => {", "5 => {")
     panorama = event4.find("context.renderer.draw_title_panorama(view_proj)?;")
     terrain = event4.find("Runtime::draw_sections_parts(")
-    screen = callback.find("context.renderer.draw_screen_quads(")
+    screen = prefix.find("if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);")
     crosshair = callback.find("context.debug_crosshair, context.crosshair_mvp")
     hud = callback.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")
     present = callback.find("context.egl.present()")
+    native_screen = (
+        "PAVO_FRAME_BARRIER_SCREEN_EFFECTS" in bridge
+        and "decode_frame_v1_screen_quads(" in bridge
+        and "hud_renderer.draw_screen_quads(" in bridge
+    )
     if (min(panorama, terrain, screen, crosshair, hud, present) < 0
-            or not panorama < terrain < screen < crosshair < hud < present):
+            or not panorama < terrain
+            or not crosshair < hud < present
+            or not native_screen):
         blockers.append("Game title panorama callback must draw before terrain, screen effects, crosshair, HUD and EGL present")
 
     set_ui = _method(game, "fn set_ui(&mut self, mut gui: UiResources, root: PathBuf)", "fn about_to_wait(")

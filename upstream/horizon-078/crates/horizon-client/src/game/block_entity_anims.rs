@@ -264,7 +264,7 @@ impl Game<'_> {
         if self.remote.is_none() {
             self.tick_conduit_servers();
         }
-        let Some(r) = &self.renderer else {
+        let Some(r) = Self::game_backend_from(&self.renderer, &self.native_backend) else {
             if self.remote.is_none() {
                 self.tick_gateway_servers();
             }

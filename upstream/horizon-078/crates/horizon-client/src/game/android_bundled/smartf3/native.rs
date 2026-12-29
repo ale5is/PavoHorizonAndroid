@@ -219,9 +219,10 @@ impl Game<'_> {
         draws.extend(charts);
         if self.debug_charts.lightmap
             && let Some(r) = &self.renderer
+            && let Some(pixels) = super::super::GameRendererBackend::lightmap_pixels(r)
         {
             draws.extend(horizon_client::debug_chart::lightmap(
-                &r.lightmap_pixels,
+                pixels,
                 width,
                 height,
             ));
@@ -309,13 +310,8 @@ impl Game<'_> {
         let present = self
             .renderer
             .as_ref()
-            .map_or("", |r| match r.config.present_mode {
-                wgpu::PresentMode::Immediate => " (immediate)",
-                wgpu::PresentMode::Mailbox => " (mailbox)",
-                wgpu::PresentMode::Fifo => " (fifo)",
-                wgpu::PresentMode::FifoRelaxed => " (fifo relaxed)",
-                _ => "",
-            });
+            .and_then(|r| super::super::GameRendererBackend::present_mode_label(r))
+            .unwrap_or("");
         let refresh = self
             .window
             .as_ref()
@@ -380,17 +376,15 @@ impl Game<'_> {
         };
         static CPU: OnceLock<String> = OnceLock::new();
         system.cpu = Some(CPU.get_or_init(horizon_client::crash::cpu).clone());
-        let info = &r.info;
+        let info = super::super::GameRendererBackend::system_info(r, false);
+        let vendor = match (info.vendor, info.backend.as_deref()) {
+            (Some(0), Some("Metal")) => "Apple".to_owned(),
+            (Some(vendor), _) => debug_overlay::vendor_name(vendor),
+            (None, _) => "Unknown".to_owned(),
+        };
         system.display = Some(format!(
-            "{}x{} ({})",
-            framebuffer[0],
-            framebuffer[1],
-            // Metal adapters report no PCI vendor.
-            if info.vendor == 0 && info.backend == wgpu::Backend::Metal {
-                "Apple".into()
-            } else {
-                debug_overlay::vendor_name(info.vendor)
-            }
+            "{}x{} ({vendor})",
+            framebuffer[0], framebuffer[1]
         ));
         if let Some(w) = self.window.as_ref() {
             let density = w.scale_factor();
@@ -401,19 +395,19 @@ impl Game<'_> {
                 logical.height.round() as i32
             ));
         }
-        let kind = match info.device_type {
-            wgpu::DeviceType::IntegratedGpu => " (iGPU)",
-            wgpu::DeviceType::DiscreteGpu => " (dGPU)",
-            wgpu::DeviceType::VirtualGpu => " (vGPU)",
-            wgpu::DeviceType::Cpu => " (software)",
-            wgpu::DeviceType::Other => "",
+        let kind = match info.device_type.as_deref() {
+            Some("integrated") => " (iGPU)",
+            Some("discrete") => " (dGPU)",
+            Some("virtual") => " (vGPU)",
+            Some("cpu") => " (software)",
+            _ => "",
         };
-        system.gpu = Some(format!("{}{kind}", info.name));
-        let driver = format!("{} {}", info.driver, info.driver_info);
+        system.gpu = Some(format!("{}{kind}", info.gpu.as_deref().unwrap_or("Unknown")));
+        let driver = info.driver.as_deref().unwrap_or("");
         system.driver = Some(
             format!(
-                "{:?} {}",
-                info.backend,
+                "{} {}",
+                info.backend.as_deref().unwrap_or("Unknown"),
                 driver.trim().lines().next().unwrap_or("")
             )
             .trim_end()
@@ -426,6 +420,13 @@ impl Game<'_> {
     /// `draw_debug_overlay` writes them.
     fn smartf3_rendering(&self) -> Vec<String> {
         let s = &self.settings;
+        let terrain_rendering = self.renderer.as_ref().map_or("naive", |r| {
+            match super::super::GameRendererBackend::indirect_draws(r) {
+                Ok(true) => "multidrawindirect",
+                Ok(false) => "naive",
+                Err(_) => "unknown",
+            }
+        });
         let mut lines = vec![
             format!(
                 "{}{}B: {}",
@@ -442,17 +443,12 @@ impl Game<'_> {
                 s.biome_blend
             ),
             "Filtering: None".to_owned(),
-            format!(
-                "Terrain Rendering: {}",
-                if self.renderer.as_ref().is_some_and(|r| r.multi_draw) {
-                    "multidrawindirect"
-                } else {
-                    "naive"
-                }
-            ),
+            format!("Terrain Rendering: {terrain_rendering}"),
         ];
-        if let Some(r) = self.renderer.as_ref() {
-            lines.extend(debug_overlay::shader_pass_lines(&r.shader_pass_times()));
+        if let Some(r) = self.renderer.as_ref()
+            && let Some(times) = super::super::GameRendererBackend::shader_pass_times(r)
+        {
+            lines.extend(debug_overlay::shader_pass_lines(&times));
         }
         lines
     }

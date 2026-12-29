@@ -137,7 +137,7 @@ def main() -> None:
         'screen_field = next((field for field in schema.get("fields", []) if field.get("id") == 56), None)' not in screen_pass_patcher
         or 'max_screen_quads = screen_field.get("max_count") if screen_field else None' not in screen_pass_patcher
         or "if max_screen_quads != 256" not in screen_pass_patcher
-        or f"if field.element_count > {max_screen_quads}" not in native_game_bridge
+        or "field.element_count > kMaxFrameV1ScreenQuads" not in header
     ):
         raise SystemExit("Native Frame v1 screen decoder cap differs from field 56 max_count")
     if f"n / 200u > {max_screen_quads}u" not in header:
@@ -1329,7 +1329,7 @@ def main() -> None:
     see_through_at = prefix_header.find("draw_pass(10u)")
     hand_at = prefix_header.find("draw_pass(13u)")
     outline_draw_at = barrier_body.find("context.renderer.draw_entity_outline(context.mvp)?;")
-    screen_effects_at = barrier_body.find('10 => Err("Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage".to_owned())')
+    screen_effects_at = barrier_body.find("10 => Err(")
     crosshair_draw_at = barrier_body.find("11 => context.renderer.draw_lines(")
     hud_event_at = barrier_body.find("12 => {")
     hud_draw_at = barrier_body.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")

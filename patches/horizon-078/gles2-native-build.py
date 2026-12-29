@@ -3506,11 +3506,14 @@ if rust_module.exists():
         # additions while synchronizing generated ABI and Frame decoder regions
         # that must match the current C++ bridge and frame call sites.
         def replace_generated_region(existing: str, generated: str, start_marker: str,
-                                     end_marker: str, label: str) -> str:
+                                     end_marker: str, label: str,
+                                     existing_end_fallback: str | None = None) -> str:
             generated_start = generated.find(start_marker)
             generated_end = generated.find(end_marker, generated_start)
             existing_start = existing.find(start_marker)
             existing_end = existing.find(end_marker, existing_start)
+            if existing_end < 0 and existing_end_fallback is not None:
+                existing_end = existing.find(existing_end_fallback, existing_start)
             if min(generated_start, generated_end, existing_start, existing_end) < 0:
                 raise SystemExit(f"Could not isolate generated {label} for safe replacement")
             if generated.count(start_marker) != 1 or existing.count(start_marker) != 1:
@@ -3522,6 +3525,7 @@ if rust_module.exists():
             "/// Keeps borrowed native payload pointers tied to the descriptor/FrameArena lifetime.",
             "#[repr(u32)]\n#[derive(Clone, Copy)]\npub(crate) enum NativeFrameEntityPassV1",
             "Frame v1 borrowed field-view identity and lifetime",
+            "unsafe extern \"C\" {",
         )
         existing_rust = replace_generated_region(
             existing_rust, rust_source,
@@ -3718,6 +3722,13 @@ if rust_module.exists():
             if min(start, end) < 0 or existing_rust.count(anchor) != 1:
                 raise SystemExit("Could not isolate the generated Frame v1 field-46 decoder tests")
             existing_rust = existing_rust.replace(anchor, rust_source[start:end] + anchor, 1)
+        existing_rust = existing_rust.replace(
+            "    fn check_owner(&self) -> Result<*mut c_void, String> {",
+            "    pub(crate) fn check_owner(&self) -> Result<*mut c_void, String> {",
+        ).replace(
+            "    fn native_error(&self) -> String {",
+            "    pub(crate) fn native_error(&self) -> String {",
+        )
         rust_module.write_text(existing_rust, encoding="utf-8")
 else:
     rust_module.write_text(rust_source, encoding="utf-8")
@@ -7019,9 +7030,12 @@ if egl_module.exists() and egl_module.read_text(encoding="utf-8") != egl_source:
         "forcefield_mips: Arc<[u8]>",
         "self.renderer.initialize_border(",
         "self.renderer.prepare_border(&border.vertices, border.rebuilt)?;",
-        "self.renderer.draw_border(",
     )
-    if not all(marker in existing_egl for marker in required_border_runtime):
+    if (not all(marker in existing_egl for marker in required_border_runtime)
+            or not any(marker in existing_egl for marker in (
+                "self.renderer.draw_border(",
+                "context.renderer.draw_border(",
+            ))):
         raise SystemExit("Existing android/gles2_egl.rs does not contain the complete field-58 resource/draw path; refusing to overwrite")
     # The checked-in runtime template is the canonical source for Frame v1,
     # CachedSection recovery and cave-occlusion state. Older generated files

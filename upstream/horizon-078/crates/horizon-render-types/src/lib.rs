@@ -190,6 +190,43 @@ pub struct LodTileKey {
     pub level: u8,
 }
 
+/// Camera-relative clip planes shared by every rendering backend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frustum {
+    planes: [[f32; 4]; 6],
+}
+
+impl Frustum {
+    /// Construct from the six normalized clip planes in left/right/bottom/top/near/far order.
+    pub const fn new(planes: [[f32; 4]; 6]) -> Self {
+        Self { planes }
+    }
+
+    /// Whether the camera-relative box min..max is at least partly inside.
+    pub fn intersects(&self, min: [f32; 3], max: [f32; 3]) -> bool {
+        !self.planes.iter().any(|p| {
+            let v = [
+                if p[0] >= 0.0 { max[0] } else { min[0] },
+                if p[1] >= 0.0 { max[1] } else { min[1] },
+                if p[2] >= 0.0 { max[2] } else { min[2] },
+            ];
+            p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] < 0.0
+        })
+    }
+
+    /// Whether the camera-relative box min..max is entirely inside.
+    pub fn contains(&self, min: [f32; 3], max: [f32; 3]) -> bool {
+        self.planes.iter().all(|p| {
+            let v = [
+                if p[0] >= 0.0 { min[0] } else { max[0] },
+                if p[1] >= 0.0 { min[1] } else { max[1] },
+                if p[2] >= 0.0 { min[2] } else { max[2] },
+            ];
+            p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] >= 0.0
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HudPatch, HudVertex, ScreenVertex, Sky, TerrainVertex, Vertex, UV_STEPS};
@@ -216,6 +253,24 @@ mod tests {
     #[test]
     fn screen_vertex_layout_matches_the_upload_contract() {
         assert_eq!(std::mem::size_of::<ScreenVertex>(), 48);
+    }
+
+    #[test]
+    fn frustum_intersection_and_containment_preserve_clip_plane_signs() {
+        use super::Frustum;
+
+        let frustum = Frustum::new([
+            [1.0, 0.0, 0.0, 1.0],
+            [-1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+            [0.0, 0.0, -1.0, 1.0],
+        ]);
+        assert!(frustum.intersects([-0.25; 3], [0.25; 3]));
+        assert!(!frustum.intersects([2.0, 0.0, 0.0], [3.0, 0.5, 0.5]));
+        assert!(frustum.contains([-0.5; 3], [0.5; 3]));
+        assert!(!frustum.contains([-2.0; 3], [0.5; 3]));
     }
 
     #[test]

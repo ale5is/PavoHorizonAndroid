@@ -433,7 +433,7 @@ impl Game<'_> {
                 let half = glam::Vec3::new(0.125 + 0.5, 0.5, 0.125 + 0.5);
                 let lo = feet - half;
                 let hi = feet + glam::Vec3::new(half.x, 0.25 + 0.5, half.z);
-                if !view.intersects(lo, hi) {
+                if !view.intersects(lo.to_array(), hi.to_array()) {
                     continue;
                 }
             }

@@ -5940,7 +5940,7 @@ impl Game<'_> {
                     d.as_vec3() - glam::Vec3::new(w as f32 / 2.0 + 0.5, 0.5, w as f32 / 2.0 + 0.5);
                 let hi = d.as_vec3()
                     + glam::Vec3::new(w as f32 / 2.0 + 0.5, h as f32 + 0.5, w as f32 / 2.0 + 0.5);
-                if !view.intersects(lo, hi) {
+                if !view.intersects(lo.to_array(), hi.to_array()) {
                     continue;
                 }
             }

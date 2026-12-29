@@ -6,6 +6,8 @@
 #include <type_traits>
 #include <limits>
 #include <cmath>
+#include <array>
+#include <algorithm>
 
 namespace pavo::gles2::abi_v1 {
 
@@ -13,6 +15,8 @@ constexpr std::uint32_t kAbiVersion = 1;
 constexpr std::uint32_t kFieldCount = 71;
 constexpr std::uint32_t kMaxFieldBytes = 8u * 1024u * 1024u;
 constexpr std::uint32_t kMaxFrameV1ColoredLights = 16u;
+constexpr std::uint32_t kMaxFrameV1EmissiveLayers = 32u;
+constexpr std::uint32_t kMaxFrameV1ScreenQuads = 256u;
 constexpr std::uint64_t kMaxFrameBytes = 16ull * 1024ull * 1024ull;
 constexpr std::uint32_t kMaxDrawableDimension = 16384u;
 
@@ -591,6 +595,23 @@ inline bool is_quad_vertex_field(std::uint32_t field_id) noexcept {
     }
 }
 
+inline bool is_borrowed_entity_vertex_field(std::uint32_t field_id) noexcept {
+    // Rust borrows repr(C) Pod Vertex slices directly: sizeof=44, alignof=4.
+    // Every other Frame v1 payload remains in the 8-byte-aligned wire arena.
+    switch (field_id) {
+        case 39u: // entities
+        case 40u: // glowing
+        case 49u: // additive
+        case 50u: // see-through
+        case 51u: // shadow-only
+        case 52u: // celestial
+        case 54u: // hand
+            return true;
+        default:
+            return false;
+    }
+}
+
 inline FrameValidation validate_frame(
     const PavoGles2FrameV1* frame,
     std::uint32_t expected_window_generation) noexcept {
@@ -626,6 +647,8 @@ inline FrameValidation validate_frame(
         if (payload.element_type != field.value_type) return fail(FrameError::WrongValueType, expected_id);
         if (expected_id == 45u && payload.element_count > kMaxFrameV1ColoredLights)
             return fail(FrameError::FieldTooLarge, expected_id);
+        if (expected_id == 46u && payload.element_count > kMaxFrameV1EmissiveLayers)
+            return fail(FrameError::FieldTooLarge, expected_id);
         const std::uint64_t bytes = static_cast<std::uint64_t>(payload.element_count) *
                                     static_cast<std::uint64_t>(payload.element_stride);
         if (bytes > kMaxFieldBytes) return fail(FrameError::FieldTooLarge, expected_id);
@@ -643,7 +666,10 @@ inline FrameValidation validate_frame(
             return fail(payload.element_count == 0u ? FrameError::NullPayload : FrameError::InvalidCount, expected_id);
         if (payload.element_count && !payload.data) return fail(FrameError::NullPayload, expected_id);
         if (!payload.element_count && payload.payload_bytes) return fail(FrameError::InvalidCount, expected_id);
-        if (payload.element_count && (reinterpret_cast<std::uintptr_t>(payload.data) & 7u))
+        const std::uintptr_t payload_alignment_mask =
+            is_borrowed_entity_vertex_field(expected_id) ? 3u : 7u;
+        if (payload.element_count &&
+            (reinterpret_cast<std::uintptr_t>(payload.data) & payload_alignment_mask))
             return fail(FrameError::MisalignedPayload, expected_id);
 
         const bool composite = (expected_id == 35u || expected_id == 47u ||
@@ -768,6 +794,10 @@ public:
     std::uint64_t frame_id() const noexcept {
         return frame_ ? frame_->frame_id : 0u;
     }
+
+    const PavoGles2FrameV1* descriptor() const noexcept {
+        return frame_;
+    }
     std::uint32_t window_generation() const noexcept {
         return frame_ ? frame_->window_generation : 0u;
     }
@@ -807,13 +837,22 @@ public:
         if (stride) *stride = 0u;
         if (!output || !count || !stride) return false;
         const auto numeric_id = static_cast<std::uint32_t>(id);
+        // Fields 61/62 are fixed arrays (the two End Portal rects and one
+        // crumbling rect), not collection batches. Permit them here without
+        // changing is_collection_field() or broadening the collection allowlist.
+        const bool fixed_array_field = numeric_id == 61u || numeric_id == 62u;
         const auto* value = field(id);
-        if (!value || numeric_id == 0u || !is_collection_field(numeric_id) ||
+        if (!value || numeric_id == 0u ||
+            (!is_collection_field(numeric_id) && !fixed_array_field) ||
             value->value_type != expected_value_type ||
+            value->payload.element_type != expected_value_type ||
             kExpectedValueTypes[numeric_id] != expected_value_type ||
             value->payload.element_stride != kExpectedStrides[numeric_id] ||
             value->payload.payload_bytes < static_cast<std::uint64_t>(value->payload.element_count) *
                 value->payload.element_stride) return false;
+        if (fixed_array_field && (value->payload.element_count != 1u ||
+            value->payload.payload_bytes != value->payload.element_stride ||
+            value->payload.data == nullptr)) return false;
         if (value->payload.element_count != 0u && !value->payload.data) return false;
         *output = static_cast<const std::uint8_t*>(value->payload.data);
         *count = value->payload.element_count;
@@ -1008,7 +1047,736 @@ private:
     const PavoGles2FrameV1* frame_ = nullptr;
 };
 
-#if UINTPTR_MAX == UINT32_MAX
+// One converted entity quad, not a frame-sized duplicate. The Frame v1 source
+// remains borrowed from Rust; the native consumer reuses this six-vertex
+// scratch for each ordered material batch and submits it before decoding the
+// next batch. Layout is intentionally identical to Gles2TerrainVertex.
+struct FrameEntityVertexV1Native {
+    float position[3];
+    float uv[2];
+    float atlas_origin[2];
+    float atlas_scale[2];
+    std::uint8_t color[4];
+    std::uint8_t emission;
+    std::uint8_t material_flags;
+    std::uint8_t light[2];
+    float opaque_layer;
+    float entity_tier;
+    float glint_uv[2];
+};
+static_assert(offsetof(FrameEntityVertexV1Native, uv) == 12);
+static_assert(offsetof(FrameEntityVertexV1Native, atlas_origin) == 20);
+static_assert(offsetof(FrameEntityVertexV1Native, atlas_scale) == 28);
+static_assert(offsetof(FrameEntityVertexV1Native, color) == 36);
+static_assert(offsetof(FrameEntityVertexV1Native, emission) == 40);
+static_assert(offsetof(FrameEntityVertexV1Native, light) == 42);
+static_assert(offsetof(FrameEntityVertexV1Native, opaque_layer) == 44);
+static_assert(offsetof(FrameEntityVertexV1Native, entity_tier) == 48);
+static_assert(offsetof(FrameEntityVertexV1Native, glint_uv) == 52);
+static_assert(sizeof(FrameEntityVertexV1Native) == 60);
+
+enum class FrameEntityDecodeError : std::uint32_t {
+    Ok = 0, InvalidArguments, InvalidPayload, NonFinite, ReservedLayerBits,
+    MixedQuadMetadata, UnsupportedMaterialBatch, InvalidBeaconMetadata,
+    InvalidDynamicLights, InvalidEndPortalMetadata, InvalidCrumblingMetadata,
+    InvalidEnergySwirlMetadata, InvalidCelestialMetadata, InvalidHandMetadata,
+    InvalidAtlasMetadata
+};
+
+// Per-frame, fixed-size dynamic-light decode. Prepare this once after binding
+// FrameViewV1, then reuse it for every entity quad/material batch; its light
+// cache is 256 bytes and avoids reparsing field 44 for every vertex or pass. A bound
+// context is call-scoped and must never outlive its borrowed Frame descriptor.
+
+// Copy the validated Frame v1 screen field into native-owned scratch storage.
+// The FrameArena contains serialized bytes, never live C++ objects; memcpy is
+// required even when the native destination has the same wire layout.
+template <typename NativeScreenQuad>
+inline FrameValidation decode_frame_v1_screen_quads(
+    const FrameFieldBytesV1& field, NativeScreenQuad* output,
+    std::uint32_t output_capacity, std::uint32_t* output_count) noexcept {
+    constexpr std::uint32_t kScreenFieldId = 56u;
+    if (output_count) *output_count = 0u;
+    static_assert(std::is_trivially_copyable_v<NativeScreenQuad>,
+        "Native Frame v1 screen quad must be trivially copyable");
+    static_assert(std::is_standard_layout_v<NativeScreenQuad>,
+        "Native Frame v1 screen quad must be standard layout");
+    static_assert(sizeof(NativeScreenQuad) == sizeof(ScreenQuadV1),
+        "Native Frame v1 screen quad must match the 200-byte wire record");
+    if (!output_count) return {FrameError::InvalidCount, kScreenFieldId};
+    if (field.field_id != kScreenFieldId)
+        return {FrameError::FieldOrder, kScreenFieldId};
+    if (field.value_type != kExpectedValueTypes[kScreenFieldId] ||
+        field.element_type != kExpectedValueTypes[kScreenFieldId])
+        return {FrameError::WrongValueType, kScreenFieldId};
+    if (field.element_stride != sizeof(ScreenQuadV1))
+        return {FrameError::InvalidStride, kScreenFieldId};
+    if (field.element_count > kMaxFrameV1ScreenQuads)
+        return {FrameError::InvalidCount, kScreenFieldId};
+    const std::uint64_t expected_bytes =
+        static_cast<std::uint64_t>(field.element_count) * sizeof(ScreenQuadV1);
+    if (expected_bytes > kMaxFieldBytes || field.payload_bytes > kMaxFieldBytes)
+        return {FrameError::FieldTooLarge, kScreenFieldId};
+    if (field.payload_bytes != expected_bytes)
+        return {FrameError::InvalidStride, kScreenFieldId};
+    if (field.element_count == 0u) {
+        if (field.data != nullptr) return {FrameError::NullPayload, kScreenFieldId};
+        return {FrameError::Ok, 0u};
+    }
+    if (!field.data) return {FrameError::NullPayload, kScreenFieldId};
+    if (!output || output_capacity < field.element_count)
+        return {FrameError::InvalidCount, kScreenFieldId};
+    if (screen_has_nonfinite(field.data, field.payload_bytes))
+        return {FrameError::NonFinite, kScreenFieldId};
+    if (!validate_screen_quads(field.data, field.payload_bytes))
+        return {FrameError::InvalidCount, kScreenFieldId};
+    for (std::uint32_t index = 0u; index < field.element_count; ++index) {
+        ScreenQuadV1 quad{};
+        const auto offset = static_cast<std::size_t>(index) * sizeof(ScreenQuadV1);
+        std::memcpy(&quad, field.data + offset, sizeof(quad));
+        const auto& rect = quad.vertices[0].rect;
+        if (rect[0] < 0.0f || rect[1] < 0.0f || rect[2] > 1.00001f ||
+            rect[3] > 1.00001f || rect[0] >= rect[2] || rect[1] >= rect[3])
+            return {FrameError::InvalidCount, kScreenFieldId};
+        for (std::uint32_t vertex = 1u; vertex < 4u; ++vertex) {
+            for (std::uint32_t component = 0u; component < 4u; ++component) {
+                if (quad.vertices[vertex].rect[component] != rect[component])
+                    return {FrameError::InvalidCount, kScreenFieldId};
+            }
+        }
+    }
+    std::memcpy(output, field.data, static_cast<std::size_t>(expected_bytes));
+    *output_count = field.element_count;
+    return {FrameError::Ok, 0u};
+}
+
+struct FrameEntityDecodeContextV1 {
+    std::array<std::array<float, 4>, 16> dynamic_lights{};
+    std::size_t dynamic_light_count = 0u;
+    std::uint64_t frame_id = 0u;
+    std::uint32_t window_generation = 0u;
+    const PavoGles2FrameV1* descriptor = nullptr;
+    std::uint64_t validated_entity_field_mask = 0u;
+    std::uint32_t failed_field_id = 0u;
+    std::uint32_t atlas_width = 0u;
+    std::uint32_t atlas_height = 0u;
+    bool has_end_portal = false;
+    bool has_crumbling = false;
+    bool has_energy_swirl = false;
+    bool dispatch_validated = false;
+    bool bound_to_frame = false;
+};
+
+inline float frame_entity_read_f32_le(const std::uint8_t* bytes, std::size_t offset) noexcept {
+    const std::uint32_t bits = read_u32_le(bytes, static_cast<std::uint32_t>(offset));
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+inline float frame_entity_snorm8(std::int8_t value) noexcept {
+    return static_cast<float>(value < -127 ? -127 : value) / 127.0f;
+}
+
+inline bool frame_entity_hand_overlay_supported(std::uint32_t layer) noexcept {
+    const std::uint32_t overlay = layer & 0xffffu;
+    const bool allowed = overlay == 0u || overlay == 1u || overlay == 7u || overlay == 8u ||
+        (overlay >= 16u && overlay <= 31u) || overlay == 32u || overlay == 33u || overlay == 36u;
+    return allowed && (layer & 0x01ff0000u) == 0u && (layer & 0xfe000000u) == 0u;
+}
+
+inline bool frame_entity_overlay_supported(std::uint32_t layer) noexcept {
+    const std::uint32_t overlay = layer & 0xffffu;
+    return overlay == 0u || overlay == 1u || overlay == 5u || overlay == 6u ||
+        overlay == 7u || overlay == 8u || overlay == 9u || overlay == 10u ||
+        overlay == 11u || overlay == 12u || overlay == 13u || overlay == 14u ||
+        overlay == 15u || (overlay >= 16u && overlay <= 31u) || overlay == 32u ||
+        overlay == 33u || overlay == 34u || overlay == 35u || overlay == 36u;
+}
+
+inline bool frame_entity_energy_axis_fits(std::uint16_t origin, std::uint16_t size,
+                                           std::uint32_t dimension) noexcept {
+    if (dimension == 0u) return false;
+    // Match gles2_energy_swirl_contract::valid_sprite_rect exactly: unpack in
+    // float, multiply by the float atlas extent, then round with lround.
+    constexpr float scale = 1.0f / 65535.0f;
+    const float origin_px = static_cast<float>(origin) * scale * static_cast<float>(dimension);
+    const float size_px = static_cast<float>(size) * scale * static_cast<float>(dimension);
+    if (!std::isfinite(origin_px) || !std::isfinite(size_px)) return false;
+    const long rounded_origin = std::lround(origin_px);
+    const long rounded_size = std::lround(size_px);
+    return rounded_origin >= 0 && rounded_size >= 1 &&
+        rounded_origin + rounded_size <= static_cast<long>(dimension);
+}
+
+inline bool frame_entity_all_zero_uv(const std::uint8_t* record) noexcept {
+    return frame_entity_read_f32_le(record, 12u) == 0.0f &&
+        frame_entity_read_f32_le(record, 16u) == 0.0f &&
+        frame_entity_read_f32_le(record, 36u) == 0.0f &&
+        frame_entity_read_f32_le(record, 40u) == 0.0f;
+}
+
+inline bool frame_entity_normalized_rect(const std::uint8_t* bytes,
+                                         std::size_t offset) noexcept {
+    const float u = frame_entity_read_f32_le(bytes, offset + 0u);
+    const float v = frame_entity_read_f32_le(bytes, offset + 4u);
+    const float width = frame_entity_read_f32_le(bytes, offset + 8u);
+    const float height = frame_entity_read_f32_le(bytes, offset + 12u);
+    if (!std::isfinite(u) || !std::isfinite(v) ||
+        !std::isfinite(width) || !std::isfinite(height)) return false;
+    if (u == 0.0f && v == 0.0f && width == 0.0f && height == 0.0f) return true;
+    const float u_end = u + width;
+    const float v_end = v + height;
+    return std::isfinite(u_end) && std::isfinite(v_end) &&
+        u >= 0.0f && v >= 0.0f && width > 0.0f && height > 0.0f &&
+        u_end <= 1.00001f && v_end <= 1.00001f;
+}
+
+inline FrameEntityDecodeError validate_frame_entity_resources_v1(
+    const FrameViewV1& view, FrameEntityDecodeContextV1* context,
+    std::uint32_t atlas_width, std::uint32_t atlas_height,
+    bool shared_atlas_ready, bool energy_swirl_supported) noexcept {
+    if (!context || !context->bound_to_frame || context->descriptor != view.descriptor() ||
+        context->frame_id != view.frame_id() ||
+        context->window_generation != view.window_generation())
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    const std::uint8_t* end_portal = nullptr;
+    const std::uint8_t* crumbling = nullptr;
+    std::uint32_t end_count = 0u, end_stride = 0u;
+    std::uint32_t crumble_count = 0u, crumble_stride = 0u;
+    if (!view.read_array_bytes(FrameFieldId::EndPortalSprites,
+                               kExpectedValueTypes[61u], &end_portal, &end_count, &end_stride) ||
+        end_count != 1u || end_stride != 32u || !end_portal) {
+        context->failed_field_id = 61u;
+        return FrameEntityDecodeError::InvalidAtlasMetadata;
+    }
+    if (!view.read_array_bytes(FrameFieldId::CrumblingSprite,
+                               kExpectedValueTypes[62u], &crumbling, &crumble_count, &crumble_stride) ||
+        crumble_count != 1u || crumble_stride != 16u || !crumbling) {
+        context->failed_field_id = 62u;
+        return FrameEntityDecodeError::InvalidAtlasMetadata;
+    }
+
+    for (std::size_t offset = 0u; offset < 32u; offset += 16u) {
+        if (!frame_entity_normalized_rect(end_portal, offset)) {
+            context->failed_field_id = 61u;
+            return FrameEntityDecodeError::InvalidAtlasMetadata;
+        }
+    }
+    if (!frame_entity_normalized_rect(crumbling, 0u)) {
+        context->failed_field_id = 62u;
+        return FrameEntityDecodeError::InvalidAtlasMetadata;
+    }
+
+    if (context->has_end_portal) {
+        if (!shared_atlas_ready || atlas_width == 0u || atlas_height == 0u) {
+            context->failed_field_id = 61u;
+            return FrameEntityDecodeError::InvalidAtlasMetadata;
+        }
+        for (std::size_t offset = 0u; offset < 32u; offset += 16u) {
+            const float width = frame_entity_read_f32_le(end_portal, offset + 8u);
+            const float height = frame_entity_read_f32_le(end_portal, offset + 12u);
+            if (!frame_entity_normalized_rect(end_portal, offset) ||
+                width <= 0.0f || height <= 0.0f ||
+                width * static_cast<float>(atlas_width) < 1.0f ||
+                height * static_cast<float>(atlas_height) < 1.0f) {
+                context->failed_field_id = 61u;
+                return FrameEntityDecodeError::InvalidAtlasMetadata;
+            }
+        }
+    }
+    if (context->has_crumbling) {
+        const float width = frame_entity_read_f32_le(crumbling, 8u);
+        const float height = frame_entity_read_f32_le(crumbling, 12u);
+        if (!frame_entity_normalized_rect(crumbling, 0u) || width <= 0.0f || height <= 0.0f) {
+            context->failed_field_id = 62u;
+            return FrameEntityDecodeError::InvalidAtlasMetadata;
+        }
+    }
+    if (context->has_energy_swirl && !energy_swirl_supported) {
+        context->failed_field_id = 39u;
+        return FrameEntityDecodeError::UnsupportedMaterialBatch;
+    }
+    context->atlas_width = atlas_width;
+    context->atlas_height = atlas_height;
+    return FrameEntityDecodeError::Ok;
+}
+
+inline FrameEntityDecodeError validate_frame_entity_batch_v1(
+    const FrameViewV1& view, FrameEntityDecodeContextV1* context,
+    std::uint32_t entity_field_id, std::uint32_t atlas_width,
+    std::uint32_t atlas_height) noexcept {
+    if (!context || !context->bound_to_frame || context->descriptor != view.descriptor() ||
+        context->frame_id != view.frame_id() ||
+        context->window_generation != view.window_generation())
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    const bool supported_field = entity_field_id == 39u || entity_field_id == 49u ||
+        entity_field_id == 50u || entity_field_id == 52u || entity_field_id == 54u;
+    if (!supported_field) return FrameEntityDecodeError::InvalidArguments;
+
+    const auto field_id = static_cast<FrameFieldId>(entity_field_id);
+    const std::uint8_t* payload = nullptr;
+    std::uint32_t vertex_count = 0u, stride = 0u;
+    if (!view.read_array_bytes(field_id, kExpectedValueTypes[entity_field_id],
+                               &payload, &vertex_count, &stride) || stride != 44u ||
+        (vertex_count & 3u) != 0u ||
+        (vertex_count != 0u && !payload))
+        return FrameEntityDecodeError::InvalidPayload;
+    const std::uint64_t payload_bytes = static_cast<std::uint64_t>(vertex_count) * stride;
+    if (payload_bytes > kMaxFieldBytes || payload_bytes > std::numeric_limits<std::size_t>::max())
+        return FrameEntityDecodeError::InvalidPayload;
+
+    const std::size_t quad_count = vertex_count / 4u;
+    bool has_end_portal = false;
+    bool has_crumbling = false;
+    bool has_energy_swirl = false;
+    for (std::size_t quad_index = 0; quad_index < quad_count; ++quad_index) {
+        const std::uint8_t* first = payload + quad_index * 176u;
+        const std::uint32_t layer = read_u32_le(first, 20u);
+        const std::uint32_t overlay = layer & 0xffffu;
+        if (entity_field_id == 39u) {
+            has_end_portal = has_end_portal || overlay == 9u || overlay == 10u;
+            has_crumbling = has_crumbling || overlay == 11u || overlay == 12u;
+            has_energy_swirl = has_energy_swirl || overlay == 34u;
+        }
+        if ((layer & 0xfe000000u) != 0u)
+            return FrameEntityDecodeError::ReservedLayerBits;
+        if (entity_field_id == 39u && !frame_entity_overlay_supported(layer))
+            return FrameEntityDecodeError::UnsupportedMaterialBatch;
+        if (entity_field_id == 49u && overlay != 2u)
+            return FrameEntityDecodeError::UnsupportedMaterialBatch;
+        if (entity_field_id == 50u && (overlay != 2u || (layer & 0x01ff0000u) != 0u))
+            return FrameEntityDecodeError::UnsupportedMaterialBatch;
+        if (entity_field_id == 52u && (overlay != 2u || ((layer >> 16u) & 0xffu) > 4u ||
+                                       (layer & 0x01000000u) != 0u))
+            return FrameEntityDecodeError::InvalidCelestialMetadata;
+        if (entity_field_id == 54u && !frame_entity_hand_overlay_supported(layer))
+            return FrameEntityDecodeError::InvalidHandMetadata;
+
+        const std::uint32_t first_color = read_u32_le(first, 24u);
+        const std::uint32_t first_light = read_u32_le(first, 28u);
+        std::int8_t first_normal[4]{};
+        std::memcpy(first_normal, first + 32u, sizeof(first_normal));
+        const bool culls_back = frame_entity_snorm8(first_normal[3]) > 0.0f &&
+            frame_entity_snorm8(first_normal[3]) < 0.5f;
+        for (std::size_t vertex = 0; vertex < 4u; ++vertex) {
+            const std::uint8_t* record = first + vertex * 44u;
+            const float position_x = frame_entity_read_f32_le(record, 0u);
+            const float position_y = frame_entity_read_f32_le(record, 4u);
+            const float position_z = frame_entity_read_f32_le(record, 8u);
+            const std::uint32_t vertex_layer = read_u32_le(record, 20u);
+            const std::uint32_t color = read_u32_le(record, 24u);
+            const std::uint32_t light = read_u32_le(record, 28u);
+            std::int8_t normal[4]{};
+            std::memcpy(normal, record + 32u, sizeof(normal));
+            const bool vertex_culls_back = frame_entity_snorm8(normal[3]) > 0.0f &&
+                frame_entity_snorm8(normal[3]) < 0.5f;
+            if (vertex_layer != layer || vertex_culls_back != culls_back)
+                return FrameEntityDecodeError::MixedQuadMetadata;
+
+            const float u = frame_entity_read_f32_le(record, 12u);
+            const float v = frame_entity_read_f32_le(record, 16u);
+            const float gu = frame_entity_read_f32_le(record, 36u);
+            const float gv = frame_entity_read_f32_le(record, 40u);
+            if (!std::isfinite(position_x) || !std::isfinite(position_y) ||
+                !std::isfinite(position_z) || !std::isfinite(u) || !std::isfinite(v) ||
+                !std::isfinite(gu) || !std::isfinite(gv))
+                return FrameEntityDecodeError::NonFinite;
+
+            if (entity_field_id == 52u) {
+                if (light != 0u || normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0 ||
+                    u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f)
+                    return FrameEntityDecodeError::InvalidCelestialMetadata;
+            }
+
+            if (entity_field_id == 39u && overlay == 6u) {
+                const std::uint32_t origin = first_light & 0xffffu;
+                const std::uint32_t range = first_light >> 16u;
+                if (range == 0u || static_cast<std::uint64_t>(origin) + range > 65536u ||
+                    light != first_light || color != first_color ||
+                    normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0)
+                    return FrameEntityDecodeError::InvalidBeaconMetadata;
+            }
+            if (entity_field_id == 39u && (overlay == 9u || overlay == 10u)) {
+                if ((layer & 0x01ff0000u) != 0u || color != 0u || light != 0u ||
+                    normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0 ||
+                    !frame_entity_all_zero_uv(record))
+                    return FrameEntityDecodeError::InvalidEndPortalMetadata;
+            }
+            if (entity_field_id == 39u && (overlay == 11u || overlay == 12u)) {
+                if ((layer & 0x01ff0000u) != 0u || color != 0xffffffffu || light != first_light ||
+                    std::abs(u) > 2.0f || std::abs(v) > 2.0f)
+                    return FrameEntityDecodeError::InvalidCrumblingMetadata;
+            }
+            if (entity_field_id == 39u && overlay == 34u) {
+                const std::uint16_t origin_u = static_cast<std::uint16_t>(first_light & 0xffffu);
+                const std::uint16_t origin_v = static_cast<std::uint16_t>(first_light >> 16u);
+                const std::uint16_t size_u = static_cast<std::uint16_t>(first_color & 0xffffu);
+                const std::uint16_t size_v = static_cast<std::uint16_t>(first_color >> 16u);
+                if ((layer & 0x01ff0000u) != 0u || color != first_color || light != first_light ||
+                    normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0 ||
+                    std::abs(u) > 2.0f || std::abs(v) > 2.0f || gu != 0.0f || gv != 0.0f ||
+                    !frame_entity_energy_axis_fits(origin_u, size_u, atlas_width) ||
+                    !frame_entity_energy_axis_fits(origin_v, size_v, atlas_height))
+                    return FrameEntityDecodeError::InvalidEnergySwirlMetadata;
+            }
+        }
+    }
+    if (entity_field_id == 39u) {
+        context->has_end_portal = has_end_portal;
+        context->has_crumbling = has_crumbling;
+        context->has_energy_swirl = has_energy_swirl;
+    }
+    context->atlas_width = atlas_width;
+    context->atlas_height = atlas_height;
+    context->validated_entity_field_mask |= (std::uint64_t{1} << entity_field_id);
+    return FrameEntityDecodeError::Ok;
+}
+
+inline FrameEntityDecodeError validate_frame_glowing_field_v1(
+    const FrameViewV1& view, FrameEntityDecodeContextV1* context) noexcept {
+    if (!context || !context->bound_to_frame || context->descriptor != view.descriptor() ||
+        context->frame_id != view.frame_id() || context->window_generation != view.window_generation())
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    const auto field_id = static_cast<FrameFieldId>(40u);
+    const std::uint8_t* payload = nullptr;
+    std::uint32_t vertex_count = 0u, stride = 0u;
+    if (!view.read_array_bytes(field_id, kExpectedValueTypes[40u], &payload, &vertex_count, &stride) ||
+        stride != 44u || (vertex_count & 3u) != 0u || vertex_count > 65536u ||
+        (vertex_count != 0u && !payload))
+        return FrameEntityDecodeError::InvalidPayload;
+    for (std::size_t quad = 0; quad < vertex_count / 4u; ++quad) {
+        const std::uint8_t* first = payload + quad * 176u;
+        const std::uint32_t layer = read_u32_le(first, 20u);
+        if ((layer & 0xfe000000u) != 0u) return FrameEntityDecodeError::ReservedLayerBits;
+        const std::int8_t first_cull = static_cast<std::int8_t>(first[35]);
+        const bool culls_back = frame_entity_snorm8(first_cull) > 0.0f && frame_entity_snorm8(first_cull) < 0.5f;
+        for (std::size_t vertex = 1; vertex < 4u; ++vertex) {
+            const std::uint8_t* record = first + vertex * 44u;
+            std::int8_t normal_w = static_cast<std::int8_t>(record[35]);
+            const bool vertex_culls_back = frame_entity_snorm8(normal_w) > 0.0f &&
+                frame_entity_snorm8(normal_w) < 0.5f;
+            if (read_u32_le(record, 20u) != layer || vertex_culls_back != culls_back)
+                return FrameEntityDecodeError::MixedQuadMetadata;
+        }
+    }
+    context->validated_entity_field_mask |= (std::uint64_t{1} << 40u);
+    return FrameEntityDecodeError::Ok;
+}
+
+inline FrameEntityDecodeError validate_frame_entity_spans_empty_v1(const FrameViewV1& view) noexcept {
+    const auto field_id = static_cast<FrameFieldId>(41u);
+    const std::uint8_t* payload = nullptr;
+    std::uint32_t count = 0u, stride = 0u;
+    if (!view.read_array_bytes(field_id, kExpectedValueTypes[41u], &payload, &count, &stride) ||
+        stride != 28u || (count != 0u && !payload))
+        return FrameEntityDecodeError::InvalidPayload;
+    return count == 0u ? FrameEntityDecodeError::Ok : FrameEntityDecodeError::UnsupportedMaterialBatch;
+}
+
+inline FrameEntityDecodeError validate_frame_entity_dispatch_v1(
+    const FrameViewV1& view, FrameEntityDecodeContextV1* context,
+    std::uint32_t atlas_width, std::uint32_t atlas_height,
+    bool shared_atlas_ready = false, bool energy_swirl_supported = false) noexcept {
+    if (!context) return FrameEntityDecodeError::InvalidArguments;
+    if (!context->bound_to_frame || context->descriptor != view.descriptor() ||
+        context->frame_id != view.frame_id() ||
+        context->window_generation != view.window_generation())
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    context->validated_entity_field_mask = 0u;
+    context->failed_field_id = 0u;
+    context->has_end_portal = false;
+    context->has_crumbling = false;
+    context->has_energy_swirl = false;
+    context->dispatch_validated = false;
+    const auto spans = validate_frame_entity_spans_empty_v1(view);
+    if (spans != FrameEntityDecodeError::Ok) {
+        context->failed_field_id = 41u;
+        return spans;
+    }
+    constexpr std::uint32_t kVanillaEntityFields[] = {39u, 49u, 50u, 52u, 54u};
+    for (const std::uint32_t field_id : kVanillaEntityFields) {
+        context->failed_field_id = field_id;
+        const auto result = validate_frame_entity_batch_v1(
+            view, context, field_id, atlas_width, atlas_height);
+        if (result != FrameEntityDecodeError::Ok) {
+            context->validated_entity_field_mask = 0u;
+            return result;
+        }
+    }
+    context->failed_field_id = 0u;
+    const auto resources = validate_frame_entity_resources_v1(
+        view, context, atlas_width, atlas_height, shared_atlas_ready, energy_swirl_supported);
+    if (resources != FrameEntityDecodeError::Ok) {
+        context->validated_entity_field_mask = 0u;
+        return resources;
+    }
+    context->failed_field_id = 40u;
+    const auto glowing = validate_frame_glowing_field_v1(view, context);
+    if (glowing != FrameEntityDecodeError::Ok) {
+        context->validated_entity_field_mask = 0u;
+        return glowing;
+    }
+    // Shadow-only field 51 is validated by FrameView but remains inert,
+    // matching the vanilla renderer's current pass behavior.
+    context->failed_field_id = 0u;
+    context->dispatch_validated = true;
+    return FrameEntityDecodeError::Ok;
+}
+
+inline FrameEntityDecodeError prepare_frame_entity_decode_context_v1(
+    const std::uint8_t* dynamic_light_bytes, std::size_t dynamic_light_payload_bytes,
+    std::size_t dynamic_light_count, FrameEntityDecodeContextV1* output) noexcept {
+    if (output) *output = {};
+    if (!output || (dynamic_light_count && !dynamic_light_bytes) ||
+        dynamic_light_count > 16u || dynamic_light_payload_bytes != dynamic_light_count * 16u)
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    for (std::size_t light = 0; light < dynamic_light_count; ++light) {
+        const std::size_t offset = light * 16u;
+        const std::array<float, 4> record{{
+            frame_entity_read_f32_le(dynamic_light_bytes, offset + 0u),
+            frame_entity_read_f32_le(dynamic_light_bytes, offset + 4u),
+            frame_entity_read_f32_le(dynamic_light_bytes, offset + 8u),
+            frame_entity_read_f32_le(dynamic_light_bytes, offset + 12u),
+        }};
+        if (!std::isfinite(record[0]) || !std::isfinite(record[1]) ||
+            !std::isfinite(record[2]) || !std::isfinite(record[3]) ||
+            record[3] < 1.0f || record[3] > 15.0f || std::floor(record[3]) != record[3])
+            return FrameEntityDecodeError::InvalidDynamicLights;
+        output->dynamic_lights[light] = record;
+    }
+    output->dynamic_light_count = dynamic_light_count;
+    return FrameEntityDecodeError::Ok;
+}
+
+inline FrameEntityDecodeError prepare_frame_entity_decode_context_v1(
+    const FrameViewV1& view, FrameEntityDecodeContextV1* output) noexcept {
+    if (output) *output = {};
+    if (!output) return FrameEntityDecodeError::InvalidArguments;
+    const auto light_id = static_cast<FrameFieldId>(44u);
+    const std::uint8_t* light_bytes = nullptr;
+    std::uint32_t light_count = 0u, light_stride = 0u;
+    if (!view.read_array_bytes(light_id, kExpectedValueTypes[44u],
+                               &light_bytes, &light_count, &light_stride) ||
+        light_stride != 16u || light_count > 16u)
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    const std::uint64_t light_bytes_count = static_cast<std::uint64_t>(light_count) * light_stride;
+    if (light_bytes_count > kMaxFieldBytes ||
+        light_bytes_count > std::numeric_limits<std::size_t>::max())
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    const auto result = prepare_frame_entity_decode_context_v1(
+        light_bytes, static_cast<std::size_t>(light_bytes_count), light_count, output);
+    if (result == FrameEntityDecodeError::Ok) {
+        output->frame_id = view.frame_id();
+        output->window_generation = view.window_generation();
+        output->descriptor = view.descriptor();
+        output->bound_to_frame = true;
+    }
+    return result;
+}
+
+// Decode exactly one quad from a borrowed 44-byte-per-vertex Frame field.
+// `output` receives Horizon's [0,1,2,2,3,0] triangle order. The caller can
+// immediately draw this one batch using the existing retained native VBO;
+// no Vec containing all Frame.entities is allocated or copied.
+inline FrameEntityDecodeError decode_frame_entity_quad_v1(
+    const std::uint8_t* payload, std::size_t payload_bytes,
+    std::size_t quad_index, const FrameEntityDecodeContextV1& context,
+    const std::uint16_t* overlay_filter,
+    std::size_t overlay_filter_count,
+    std::array<FrameEntityVertexV1Native, 6>* output,
+    bool* included) noexcept {
+    if (output) *output = {};
+    if (included) *included = false;
+    if (!output || !included || (payload_bytes && !payload) ||
+        (overlay_filter_count && !overlay_filter) || context.dynamic_light_count > 16u ||
+        payload_bytes % 176u != 0u || quad_index >= payload_bytes / 176u)
+        return FrameEntityDecodeError::InvalidArguments;
+
+    for (std::size_t light = 0; light < context.dynamic_light_count; ++light) {
+        const auto& record = context.dynamic_lights[light];
+        if (!std::isfinite(record[0]) || !std::isfinite(record[1]) ||
+            !std::isfinite(record[2]) || !std::isfinite(record[3]) ||
+            record[3] < 1.0f || record[3] > 15.0f || std::floor(record[3]) != record[3])
+            return FrameEntityDecodeError::InvalidDynamicLights;
+    }
+
+    constexpr std::size_t kSourceStride = 44u;
+    constexpr std::size_t kTriangleOrder[6] = {0u, 1u, 2u, 2u, 3u, 0u};
+    const std::size_t base = quad_index * 4u * kSourceStride;
+    std::array<FrameEntityVertexV1Native, 4> quad{};
+    std::uint32_t quad_layer = 0u;
+    std::uint32_t quad_light = 0u;
+    std::uint32_t quad_color = 0u;
+    bool quad_culls_back = false;
+
+    for (std::size_t vertex_index = 0; vertex_index < 4u; ++vertex_index) {
+        const std::uint8_t* record = payload + base + vertex_index * kSourceStride;
+        float position[3] = {
+            frame_entity_read_f32_le(record, 0u),
+            frame_entity_read_f32_le(record, 4u),
+            frame_entity_read_f32_le(record, 8u)};
+        float uv[2] = {
+            frame_entity_read_f32_le(record, 12u),
+            frame_entity_read_f32_le(record, 16u)};
+        float glint_uv[2] = {
+            frame_entity_read_f32_le(record, 36u),
+            frame_entity_read_f32_le(record, 40u)};
+        if (!std::isfinite(position[0]) || !std::isfinite(position[1]) ||
+            !std::isfinite(position[2]) || !std::isfinite(uv[0]) ||
+            !std::isfinite(uv[1]) || !std::isfinite(glint_uv[0]) ||
+            !std::isfinite(glint_uv[1]))
+            return FrameEntityDecodeError::NonFinite;
+
+        const std::uint32_t layer = read_u32_le(record, 20u);
+        const std::uint32_t color = read_u32_le(record, 24u);
+        const std::uint32_t packed_light = read_u32_le(record, 28u);
+        std::int8_t normal[4]{};
+        std::memcpy(normal, record + 32u, sizeof(normal));
+        if ((layer & 0xfe000000u) != 0u)
+            return FrameEntityDecodeError::ReservedLayerBits;
+        const float cull_value = frame_entity_snorm8(normal[3]);
+        const bool culls_back = cull_value > 0.0f && cull_value < 0.5f;
+        if (vertex_index == 0u) {
+            quad_layer = layer;
+            quad_light = packed_light;
+            quad_color = color;
+            quad_culls_back = culls_back;
+        } else if (layer != quad_layer || culls_back != quad_culls_back) {
+            return FrameEntityDecodeError::MixedQuadMetadata;
+        }
+
+        const std::uint32_t overlay = layer & 0xffffu;
+        const bool beacon = overlay == 6u;
+        // End Portal uses the vanilla default material batch, but its shader
+        // contract requires both packed and dynamic block light to stay zero.
+        const bool end_portal = overlay == 9u || overlay == 10u;
+        const bool crumbling = overlay == 11u || overlay == 12u;
+        const bool energy_swirl = overlay == 34u;
+        const bool packed_uv_metadata = beacon || end_portal || crumbling || energy_swirl;
+        // Dynamic block light is a per-quad decision. End Portal quads share
+        // the default batch with ordinary entities, but must keep zero light.
+        const bool suppress_dynamic_block_light = packed_uv_metadata;
+        if (beacon && (normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0 ||
+                       color != quad_color || packed_light != quad_light))
+            return FrameEntityDecodeError::InvalidBeaconMetadata;
+        if (crumbling && color != 0xffffffffu)
+            return FrameEntityDecodeError::UnsupportedMaterialBatch;
+        if (energy_swirl && (normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || normal[3] != 0 ||
+                             color != quad_color || packed_light != quad_light))
+            return FrameEntityDecodeError::MixedQuadMetadata;
+        if (vertex_index == 0u && overlay_filter_count == 0u &&
+            (crumbling || energy_swirl))
+            return FrameEntityDecodeError::UnsupportedMaterialBatch;
+
+        const std::uint32_t beacon_origin = packed_light & 0xffffu;
+        const std::uint32_t beacon_range = packed_light >> 16u;
+        if (beacon && (beacon_range == 0u ||
+                       static_cast<std::uint64_t>(beacon_origin) + beacon_range > 65536u))
+            return FrameEntityDecodeError::InvalidBeaconMetadata;
+
+        float dynamic_block_light = 0.0f;
+        if (!suppress_dynamic_block_light) {
+            for (std::size_t light = 0; light < context.dynamic_light_count; ++light) {
+                const auto& light_record = context.dynamic_lights[light];
+                const float dx = position[0] - light_record[0];
+                const float dy = position[1] - light_record[1];
+                const float dz = position[2] - light_record[2];
+                const float level = light_record[3] - std::sqrt(dx * dx + dy * dy + dz * dz);
+                dynamic_block_light = std::max(dynamic_block_light, level);
+            }
+        }
+        const float block_light = packed_uv_metadata ? 0.0f :
+            std::max(static_cast<float>((packed_light >> 8u) & 0xffu),
+                     std::clamp(dynamic_block_light, 0.0f, 15.0f) * 16.0f);
+        const auto rounded_block = static_cast<std::uint8_t>(std::floor(block_light + 0.5f));
+        FrameEntityVertexV1Native native{};
+        std::copy(position, position + 3, native.position);
+        std::copy(uv, uv + 2, native.uv);
+        native.atlas_origin[0] = packed_uv_metadata ? 0.0f : frame_entity_snorm8(normal[0]);
+        native.atlas_origin[1] = packed_uv_metadata ? 0.0f : frame_entity_snorm8(normal[1]);
+        native.atlas_scale[0] = packed_uv_metadata ? 0.0f : frame_entity_snorm8(normal[2]);
+        native.atlas_scale[1] = packed_uv_metadata ? 0.0f : frame_entity_snorm8(normal[3]);
+        native.color[0] = static_cast<std::uint8_t>(color & 0xffu);
+        native.color[1] = static_cast<std::uint8_t>((color >> 8u) & 0xffu);
+        native.color[2] = static_cast<std::uint8_t>((color >> 16u) & 0xffu);
+        native.color[3] = static_cast<std::uint8_t>((color >> 24u) & 0xffu);
+        native.emission = 0u;
+        native.material_flags = static_cast<std::uint8_t>(layer & 0xffu);
+        native.light[0] = packed_uv_metadata ? 0u : static_cast<std::uint8_t>(packed_light & 0xffu);
+        native.light[1] = packed_uv_metadata ? 0u : rounded_block;
+        native.opaque_layer = static_cast<float>(overlay);
+        native.entity_tier = static_cast<float>((layer >> 16u) & 0xffu);
+        if (packed_uv_metadata) {
+            native.glint_uv[0] = static_cast<float>(packed_light & 0xffffu) / 65535.0f;
+            native.glint_uv[1] = static_cast<float>(packed_light >> 16u) / 65535.0f;
+        } else {
+            std::copy(glint_uv, glint_uv + 2, native.glint_uv);
+        }
+        quad[vertex_index] = native;
+    }
+
+    bool selected = overlay_filter_count == 0u;
+    const auto overlay = static_cast<std::uint16_t>(quad_layer & 0xffffu);
+    for (std::size_t index = 0; index < overlay_filter_count; ++index)
+        selected = selected || overlay_filter[index] == overlay;
+    if (!selected) return FrameEntityDecodeError::Ok;
+    for (std::size_t index = 0; index < 6u; ++index)
+        (*output)[index] = quad[kTriangleOrder[index]];
+    *included = true;
+    return FrameEntityDecodeError::Ok;
+}
+
+// FrameView overload: obtain an entity payload directly from the validated
+// descriptor while reusing a dynamic-light context prepared once for this
+// exact frame ID/generation. These are byte views, never typed aliases of
+// Rust-owned storage; all scalar reads above use memcpy-based little-endian
+// loads. Only the five vanilla entity material families use this 44-byte
+// vertex contract. Outline/shadow-only records have their own consumers.
+inline FrameEntityDecodeError decode_frame_entity_quad_v1(
+    const FrameViewV1& view, const FrameEntityDecodeContextV1& context,
+    std::uint32_t entity_field_id,
+    std::size_t quad_index, const std::uint16_t* overlay_filter,
+    std::size_t overlay_filter_count,
+    std::array<FrameEntityVertexV1Native, 6>* output,
+    bool* included) noexcept {
+    if (output) *output = {};
+    if (included) *included = false;
+    if (!output || !included) return FrameEntityDecodeError::InvalidArguments;
+    if (!context.bound_to_frame || context.descriptor != view.descriptor() ||
+        context.frame_id != view.frame_id() ||
+        context.window_generation != view.window_generation())
+        return FrameEntityDecodeError::InvalidDynamicLights;
+    const bool supported_field = entity_field_id == 39u || entity_field_id == 49u ||
+        entity_field_id == 50u || entity_field_id == 52u || entity_field_id == 54u;
+    if (!supported_field) return FrameEntityDecodeError::InvalidArguments;
+    if (!context.dispatch_validated)
+        return FrameEntityDecodeError::InvalidPayload;
+    if ((context.validated_entity_field_mask & (std::uint64_t{1} << entity_field_id)) == 0u)
+        return FrameEntityDecodeError::InvalidPayload;
+
+    const auto entity_id = static_cast<FrameFieldId>(entity_field_id);
+    const std::uint8_t* entity_bytes = nullptr;
+    std::uint32_t entity_count = 0u, entity_stride = 0u;
+    if (!view.read_array_bytes(entity_id, kExpectedValueTypes[entity_field_id],
+                               &entity_bytes, &entity_count, &entity_stride) ||
+        entity_stride != 44u || (entity_count & 3u) != 0u)
+        return FrameEntityDecodeError::InvalidPayload;
+    const std::uint64_t entity_bytes_count = static_cast<std::uint64_t>(entity_count) * entity_stride;
+    if (entity_bytes_count > kMaxFieldBytes ||
+        entity_bytes_count > std::numeric_limits<std::size_t>::max())
+        return FrameEntityDecodeError::InvalidPayload;
+    // The filter describes subsets of the combined default entity field 39.
+    // Fields 49/50/52/54 are already pass-separated by the Frame ABI and must
+    // not inherit field 39's overlay filter.
+    const std::uint16_t* effective_filter = entity_field_id == 39u ? overlay_filter : nullptr;
+    const std::size_t effective_filter_count = entity_field_id == 39u ? overlay_filter_count : 0u;
+    return decode_frame_entity_quad_v1(
+        entity_bytes, static_cast<std::size_t>(entity_bytes_count), quad_index, context,
+        effective_filter, effective_filter_count, output, included);
+}
+
+#if defined(__arm__) && UINTPTR_MAX == UINT32_MAX
 static_assert(sizeof(PavoSliceV1) == 20, "ARMv7 PavoSliceV1 size");
 static_assert(alignof(PavoSliceV1) == 4, "ARMv7 PavoSliceV1 alignment");
 static_assert(offsetof(PavoSliceV1, data) == 0, "ARMv7 slice data offset");
@@ -1032,6 +1800,33 @@ static_assert(offsetof(PavoGles2FrameV1, drawable_height) == 28, "ARMv7 height o
 static_assert(offsetof(PavoGles2FrameV1, field_count) == 32, "ARMv7 field count offset");
 static_assert(offsetof(PavoGles2FrameV1, frame_flags) == 36, "ARMv7 frame flags offset");
 static_assert(offsetof(PavoGles2FrameV1, fields) == 40, "ARMv7 fields offset");
+#elif defined(__i386__) && UINTPTR_MAX == UINT32_MAX
+// The Android x86 emulator uses the i386 ABI: pointers and uint64_t members
+// have 4-byte natural alignment even though the top-level descriptor is
+// explicitly alignas(8). Keep this layout checked independently from ARMv7.
+static_assert(sizeof(PavoSliceV1) == 20, "x86 PavoSliceV1 size");
+static_assert(alignof(PavoSliceV1) == 4, "x86 PavoSliceV1 alignment");
+static_assert(offsetof(PavoSliceV1, data) == 0, "x86 slice data offset");
+static_assert(offsetof(PavoSliceV1, element_count) == 4, "x86 slice count offset");
+static_assert(offsetof(PavoSliceV1, element_stride) == 8, "x86 slice stride offset");
+static_assert(offsetof(PavoSliceV1, element_type) == 12, "x86 slice type offset");
+static_assert(offsetof(PavoSliceV1, payload_bytes) == 16, "x86 slice byte length offset");
+static_assert(sizeof(PavoFrameFieldV1) == 28, "x86 PavoFrameFieldV1 size");
+static_assert(alignof(PavoFrameFieldV1) == 4, "x86 PavoFrameFieldV1 alignment");
+static_assert(offsetof(PavoFrameFieldV1, field_id) == 0, "x86 field ID offset");
+static_assert(offsetof(PavoFrameFieldV1, value_type) == 4, "x86 value type offset");
+static_assert(offsetof(PavoFrameFieldV1, payload) == 8, "x86 field payload offset");
+static_assert(sizeof(PavoGles2FrameV1) == 40, "x86 PavoGles2FrameV1 size");
+static_assert(alignof(PavoGles2FrameV1) == 8, "x86 PavoGles2FrameV1 alignment");
+static_assert(offsetof(PavoGles2FrameV1, struct_size) == 0, "x86 struct size offset");
+static_assert(offsetof(PavoGles2FrameV1, abi_version) == 4, "x86 ABI version offset");
+static_assert(offsetof(PavoGles2FrameV1, window_generation) == 8, "x86 generation offset");
+static_assert(offsetof(PavoGles2FrameV1, frame_id) == 12, "x86 frame_id offset");
+static_assert(offsetof(PavoGles2FrameV1, drawable_width) == 20, "x86 width offset");
+static_assert(offsetof(PavoGles2FrameV1, drawable_height) == 24, "x86 height offset");
+static_assert(offsetof(PavoGles2FrameV1, field_count) == 28, "x86 field count offset");
+static_assert(offsetof(PavoGles2FrameV1, frame_flags) == 32, "x86 frame flags offset");
+static_assert(offsetof(PavoGles2FrameV1, fields) == 36, "x86 fields offset");
 #endif
 
 } // namespace pavo::gles2::abi_v1

@@ -29,7 +29,29 @@ for name in ("gles2-sky-background.h", "gles2-sky-background.cpp"):
     src = Path(__file__).with_name(name)
     dst = native / name
     if dst.exists() and dst.read_bytes() != src.read_bytes():
-        raise SystemExit(f"Refusing to overwrite different generated {name}")
+        # Later title-panorama work extends this renderer. Preserve that
+        # implementation when it still contains the canonical sky pass;
+        # never replace a richer generated source with the older base file.
+        current = dst.read_text(encoding="utf-8")
+        required = (
+            ("class Gles2SkyBackground", "bool draw(", "void release()", "void abandon_context()")
+            if name.endswith(".h") else
+            ("bool Gles2SkyBackground::initialize()", "bool Gles2SkyBackground::draw(",
+             "void Gles2SkyBackground::release()", "void Gles2SkyBackground::abandon_context()")
+        )
+        if not all(marker in current for marker in required):
+            raise SystemExit(f"Existing {name} differs from the canonical sky renderer; refusing to overwrite")
+        canonical = src.read_text(encoding="utf-8")
+        panorama_markers = (
+            ("bool initialize_title_panorama();", "bool set_title_panorama(", "bool draw_title_panorama(")
+            if name.endswith(".h") else
+            ("bool Gles2SkyBackground::initialize_title_panorama()",
+             "bool Gles2SkyBackground::set_title_panorama(",
+             "bool Gles2SkyBackground::draw_title_panorama(")
+        )
+        if (all(marker in canonical for marker in panorama_markers)
+                and not all(marker in current for marker in panorama_markers)):
+            dst.write_bytes(src.read_bytes())
     if not dst.exists():
         shutil.copyfile(src, dst)
 

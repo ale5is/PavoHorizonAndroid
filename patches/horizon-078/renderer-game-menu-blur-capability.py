@@ -34,6 +34,28 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 game_source = game.read_text(encoding="utf-8")
 gles2_source = gles2.read_text(encoding="utf-8")
 
+# Android5 must not even request WGPU post-effect chains or menu-blur targets.
+# Keep the original implementation compiled unchanged for desktop and other
+# Android profiles; the low-memory Android build supplies inert CPU sentinels.
+post_effect_doc = "    /// `GameRenderer.update`'s `requestedPostEffects`: `end_of_frame` (a resource\n"
+post_effect_gate = (
+    "    #[cfg(all(target_os = \"android\", feature = \"android5-low-memory\"))]\n"
+    "    fn requested_post_effects(&self) -> Vec<String> { Vec::new() }\n\n"
+)
+if "fn requested_post_effects(&self) -> Vec<String> { Vec::new() }" not in game_source:
+    game_source = replace_once(game_source, post_effect_doc, post_effect_gate + post_effect_doc +
+                               "    #[cfg(not(all(target_os = \"android\", feature = \"android5-low-memory\")))]\n",
+                               "Android5 post-effect request gate")
+menu_blur_doc = "    /// `Screen.extractBlurredBackground` over the panorama or the world and\n"
+menu_blur_gate = (
+    "    #[cfg(all(target_os = \"android\", feature = \"android5-low-memory\"))]\n"
+    "    fn menu_blur(&self) -> Option<f32> { None }\n\n"
+)
+if "fn menu_blur(&self) -> Option<f32> { None }" not in game_source:
+    game_source = replace_once(game_source, menu_blur_doc, menu_blur_gate + menu_blur_doc +
+                               "    #[cfg(not(all(target_os = \"android\", feature = \"android5-low-memory\")))]\n",
+                               "Android5 menu-blur request gate")
+
 if game_source.count("fn supports_menu_blur(") not in (0, 2):
     raise SystemExit("Game menu-blur capability is partially installed or duplicated")
 if gles2_source.count("fn supports_menu_blur(") not in (0, 1):

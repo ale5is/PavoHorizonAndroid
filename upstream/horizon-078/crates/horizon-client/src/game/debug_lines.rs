@@ -156,10 +156,14 @@ impl Game<'_> {
                     self.debug_system_lines(d, framebuffer);
                     // Horizon's own: the shader pack's GPU time per pass (an
                     // empty group would move others).
-                    let pass_lines = self.renderer.as_ref().map_or_else(Vec::new, |r| {
-                        overlay::shader_pass_lines(&r.shader_pass_times())
-                    });
-                    if self.debug && !pass_lines.is_empty() {
+                    let pass_lines = if self.debug {
+                        self.renderer.as_ref()
+                            .and_then(|r| super::GameRendererBackend::shader_pass_times(r))
+                            .map_or_else(Vec::new, |times| overlay::shader_pass_lines(&times))
+                    } else {
+                        Vec::new()
+                    };
+                    if !pass_lines.is_empty() {
                         d.group("shader pack", pass_lines);
                     }
                 }
@@ -245,9 +249,10 @@ impl Game<'_> {
         let distance = self.settings.render_distance;
         let side = (distance * 2 + 1) as usize;
         let total = side * side * (self.world.layout().height() / 16) as usize;
+        let drawn_sections = horizon_render_api::RenderBackend::metrics(r).drawn_sections
+            .map_or_else(|| "?".to_owned(), |count| count.to_string());
         d.line(format!(
-            "C: {}/{total} (s) D: {distance}, pC: {:03}, aB: {:02}",
-            r.drawn_sections,
+            "C: {drawn_sections}/{total} (s) D: {distance}, pC: {:03}, aB: {:02}",
             self.streaming.pending(),
             0
         ));

@@ -425,7 +425,7 @@ impl Game<'_> {
     }
     /// A left press on a sort button sorts its slots (true).
     pub(super) fn sort_press(&mut self) -> bool {
-        let Some(r) = self.renderer.as_ref() else {
+        let Some(r) = self.game_backend() else {
             return false;
         };
         let batch = HudBatch::new(super::GameRendererBackend::screen_size(r));

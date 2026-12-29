@@ -159,7 +159,7 @@ impl Game<'_> {
     /// `ClampingLazyMaxIntRange(-1, window.calculateScale(0, unicode))` as a
     /// CycleButton: the next value, or the previous one with Shift.
     fn cycle_debug_gui_scale(&mut self, back: bool) {
-        let size = self.renderer.as_ref().map_or([1280, 720], |r| {
+        let size = self.game_backend().map_or([1280, 720], |r| {
             { let [width, height] = super::GameRendererBackend::screen_size(r); [width as i32, height as i32] }
         });
         let max = horizon_client::window::calculate_scale(size, 0, self.settings.force_unicode);
@@ -179,9 +179,7 @@ impl Game<'_> {
         };
         let (w, h) = (batch.width, batch.height);
         // extractBlurredBackground: the debug overlay goes under the screen.
-        let size = self
-            .renderer
-            .as_ref()
+        let size = self.game_backend()
             .map_or([w as u32, h as u32], |r| super::GameRendererBackend::screen_size(r));
         self.draw_debug_overlay_under(batch, size);
         let atlas = &self.gui.atlas;

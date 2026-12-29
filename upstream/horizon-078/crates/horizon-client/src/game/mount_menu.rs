@@ -375,7 +375,7 @@ impl Game<'_> {
         if !self.mount_active() || self.remote.is_some() {
             return false;
         }
-        let Some(r) = self.renderer.as_ref() else {
+        let Some(r) = self.game_backend() else {
             return true;
         };
         let batch = HudBatch::new(super::GameRendererBackend::screen_size(r));

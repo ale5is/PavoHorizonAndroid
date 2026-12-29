@@ -1307,23 +1307,21 @@ impl Game<'_> {
     }
     pub(super) fn android_performance_context(&self) -> serde_json::Value {
         let renderer = self.renderer.as_ref().map(|r| {
-            let [arena, vertices] = r.section_vertex_bytes();
-            let memory = r.device.generate_allocator_report();
-            serde_json::json!({"gpu":r.info.name,"backend":format!("{:?}",r.info.backend),
-                "surface":[r.config.width,r.config.height],"world_size":r.world_render_size(),
-                "present":format!("{:?}",r.config.present_mode),
-                "wait_ms":r.last_wait.as_secs_f32()*1000.0,
+            let diagnostics = super::GameRendererBackend::diagnostics(r);
+            serde_json::json!({"gpu":diagnostics.gpu.as_deref(),"backend":diagnostics.backend.as_deref(),
+                "surface":diagnostics.size,"world_size":diagnostics.world_render_size,
+                "present":diagnostics.present_mode.as_deref(),"wait_ms":diagnostics.wait_ms,
                 "gpu_profiling_requested":crate::device_runtime::preferences().gpu_profile,
-                "gpu_encoder_timestamps_supported":r.device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
-                "terrain_pass_draws": r.terrain_pass_draws,
-                "gpu_stage_distributions":r.gpu_stage_distributions().into_iter().map(|(stage,p50,p95,p99,n)|serde_json::json!({"stage":stage,"p50_ms":p50,"p95_ms":p95,"p99_ms":p99,"samples":n})).collect::<Vec<_>>(),
-                "gpu_stages":r.gpu_stage_times().into_iter().map(|(stage, median_ms, max_ms, samples)|
-                    serde_json::json!({"stage":stage,"median_ms":median_ms,"max_ms":max_ms,"samples":samples})).collect::<Vec<_>>(),
-                "draw_calls":r.section_draw_calls,"drawn_sections":r.drawn_sections,
-                "resident_sections":r.resident_sections(),"uploaded_bytes_total":r.uploaded_bytes,
-                "arena_bytes":arena,"section_vertex_bytes":vertices,
-                "gpu_allocated_bytes":memory.as_ref().map(|m|m.total_allocated_bytes),
-                "gpu_reserved_bytes":memory.as_ref().map(|m|m.total_reserved_bytes)})
+                "gpu_encoder_timestamps_supported":diagnostics.gpu_encoder_timestamps_supported,
+                "terrain_pass_draws":diagnostics.terrain_pass_draws,
+                "gpu_stage_distributions":diagnostics.gpu_stage_distributions.map(|stages| stages.into_iter().map(|(stage,p50,p95,p99,n)|serde_json::json!({"stage":stage,"p50_ms":p50,"p95_ms":p95,"p99_ms":p99,"samples":n})).collect::<Vec<_>>()),
+                "gpu_stages":diagnostics.gpu_stages.map(|stages| stages.into_iter().map(|(stage, median_ms, max_ms, samples)|
+                    serde_json::json!({"stage":stage,"median_ms":median_ms,"max_ms":max_ms,"samples":samples})).collect::<Vec<_>>()),
+                "draw_calls":diagnostics.section_draw_calls,"drawn_sections":diagnostics.drawn_sections,
+                "resident_sections":diagnostics.resident_sections,"uploaded_bytes_total":diagnostics.uploaded_bytes,
+                "arena_bytes":diagnostics.arena_bytes,"section_vertex_bytes":diagnostics.section_vertex_bytes,
+                "gpu_allocated_bytes":diagnostics.gpu_allocated_bytes,
+                "gpu_reserved_bytes":diagnostics.gpu_reserved_bytes})
         });
         serde_json::json!({"renderer":renderer,"android_native":crate::device_runtime::diagnostics(),"android_power":crate::platform::performance_power(),
             "menu_blur_radius":self.menu_blur(),"shader_pack_active":!self.settings.horizon.shader_pack.is_empty(),

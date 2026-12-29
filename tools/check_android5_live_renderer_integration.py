@@ -32,8 +32,7 @@ render_api = read("crates/horizon-render-api/src/lib.rs")
 native_game_backend_source = read("crates/horizon-client/src/android/gles2_game_backend.rs")
 android5_post_effects = (
     '#[cfg(all(target_os = "android", feature = "android5-low-memory"))]\n'
-    '    fn requested_post_effects(&self) -> Vec<String> {\n'
-    '        Vec::new()\n'
+    '    fn requested_post_effects(&self) -> Vec<String> { Vec::new() }\n'
 )
 desktop_post_effects = (
     '#[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]\n'
@@ -41,8 +40,7 @@ desktop_post_effects = (
 )
 android5_menu_blur = (
     '#[cfg(all(target_os = "android", feature = "android5-low-memory"))]\n'
-    '    fn menu_blur(&self) -> Option<f32> {\n'
-    '        None\n'
+    '    fn menu_blur(&self) -> Option<f32> { None }\n'
 )
 desktop_menu_blur = (
     '#[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]\n'
@@ -687,7 +685,7 @@ else:
     post_hand_callbacks = (
         "9 => {",
         "context.renderer.draw_entity_outline(context.mvp)?;",
-        "10 => context.renderer.draw_screen_quads(",
+    "10 => Err(",
         "11 => context.renderer.draw_lines(",
         "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
         "context.egl.present()",
@@ -695,7 +693,10 @@ else:
     missing_post_hand_callbacks = [marker for marker in post_hand_callbacks if marker not in native_build]
     if (any(position < 0 for position in post_hand_positions)
             or post_hand_positions != sorted(post_hand_positions)
-            or missing_post_hand_callbacks):
+        or missing_post_hand_callbacks
+        or "PAVO_FRAME_BARRIER_SCREEN_EFFECTS" not in read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+        or "decode_frame_v1_screen_quads(" not in read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+        or "hud_renderer.draw_screen_quads(" not in read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")):
         blockers.append("Native Frame body must own ordered post-Hand outline, screen, crosshair, HUD and EGL present stages")
 
     # The base Runtime source is rewritten by the HUD Frame v1 patcher. Verify
@@ -1031,16 +1032,16 @@ else:
     see_through_stage = native_prefix_header.find("if (!draw_pass(10u))")
     hand_stage = native_prefix_header.find("if (!draw_pass(13u))")
     post_hand_outline_stage = native_build.find("9 => {")
-    screen_stage = native_build.find("10 => context.renderer.draw_screen_quads(")
+    screen_stage = native_prefix_header.find("if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);")
     crosshair_stage = native_build.find("11 => context.renderer.draw_lines(")
     hud_stage = native_build.find("12 => {\n                *context.hud_ready = false;")
     present_stage = native_build.find("13 => {\n                if !context.surface_attached {")
     pass_positions = [end_sky_stage, prefix_stage]
-    post_hand_positions = [post_hand_outline_stage, screen_stage, crosshair_stage, hud_stage, present_stage]
+    post_hand_positions = [post_hand_outline_stage, crosshair_stage, hud_stage, present_stage]
     prefix_positions = [prefix_lightning_stage, prefix_swirl_stage, prefix_additive_stage,
                         prefix_post_additive_stage, prefix_particle_stage, deferred_outline_stage,
                         translucent_crumbling_stage, clouds_stage, weather_stage, border_stage, see_through_stage, hand_stage]
-    if (min(pass_positions + prefix_positions + post_hand_positions) < 0
+    if (min(pass_positions + prefix_positions + post_hand_positions) < 0 or screen_stage < 0
             or pass_positions != sorted(pass_positions)
             or prefix_positions != sorted(prefix_positions)
             or post_hand_positions != sorted(post_hand_positions)):
@@ -2767,7 +2768,7 @@ else:
     post_hand_draw_order = (
         "9 => {",
         "context.renderer.draw_entity_outline(context.mvp)?;",
-        "10 => context.renderer.draw_screen_quads(",
+        "10 => Err(",
         "11 => context.renderer.draw_lines(",
         "12 => {",
         "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
@@ -3062,7 +3063,7 @@ else:
     ):
         if marker not in hand_native + hand_bridge + hand_bridge_header + read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h"):
             blockers.append("First-person Hand native prefix transaction is missing " + marker)
-    if "pavo_gles2_clear_depth_for_hand" in hand_bridge_header + hand_bridge + hand_native_rs:
+    if "pavo_gles2_clear_depth_for_hand" in hand_native_rs:
         blockers.append("First-person depth clear must be called inside the native Frame prefix, without a separate Rust FFI call")
     line_cpp_normalized = " ".join(line_cpp.split())
     for marker in (

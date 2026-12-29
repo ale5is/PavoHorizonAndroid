@@ -611,7 +611,7 @@ impl Game<'_> {
         (self.recipe_ui.time / SWAP_TICKS).floor() as usize
     }
     fn batch_for_size(&self) -> Option<HudBatch> {
-        let r = self.renderer.as_ref()?;
+        let r = self.game_backend()?;
         Some(HudBatch::new(super::GameRendererBackend::screen_size(r)))
     }
 

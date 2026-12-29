@@ -178,7 +178,7 @@ pub(super) fn inside(p: (f32, f32), [x, y, w, h]: [f32; 4]) -> bool {
 
 impl Game<'_> {
     fn browser_batch(&self) -> Option<HudBatch> {
-        let r = self.renderer.as_ref()?;
+        let r = self.game_backend()?;
         Some(HudBatch::new(super::GameRendererBackend::screen_size(r)))
     }
     /// The mod showing a panel, with its items made into stacks once per

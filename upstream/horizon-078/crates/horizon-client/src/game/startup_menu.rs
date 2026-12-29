@@ -1870,13 +1870,17 @@ impl Loading {
                         self.settings.horizon.resolution_scale = clamped;
                         self.settings.touch = self.menu.controls.settings.clone();
                         if let Some(r) = self.renderer.as_mut() {
-                            r.set_world_post(
+                            let applied = super::GameRendererBackend::set_world_post(
+                                r,
                                 clamped as f32 / 100.0,
                                 self.settings.horizon.fxaa,
                                 self.settings.horizon.taa,
                                 self.settings.horizon.upscaling.ratio(),
                             );
-                            r.invalidate_menu_blur();
+                            if !applied {
+                                log::debug!("Active renderer does not support WGPU world post-processing; resolution scale remains saved but is not applied");
+                            }
+                            super::GameRendererBackend::invalidate_menu_blur(r);
                         }
                         if changed {
                             let _ = self.menu.controls.settings.save();

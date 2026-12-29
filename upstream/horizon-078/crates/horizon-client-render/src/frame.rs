@@ -155,7 +155,7 @@ pub struct Frame<'a> {
     pub skybox: bool,
     /// The End: clear to black and draw the resident sky box behind the world.
     pub end_sky: bool,
-    /// End sky atlas bounds (u0, v0, u1, v1); absent when the sprite is missing.
+    /// End sky atlas bounds (u0, v0, u1, v1); present only when the End sky is active and the sprite is resident.
     pub end_sky_sprite: Option<[f32; 4]>,
     /// Environmental fog start/end (Nether 10..96), if any.
     pub environment_fog: Option<(f32, f32)>,

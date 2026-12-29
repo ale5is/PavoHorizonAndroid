@@ -110,8 +110,8 @@ impl Game<'_> {
         }
         self.view_frustum.as_ref().is_none_or(|view| {
             view.intersects(
-                (lo - camera - glam::DVec3::splat(0.5)).as_vec3(),
-                (hi - camera + glam::DVec3::splat(0.5)).as_vec3(),
+                (lo - camera - glam::DVec3::splat(0.5)).as_vec3().to_array(),
+                (hi - camera + glam::DVec3::splat(0.5)).as_vec3().to_array(),
             )
         })
     }

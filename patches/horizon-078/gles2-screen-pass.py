@@ -2,6 +2,7 @@
 """Route Frame v1 field 56 directly to the native ordered GLES2 screen pass."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -32,6 +33,47 @@ def once(text: str, needle: str, replacement: str, label: str) -> str:
 
 native_source = native.read_text(encoding="utf-8")
 runtime_source = runtime.read_text(encoding="utf-8")
+
+# The upstream Rust bridge may still contain the earlier field-56 decoder,
+# its unit-test module, and draw FFI. Remove that whole route before adding the
+# single native FrameView consumer. Keep this migration repeatable after the
+# native source generator refreshes the file.
+native_source, decoder_count = re.subn(
+    r"(?ms)^/// (?:Decode Frame v1 field 56 into owned, ABI-identical screen quads\.|The FrameArena remains borrowed only).*?(?=^pub\(crate\) fn decode_frame_v1_f64x6_records)",
+    "",
+    native_source,
+)
+if decoder_count not in (0, 1):
+    raise SystemExit("Frame v1 Rust screen decoder migration matched more than once")
+native_source, ffi_count = re.subn(
+    r"(?ms)^    fn pavo_gles2_draw_screen_quads\(\n.*?^    \) -> i32;\n",
+    "",
+    native_source,
+)
+if ffi_count not in (0, 1):
+    raise SystemExit("Rust screen draw FFI migration matched more than once")
+native_source, method_count = re.subn(
+    r"(?ms)^    pub\(crate\) fn draw_screen_quads\(\n.*?^    }\n\n(?=    pub\(crate\) fn draw_hud\()",
+    "",
+    native_source,
+)
+if method_count not in (0, 1):
+    raise SystemExit("Rust screen draw method migration matched more than once")
+
+runtime_source, runtime_decode_count = re.subn(
+    r"(?m)^\s*let frame_screen_quads = super::gles2_native::decode_frame_v1_screen_quads\(native_frame_fields\.field\(56\)\?\)\?;\n",
+    "",
+    runtime_source,
+)
+if runtime_decode_count not in (0, 1):
+    raise SystemExit("Rust field-56 Runtime Vec binding migration matched more than once")
+runtime_source, runtime_draw_count = re.subn(
+    r"(?m)^\s*self\.renderer\.draw_screen_quads\(&frame_screen_quads, framebuffer_size\)\?;\n",
+    "",
+    runtime_source,
+)
+if runtime_draw_count not in (0, 1):
+    raise SystemExit("Rust field-56 Runtime draw migration matched more than once")
 
 # The native bridge owns field-56 decoding and drawing. Rust retains only the
 # pre-clear capability query; no per-frame Rust Vec or draw FFI is generated.

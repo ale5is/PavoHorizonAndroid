@@ -506,7 +506,7 @@ impl Game<'_> {
                 }
             }
         }
-        if let Some(r) = &self.renderer {
+        if let Some(r) = Self::game_backend_from(&self.renderer, &self.native_backend) {
             let tables = self.res.animate();
             let particles = &mut self.particles;
             super::GameRendererBackend::visit_block_entities(r, &mut |pos, state| {

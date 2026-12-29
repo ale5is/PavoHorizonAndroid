@@ -64,33 +64,64 @@ finish_end = source.find("\n    }\n}\n\n/// The application", finish_start)
 if finish_start < 0 or finish_end < 0:
     raise SystemExit("Cannot isolate Loading::finish")
 finish = source[finish_start:finish_end]
-android_finish = """        #[cfg(target_os = "android")]
+android_finish_blocked = """        #[cfg(target_os = "android")]
         {
             let _ = loaded;
             return Err("Android GLES2 world startup is blocked: Game still lacks the complete native Frame pass graph and event-thread backend handoff".into());
         }
 """
+android_finish_handoff = """        #[cfg(target_os = "android")]
+        {
+            if self.gles2.is_none() {
+                return Err("Android Loading cannot start Game without its event-thread GLES2 Runtime".into());
+            }
+            if self.renderer.is_some() || self.prepared_renderer.is_some() {
+                return Err("Android Game cannot inherit a WGPU Loading renderer; the native GLES2 Runtime is the sole renderer owner".into());
+            }
+            Gles2GameBackend::initialize_runtime_world_assets(
+                self.gles2.as_mut().ok_or("missing Loading GLES2 Runtime")?,
+                &loaded.pack,
+            )?;
+        }
+"""
 desktop_finish = """        #[cfg(not(target_os = "android"))]
         {
 """
-if finish.count(android_finish) != 1:
-    raise SystemExit("Loading::finish must fail closed unconditionally on Android before consuming Loaded")
-if finish.count(desktop_finish) != 1:
-    raise SystemExit("The complete WGPU Loading::finish path must be compiled only for desktop")
-desktop_at = finish.find(desktop_finish)
-for marker in ("self.options.take()", "game.renderer = Some(renderer);"):
+if finish.count(android_finish_handoff) == 1:
+    handoff_at = finish.find("let runtime = self.gles2.take().ok_or(\"Loading GLES2 Runtime was already transferred\")?;")
+    backend_at = finish.find("game.native_backend = Some(Box::new(Gles2GameBackend::new(runtime, window.clone())));")
+    renderer_at = finish.find("game.renderer = None;", backend_at)
+    if min(handoff_at, backend_at, renderer_at) < 0 or not handoff_at < backend_at < renderer_at:
+        raise SystemExit("Android Loading::finish must transfer the single GLES2 Runtime into Game")
+    if finish.find(android_finish_handoff) > finish.find("self.options.take()"):
+        raise SystemExit("Android GLES2 asset initialization and WGPU-owner rejection must precede consuming Loaded")
+elif finish.count(android_finish_blocked) == 1:
+    if finish.find(android_finish_blocked) > finish.find("self.options.take()"):
+        raise SystemExit("Android Loading::finish guard must run before state is consumed")
+else:
+    raise SystemExit("Loading::finish must either fail closed or use the verified single-owner GLES2 Runtime handoff")
+desktop_renderer_binding = '        #[cfg(not(target_os = "android"))]\n        let renderer = Some(build_wgpu_renderer!());'
+if finish.count(desktop_finish) == 1:
+    desktop_at = finish.find(desktop_finish)
+elif finish.count(desktop_renderer_binding) == 1:
+    desktop_at = finish.find(desktop_renderer_binding)
+else:
+    raise SystemExit("The WGPU Loading::finish construction must be compiled only for desktop")
+desktop_markers = (
+    ("self.options.take()", "game.renderer = Some(renderer);")
+    if finish.count(desktop_finish) == 1 else
+    ("let renderer = Some(build_wgpu_renderer!());", "game.renderer = renderer;")
+)
+for marker in desktop_markers:
     position = finish.find(marker)
     if position < 0 or position < desktop_at:
         raise SystemExit("Desktop-only Loading::finish block does not contain " + marker)
 macro_definition_count = finish.count("macro_rules! build_wgpu_renderer")
-macro_invocation_count = finish.count("let renderer = build_wgpu_renderer!();")
+macro_invocation_count = finish.count("build_wgpu_renderer!()")
 direct_builder_count = finish.count("build_renderer(")
 if (macro_definition_count, macro_invocation_count) == (1, 1):
     if direct_builder_count != 1:
         raise SystemExit("Desktop WGPU macro must retain exactly one concrete renderer factory call")
 elif (macro_definition_count, macro_invocation_count, direct_builder_count) != (0, 0, 1):
     raise SystemExit("Desktop-only Loading::finish must retain one pristine or macro-wrapped WGPU factory")
-if finish.find(android_finish) > finish.find("self.options.take()"):
-    raise SystemExit("Android Loading::finish guard must run before state is consumed")
-
 print("Android Loading is GLES2-only and fail-closed; desktop WGPU construction remains intact: PASS")
