@@ -17,6 +17,7 @@ FILES = (
     "crates/horizon-client-render/src/assets.rs",
     "crates/horizon-client-render/src/native_emissive.rs",
     "crates/horizon-client/src/game.rs",
+    "crates/horizon-client/src/android/gles2_game_backend.rs",
     "crates/horizon-client/src/game/packs.rs",
     "crates/horizon-client/src/game/server_packs.rs",
     "crates/horizon-client/src/game/native_shaders.rs",
@@ -62,6 +63,12 @@ def test_policy_patcher_is_idempotent_and_profile_scoped() -> None:
     with tempfile.TemporaryDirectory(prefix="android5-sprite-policy-") as temporary:
         fixture = Path(temporary)
         prepare_fixture(fixture)
+        # Game's backend-specific post-effect/menu-blur methods belong to the
+        # dedicated renderer capability patcher, not the sprite policy patcher.
+        subprocess.run(
+            [sys.executable, str(ROOT / "patches/horizon-078/renderer-game-menu-blur-capability.py"), str(fixture)],
+            check=True,
+        )
         subprocess.run([sys.executable, str(PATCHER), str(fixture)], check=True)
         outputs = {relative: (fixture / relative).read_bytes() for relative in FILES}
         subprocess.run([sys.executable, str(PATCHER), str(fixture)], check=True)
@@ -177,8 +184,7 @@ def test_policy_patcher_is_idempotent_and_profile_scoped() -> None:
         if game.count("fn requested_post_effects(&self) -> Vec<String>") != 2:
             raise AssertionError("Android5 and desktop post-effect request paths must be cfg-separated")
         if ('#[cfg(all(target_os = "android", feature = "android5-low-memory"))]\n'
-                '    fn requested_post_effects(&self) -> Vec<String> {\n'
-                '        Vec::new()' not in game):
+                '    fn requested_post_effects(&self) -> Vec<String> { Vec::new() }' not in game):
             raise AssertionError("Android5 must not enqueue the default end_of_frame or server post-effect requests")
         if ('#[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]\n'
                 '    fn requested_post_effects(&self) -> Vec<String> {\n'
@@ -188,8 +194,7 @@ def test_policy_patcher_is_idempotent_and_profile_scoped() -> None:
         if game.count("fn menu_blur(&self) -> Option<f32>") != 2:
             raise AssertionError("Android5 and desktop menu-blur paths must be cfg-separated")
         if ('#[cfg(all(target_os = "android", feature = "android5-low-memory"))]\n'
-                '    fn menu_blur(&self) -> Option<f32> {\n'
-                '        None' not in game):
+                '    fn menu_blur(&self) -> Option<f32> { None }' not in game):
             raise AssertionError("Android5 must not request unsupported WGPU menu-blur targets")
         if ('#[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]\n'
                 '    fn menu_blur(&self) -> Option<f32> {' not in game
