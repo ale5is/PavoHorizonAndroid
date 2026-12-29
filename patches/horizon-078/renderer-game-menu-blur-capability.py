@@ -34,6 +34,56 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 game_source = game.read_text(encoding="utf-8")
 gles2_source = gles2.read_text(encoding="utf-8")
 
+# These Game helpers are consumed by Horizon's WGPU end-of-frame and menu
+# composition paths. Android's native GLES2 path must not request those WGPU
+# targets while the remaining Game frame consumers are still fail-closed.
+post_effects_method = """    fn requested_post_effects(&self) -> Vec<String> {
+        if self.title.is_some() || self.player.is_none() {
+            return Vec::new();
+        }
+        std::iter::once("minecraft:end_of_frame".to_owned())
+            .chain(self.post_effects.iter().cloned())
+            .chain(self.spectated_post_effect.map(str::to_owned))
+            .collect()
+    }
+"""
+post_effects_gated = """    #[cfg(all(target_os = "android", feature = "android5-low-memory"))]
+    fn requested_post_effects(&self) -> Vec<String> { Vec::new() }
+
+    #[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]
+""" + post_effects_method
+game_source = replace_once(
+    game_source, post_effects_method, post_effects_gated,
+    "Android5 WGPU post-effect request gate",
+)
+
+menu_blur_method = """    fn menu_blur(&self) -> Option<f32> {
+        let loading = self.loading_reason() == Some(horizon_client::level_loading::Reason::Other)
+            || self.remote_loading();
+        let blurred = loading
+            || self.title.as_ref().is_some_and(|t| {
+                matches!(self.screen, Screen::Options | Screen::Mod | Screen::Win)
+                    || !matches!(t.mode, horizon_client::title::Mode::Main)
+            })
+            || (self.title.is_none()
+                && self.player.is_some()
+                && (self.screen.blurs_background(self.pause_menu)
+                    || self.dialog_open()
+                    || (self.screen == Screen::Win && self.win_screen_pauses())));
+        let radius = self.settings.menu_blur as f32;
+        (blurred && radius >= 1.0).then_some(radius)
+    }
+"""
+menu_blur_gated = """    #[cfg(all(target_os = "android", feature = "android5-low-memory"))]
+    fn menu_blur(&self) -> Option<f32> { None }
+
+    #[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]
+""" + menu_blur_method
+game_source = replace_once(
+    game_source, menu_blur_method, menu_blur_gated,
+    "Android5 WGPU menu-blur request gate",
+)
+
 if game_source.count("fn supports_menu_blur(") not in (0, 2):
     raise SystemExit("Game menu-blur capability is partially installed or duplicated")
 if gles2_source.count("fn supports_menu_blur(") not in (0, 1):

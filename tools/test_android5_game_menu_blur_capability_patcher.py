@@ -79,6 +79,26 @@ def main() -> None:
                 "menu blur must query the active backend rather than the WGPU-only service owner")
         require("skip_world_for_blur = menu_blur_cache" in migrated_game,
                 "the existing cached-blur world-skip path must remain capability-gated")
+        require(
+            '#[cfg(all(target_os = "android", feature = "android5-low-memory"))]\n'
+            '    fn requested_post_effects(&self) -> Vec<String> { Vec::new() }' in migrated_game,
+            "Android5 must not request WGPU end_of_frame/server post effects",
+        )
+        require(
+            '#[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]\n'
+            '    fn requested_post_effects(&self) -> Vec<String> {' in migrated_game,
+            "desktop WGPU post-effect behavior must remain compiled",
+        )
+        require(
+            '#[cfg(all(target_os = "android", feature = "android5-low-memory"))]\n'
+            '    fn menu_blur(&self) -> Option<f32> { None }' in migrated_game,
+            "Android5 must not request WGPU menu-blur targets",
+        )
+        require(
+            '#[cfg(not(all(target_os = "android", feature = "android5-low-memory")))]\n'
+            '    fn menu_blur(&self) -> Option<f32> {' in migrated_game,
+            "desktop WGPU menu-blur behavior must remain compiled",
+        )
 
         before_second_run = {game_path: migrated_game, gles2_path: migrated_gles2}
         subprocess.run([sys.executable, str(patcher), str(target)], check=True)
