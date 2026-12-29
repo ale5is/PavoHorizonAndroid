@@ -7,6 +7,7 @@ if len(sys.argv) != 2:
     raise SystemExit("usage: check_android5_gles2_game_backend.py <horizon-source-root>")
 
 root = Path(sys.argv[1]).resolve()
+repo_root = Path(__file__).resolve().parents[1]
 game = (root / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
 egl = (root / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
 frame = (root / "crates/horizon-client-render/src/frame.rs").read_text(encoding="utf-8")
@@ -244,7 +245,7 @@ if "renderer.draw_clouds(" in egl:
     raise SystemExit("GLES2 Runtime must not retain the legacy Rust cloud draw callback; native Frame v1 event 6 owns drawing")
 if "renderer.draw_border(" in egl:
     raise SystemExit("GLES2 Runtime must not retain the legacy Rust border draw callback; native Frame v1 event 8 owns drawing")
-native_bridge = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
+native_bridge = (repo_root / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
 if (
     "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)" not in native_bridge
     or "handle, outline_secondary, outline_secondary_count" not in native_bridge
