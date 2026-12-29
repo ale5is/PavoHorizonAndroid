@@ -99,3 +99,35 @@ A separate rebuild of the compiler on c18, run [#51612235031](https://github.com
 - Bootstrap workflow [#51750617778](https://github.com/ale5is/pvz-port-c-unity/actions/runs/51750617778) did not reach analyzer/compiler or APK packaging. Its shared Android 5.1 environment warm-up restored the SDK cache, but legacy QEMU1 hung for 105 seconds and segfaulted during host-GPU validation in `warm_android22_armv7_avd.sh`. Environment preparation and dependent toolchain jobs failed; downstream build/smoke/package jobs were skipped. This is an emulator infrastructure failure, not evidence that app/native source compilation failed. No new APK artifact was produced.
 - Private x86/API22 work on 2026-12-25 corrected one generated MIPS alternate-entry resume path and successfully linked the updated private `libcrash1game.so`. Follow-up input-hold traces still do not demonstrate transition into the first level; no playable-game claim is made. Private diagnostics and game artifacts remain outside GitHub.
 - No change to root-counter timing, CD callbacks, or event semantics is justified by the available evidence. Continue by isolating the remaining guest transition/queue state with a discriminating diagnostic, then validate actual level entry and movement. Preserve the desktop runtime path and keep Android GLES2 changes Android-only.
+
+## Runtime diagnosis continuation — 2026-12-29
+
+The latest local diagnostic package, Crash 1 APK **0.1.38**, remains a diagnostic build and must not be treated as a release candidate.
+
+### Observed failure
+
+- The latest reported failure is an invalid indirect call to guest address `0x0005A2B0` from the task manager, before the LZSS loading stage.
+- The task at `0x8005C554` was observed transitioning through states `0x0003 -> 0x0004 -> 0x001E`.
+- The suspected dispatch table base is `0x800514EC`. Its lookup appears to derive an index from `[a1+8] * 28`; index `0x510` would reach `0x8005A2AC`, whose word is hypothesized to be `0x0005A2B0`. This address calculation is a hypothesis until captured in the failing runtime.
+- `0x8005394C` and callback `0x00040500` are additional suspicious locations; neither is confirmed as the writer of the invalid value.
+- Do not confuse `0x80010170`, the local jump table for `func_80013D48`, with the task-manager table at `0x800514EC`. Local jump-table labels such as `0x80013F60`, `0x8001416C`, and `0x800141D4` must not be registered or invoked as external callbacks.
+
+### Required discriminating capture
+
+At the invalid indirect-call boundary, capture once (not every frame):
+
+1. `PC`, `RA`, `r3`, `r5`, and the value at `[r5+8]`.
+2. The computed table index, effective table address, raw pointer read, and task/object identifier.
+3. The task-list links and state before and after any callback that runs during the manager traversal.
+4. The writer and call site that last stored the invalid value at the effective table slot.
+5. Whether the pointer is a legitimate PS1 code address, a data pointer, a tagged value, or a callback that was corrupted by a list mutation.
+
+The current leading hypothesis is a bad task-table index or callback/list corruption, not an LZSS decoder defect: the invalid call occurs before LZSS is reached. This remains a hypothesis until the register/table/writer capture above confirms it.
+
+### Constraints for the next fix
+
+- Do not patch the value to a guessed function, redirect it to a nearby address, or suppress the indirect call.
+- Do not run callbacks while traversing a mutable task list or inside a critical section without proving the original interrupt/callback semantics.
+- Preserve the existing event-system register/RAM behavior and task-list invariants; add narrowly scoped instrumentation at the failing dispatch and the relevant table writer.
+- Keep the full diagnostic TXT and GZIP/Base64 export path. The 0.1.38 APK is evidence only, not the final playable build.
+- The next acceptance gate is a clean trace proving the effective table slot, index, pointer writer and caller, followed by a targeted correction and a regression test. Do not claim the LZSS stage or level loading is fixed until the guest passes the task-manager dispatch and reaches it.
