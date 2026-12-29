@@ -208,6 +208,10 @@ for marker in (
     "pavo_gles2_submit_frame_prefix_v1(",
     "hand_mvp.as_ptr()",
     "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
+    "sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,",
+    "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),",
+    "3 => Err(",
+    "Frame v1 dark disc must be consumed by the native FrameViewV1 stage",
     "2 => Err(",
     "Frame v1 night stars must be consumed by the native FrameViewV1 stage",
     "23 => \"first-person Hand depth clear/entity pass\"",
@@ -259,7 +263,6 @@ for marker in (
     '"gles2_frame_submit_prefix.h",',
     "pavo_gles2_submit_frame_prefix_v1(",
     "frame_prefix_opaque_terrain_barrier",
-    "frame_prefix_dark_disc_barrier",
     "struct OpaqueTerrainBarrierContext<'a>",
     "let native_handle = self.renderer.check_owner()?;",
     "let Runtime {\n            renderer, egl, context_generation, frame_context_generation,",
@@ -271,7 +274,6 @@ for marker in (
     "context.renderer.draw_border(",
     "Runtime::draw_sections_parts(",
     "std::panic::catch_unwind(std::panic::AssertUnwindSafe",
-    "draw_dark_disc: bool",
     "OPAQUE_TERRAIN Rust barrier",
     # Event 9 is consumed by the native FrameViewV1 outline renderer; Rust
     # deliberately rejects accidental callback routing for that event.

@@ -104,6 +104,9 @@ def check_sources(upstream):
             and "dark-disc pass after the stars pass" in patcher
             and "dark_disc_gate" in patcher and "if draw_dark_disc" in patcher,
             "sky patcher must submit the dark disc after the stars pass")
+    require('if "pavo_gles2_submit_frame_prefix_v1(" in rt:' in patcher
+            and "native_dark_disc_args" in patcher and "3 => Err(" in patcher,
+            "sky patcher must preserve the native Frame v1 dark-disc route")
 
 def make_fixture(root):
     native = root / "crates/horizon-android/gles2-native"
@@ -162,57 +165,28 @@ def make_prefix_fixture(root):
     runtime = runtime_path.read_text(encoding="utf-8")
     runtime = runtime.replace(
         "        let framebuffer_size = self.begin_frame(generation, frame_clear)?;\n",
-        "        let mut barrier_context = OpaqueTerrainBarrierContext {\n"
-        "            draw_dark_disc: false,\n"
-        "            sky_inverse_view: [0.0; 16],\n"
-        "            aspect: 1.0,\n"
-        "            tan_half_fov: 1.0,\n"
-        "            sky_color: [0.0; 3],\n"
-        "            sunrise_color: [0.0; 4],\n"
-        "            sky_sunrise_fan: [[0.0; 4]; 32],\n"
-        "            sky_fog_end: 0.0,\n"
-        "            cloud_fog_end: 0.0,\n"
-        "        };\n"
+        "        let mut barrier_context = OpaqueTerrainBarrierContext {};\n"
         "        let framebuffer_size = self.begin_frame(generation, frame_clear)?;\n",
         1,
     )
     runtime = runtime.replace(
-        "        if !frame_underwater && !frame_sky_blocked\n"
-        "            && native_frame_fields.field(52)?.element_count > 0\n"
-        "        {\n"
-        "            self.renderer.draw_frame_entity_pass_v1(\n"
-        "                &native_frame_fields, NativeFrameEntityPassV1::Celestial, &native_mvp,\n"
-        "            )?;\n"
-        "        }\n",
-        "        let draw_celestial = !frame_underwater && !frame_sky_blocked && native_frame_fields.field(52)?.element_count > 0;\n",
-        1,
-    )
-    runtime = runtime.replace(
         "        // Match Horizon's entity ordering around the opaque and translucent terrain passes.\n",
-        "        pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?;\n"
+        "        pavo_gles2_submit_frame_prefix_v1(\n"
+        "            sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,\n"
+        "            native_fog_color.as_ptr(), frame_sky.sky_color.as_ptr(), frame_sky.sunrise_color.as_ptr(),\n"
+        "            sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),\n"
+        "            &mut barrier_context,\n"
+        "        )?;\n"
         "        // Match Horizon's entity ordering around the opaque and translucent terrain passes.\n",
         1,
     )
     runtime += '''
-struct OpaqueTerrainBarrierContext {
-    draw_dark_disc: bool,
-    sky_inverse_view: [f32; 16],
-    aspect: f32,
-    tan_half_fov: f32,
-    sky_color: [f32; 3],
-    sunrise_color: [f32; 4],
-    sky_sunrise_fan: [[f32; 4]; 32],
-    sky_fog_end: f32,
-    cloud_fog_end: f32,
-    renderer: Backend,
-}
-fn frame_prefix_dark_disc_barrier(context: &mut OpaqueTerrainBarrierContext) -> Result<(), String> {
-    if context.draw_dark_disc {
-        context.renderer.draw_sky_background(&context.sky_inverse_view, context.aspect,
-            context.tan_half_fov, &context.sky_color, &context.sunrise_color,
-            &context.sky_sunrise_fan, context.sky_fog_end, context.cloud_fog_end, true)?;
+struct OpaqueTerrainBarrierContext { renderer: Backend }
+fn frame_prefix_opaque_terrain_barrier(event_id: u32) -> Result<(), String> {
+    match event_id {
+        3 => Err("Frame v1 dark disc must be consumed by the native FrameViewV1 stage".to_owned()),
+        _ => Ok(()),
     }
-    Ok(())
 }
 '''
     runtime_path.write_text(runtime, encoding="utf-8")
@@ -361,24 +335,19 @@ def check_fixture():
         require(second.returncode == 0, "sky patcher is not idempotent for native-prefix fixture after title interleaving: " + second.stderr)
         runtime = (fixture / "crates/horizon-client/src/android/gles2_egl.rs").read_text(encoding="utf-8")
         for marker in (
-            "draw_dark_disc,",
-            "sky_inverse_view,",
-            "aspect,",
-            "tan_half_fov: frame_view.tan_half_fov,",
-            "sky_color: frame_sky.sky_color,",
-            "sunrise_color: frame_sky.sunrise_color,",
-            "sky_sunrise_fan,",
-            "sky_fog_end,",
-            "cloud_fog_end,",
-            "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end),",
+            "sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,",
+            "native_fog_color.as_ptr(), frame_sky.sky_color.as_ptr(), frame_sky.sunrise_color.as_ptr(),",
+            "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),",
+            "3 => Err(",
+            "Frame v1 dark disc must be consumed by the native FrameViewV1 stage",
         ):
-            require(marker in runtime, "native prefix dark-disc context is missing " + marker)
-        require("context.renderer.draw_sky_background(" in runtime,
-                "native DARK_DISC callback must issue the dark-disc pass")
+            require(marker in runtime, "native prefix dark-disc handoff is missing " + marker)
+        require("context.renderer.draw_sky_background(" not in runtime,
+                "native DARK_DISC event must not call back into Rust")
         require("&sky_sunrise_fan, sky_fog_end, cloud_fog_end, true)?;" not in runtime,
                 "native-prefix dark-disc must not draw after the prefix transaction")
         require(runtime.index("self.renderer.draw_sky_background(") <
-                runtime.index("pavo_gles2_submit_frame_prefix_v1(&mut barrier_context)?"),
+                runtime.index("pavo_gles2_submit_frame_prefix_v1(\n"),
                 "vanilla sky background must remain before the native prefix")
 
 def main():

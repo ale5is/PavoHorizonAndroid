@@ -4,6 +4,7 @@
 #include "gles2_hud_renderer.h"
 #include "gles2-line-renderer.h"
 #include "gles2-stars-renderer.h"
+#include "gles2-sky-background.h"
 #include "gles2_weather_renderer.h"
 #include "gles2_frame_submit_prefix.h"
 #include "gles2_frame_v1_lightning.h"
@@ -55,6 +56,7 @@ struct PavoGles2Handle {
     pavo::Gles2HudRenderer hud_renderer;
     pavo::Gles2LineRenderer line_renderer;
     pavo::Gles2StarsRenderer stars_renderer;
+    pavo::Gles2SkyBackground sky_background;
     pavo::Gles2WeatherRenderer weather_renderer;
     pavo::Gles2BorderRenderer border_renderer;
     pavo::Gles2EntityOutlineRenderer entity_outline_renderer;
@@ -467,6 +469,9 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     std::uint32_t window_generation,
     int draw_celestial,
     const float stars_clip_from_sky[16], float stars_brightness, int draw_stars,
+    const float sky_inverse_view[16], float sky_aspect, float sky_tan_half_fov,
+    const float sky_fog_color[4], const float sky_color[3], const float sky_sunrise[4],
+    const float sky_sunrise_fan[128], float sky_fog_end, float cloud_fog_end, int draw_dark_disc,
     const double frame_camera[3],
     const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16],
     const float camera_position[3], const float fog_color[4], const float fog_range[4],
@@ -481,6 +486,8 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         !frame_camera || !mvp || !hand_mvp || !crosshair_mvp || !camera_position || !fog_color || !fog_range || !end_portal_sprites ||
         !stars_clip_from_sky || (draw_stars != 0 && draw_stars != 1) ||
         !std::isfinite(stars_brightness) || stars_brightness < 0.0f || stars_brightness > 1.0f ||
+        !sky_inverse_view || !sky_fog_color || !sky_color || !sky_sunrise || !sky_sunrise_fan ||
+        (draw_dark_disc != 0 && draw_dark_disc != 1) ||
         !crumbling_sprite_size || !callback) {
         if (handle) handle->frame_entity_context_cache.invalidate();
         set_error(handle, "Frame v1 prefix requires an initialized renderer, validated field table, uniforms and synchronous barrier callback");
@@ -544,13 +551,21 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                 shader_game_time, crumbling_sprite_size) == 1;
         },
         [&](std::uint32_t event_id) {
-            // Field 56 is consumed directly from the validated borrowed Frame
-            // view. The FrameArena bytes are copied into native-owned scratch;
-            // Rust never materializes a second screen-quad Vec.
             if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS) {
                 if (!draw_stars) return true;
                 if (!handle->stars_renderer.draw(stars_clip_from_sky, stars_brightness)) {
                     set_error(handle, handle->stars_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
+            if (event_id == PAVO_FRAME_BARRIER_DARK_DISC) {
+                if (!draw_dark_disc) return true;
+                const auto* fan = reinterpret_cast<const float (*)[4]>(sky_sunrise_fan);
+                if (!handle->sky_background.draw(sky_inverse_view, sky_aspect, sky_tan_half_fov,
+                        sky_fog_color, sky_color, sky_sunrise, fan,
+                        sky_fog_end, cloud_fog_end, true)) {
+                    set_error(handle, handle->sky_background.last_error());
                     return false;
                 }
                 return true;
@@ -567,6 +582,9 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                 return true;
             }
             if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS) {
+                // Field 56 is consumed directly from the validated borrowed Frame
+                // view. The FrameArena bytes are copied into native-owned scratch;
+                // Rust never materializes a second screen-quad Vec.
                 const auto& source = fields[55u];
                 const FrameFieldBytesV1 screen_field{
                     source.field_id, source.value_type, source.element_count,
@@ -629,9 +647,9 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CacheIdentity)) {
             set_error(handle, "Frame v1 prefix cache identity mismatch; no entity pass was submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::NightStarsBarrier)) {
-            set_error(handle, "Frame v1 native NIGHT_STARS pass failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native NIGHT_STARS/DARK_DISC pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::DarkDiscBarrier)) {
-            set_error(handle, "Frame v1 prefix DARK_DISC Rust barrier failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native DARK_DISC pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::OpaqueTerrainBarrier)) {
             set_error(handle, "Frame v1 prefix OPAQUE_TERRAIN Rust barrier failed; later entity passes were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Lightning)) {
@@ -813,6 +831,7 @@ extern "C" void pavo_gles2_destroy(PavoGles2Handle* handle) {
     handle->border_renderer.release();
     handle->cloud_renderer.release();
     handle->stars_renderer.release();
+    handle->sky_background.release();
     delete handle;
 }
 
@@ -827,6 +846,7 @@ extern "C" void pavo_gles2_abandon(PavoGles2Handle* handle) {
     handle->border_renderer.abandon_context();
     handle->cloud_renderer.abandon_context();
     handle->stars_renderer.abandon_context();
+    handle->sky_background.abandon_context();
     // The packed atlas is derived from Rust's retained source pixels. EGL
     // context loss invalidates its GL residency, so release this CPU copy too;
     // the transactional candidate backend will repack from CachedAssets.

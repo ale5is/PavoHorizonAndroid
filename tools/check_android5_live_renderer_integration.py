@@ -648,7 +648,7 @@ else:
         "self.begin_frame(generation, frame_clear)?",
         "self.draw_end_sky(uv, &native_mvp)?;",
         "pavo_gles2_submit_frame_prefix_v1(",
-        "hand_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
     )
     positions = [runtime_frame.find(marker) for marker in ordered_calls]
     counts = [runtime_frame.count(marker) for marker in ordered_calls]
@@ -683,17 +683,28 @@ else:
     )
     post_hand_positions = [native_prefix_header.find(marker) for marker in post_hand_order]
     post_hand_callbacks = (
-        "9 => {",
-        "context.renderer.draw_entity_outline(context.mvp)?;",
-    "10 => Err(",
-        "11 => context.renderer.draw_lines(",
+        "10 => Err(",
+        "12 => {",
         "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
+        "13 => {",
         "context.egl.present()",
     )
     missing_post_hand_callbacks = [marker for marker in post_hand_callbacks if marker not in native_build]
+    post_hand_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+    native_post_hand = (
+        "if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)",
+        "handle->entity_outline_renderer.draw(mvp)",
+        "if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS)",
+        "hud_renderer.draw_screen_quads(",
+        "if (event_id == PAVO_FRAME_BARRIER_CROSSHAIR)",
+        "handle->line_renderer.draw(",
+    )
+    native_post_hand_positions = [post_hand_bridge.find(marker) for marker in native_post_hand]
     if (any(position < 0 for position in post_hand_positions)
             or post_hand_positions != sorted(post_hand_positions)
         or missing_post_hand_callbacks
+        or any(position < 0 for position in native_post_hand_positions)
+        or native_post_hand_positions != sorted(native_post_hand_positions)
         or "PAVO_FRAME_BARRIER_SCREEN_EFFECTS" not in read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
         or "decode_frame_v1_screen_quads(" not in read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
         or "hud_renderer.draw_screen_quads(" not in read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")):
@@ -1031,20 +1042,22 @@ else:
     border_stage = native_prefix_header.find("if (!barrier(8u))")
     see_through_stage = native_prefix_header.find("if (!draw_pass(10u))")
     hand_stage = native_prefix_header.find("if (!draw_pass(13u))")
-    post_hand_outline_stage = native_build.find("9 => {")
-    screen_stage = native_prefix_header.find("if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);")
-    crosshair_stage = native_build.find("11 => context.renderer.draw_lines(")
+    post_hand_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+    post_hand_outline_stage = post_hand_bridge.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)")
+    screen_stage = post_hand_bridge.find("if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS)")
+    crosshair_stage = post_hand_bridge.find("if (event_id == PAVO_FRAME_BARRIER_CROSSHAIR)")
     hud_stage = native_build.find("12 => {\n                *context.hud_ready = false;")
     present_stage = native_build.find("13 => {\n                if !context.surface_attached {")
     pass_positions = [end_sky_stage, prefix_stage]
-    post_hand_positions = [post_hand_outline_stage, crosshair_stage, hud_stage, present_stage]
+    post_hand_positions = [post_hand_outline_stage, screen_stage, crosshair_stage]
     prefix_positions = [prefix_lightning_stage, prefix_swirl_stage, prefix_additive_stage,
                         prefix_post_additive_stage, prefix_particle_stage, deferred_outline_stage,
                         translucent_crumbling_stage, clouds_stage, weather_stage, border_stage, see_through_stage, hand_stage]
     if (min(pass_positions + prefix_positions + post_hand_positions) < 0 or screen_stage < 0
             or pass_positions != sorted(pass_positions)
             or prefix_positions != sorted(prefix_positions)
-            or post_hand_positions != sorted(post_hand_positions)):
+            or post_hand_positions != sorted(post_hand_positions)
+            or hud_stage < 0 or present_stage < 0 or hud_stage > present_stage):
         blockers.append("GLES2 native Frame v1 body must retain world-pass order followed by post-Hand outline, screen, crosshair, HUD and present")
     entity_draw_calls = re.findall(
         r"self\.renderer\.draw_frame_entity_pass_v1\((.*?)\)\?;",
@@ -1055,7 +1068,7 @@ else:
         blockers.append("First-person Hand entity conversion/draw must be owned by the native Frame prefix, not a Rust tail call")
     for marker in (
         "pavo_gles2_submit_frame_prefix_v1(",
-        "hand_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
         "self.renderer.prepare_frame_crumbling_atlas_v1(&native_frame_fields)?;",
         "native_frame_fields.field(52)?.element_count() > 0",
     ):
@@ -2765,25 +2778,31 @@ else:
         "pavo_gles2_submit_frame_prefix_v1(",
     )
     line_draw_positions = [runtime_frame.find(marker) for marker in line_draw_order]
-    post_hand_draw_order = (
-        "9 => {",
-        "context.renderer.draw_entity_outline(context.mvp)?;",
-        "10 => Err(",
-        "11 => context.renderer.draw_lines(",
+    native_post_hand_draw_order = (
+        "if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)",
+        "handle->entity_outline_renderer.draw(mvp)",
+        "if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS)",
+        "hud_renderer.draw_screen_quads(",
+        "if (event_id == PAVO_FRAME_BARRIER_CROSSHAIR)",
+        "handle->line_renderer.draw(",
+    )
+    native_post_hand_draw_positions = [line_bridge.find(marker) for marker in native_post_hand_draw_order]
+    rust_post_hand_callbacks = (
         "12 => {",
         "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
         "13 => {",
         "context.egl.present()",
     )
-    post_hand_draw_positions = [native_build.find(marker) for marker in post_hand_draw_order]
-    if (any(position < 0 for position in line_draw_positions + post_hand_draw_positions)
-            or post_hand_draw_positions != sorted(post_hand_draw_positions)):
-        blockers.append("Frame v1 outline/screen/debug/HUD/present callbacks must follow gfx.rs post-Hand ordering")
+    rust_post_hand_positions = [native_build.find(marker) for marker in rust_post_hand_callbacks]
+    if (any(position < 0 for position in line_draw_positions + native_post_hand_draw_positions + rust_post_hand_positions)
+            or native_post_hand_draw_positions != sorted(native_post_hand_draw_positions)
+            or rust_post_hand_positions != sorted(rust_post_hand_positions)):
+        blockers.append("Frame v1 native outline/screen/crosshair and Rust HUD/present stages must follow gfx.rs post-Hand ordering")
     glowing_prepare = partial_frame.find("self.renderer.prepare_entity_outline(&self.glowing_scratch, drawable_size, &native_mvp)?;")
     glowing_clear = partial_frame.find("let framebuffer_size = self.begin_frame(generation, frame_clear)?;")
     hand_prefix_stage = native_prefix_header.find("if (!draw_pass(13u))")
-    glowing_draw = native_build.find("context.renderer.draw_entity_outline(context.mvp)?;")
-    crosshair_draw = native_build.find("11 => context.renderer.draw_lines(")
+    glowing_draw = line_bridge.find("handle->entity_outline_renderer.draw(mvp)")
+    crosshair_draw = line_bridge.find("handle->line_renderer.draw(")
     prefix_submit = partial_frame.find("pavo_gles2_submit_frame_prefix_v1(")
     if (hand_prefix_stage < 0 or min(glowing_prepare, glowing_clear, prefix_submit) < 0
             or not glowing_prepare < glowing_clear < prefix_submit
@@ -2813,8 +2832,6 @@ else:
         "native_frame_fields.field(40)?, &mut self.glowing_scratch",
         "self.renderer.prepare_entity_outline(&self.glowing_scratch, drawable_size, &native_mvp)?;",
         "glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex]",
-        "9 => {",
-        "context.renderer.draw_entity_outline(context.mvp)?;",
     )
     missing_outline_egl = [marker for marker in outline_egl_markers if marker not in egl]
     if missing_outline_egl:
@@ -2951,7 +2968,7 @@ else:
         "self.end_sky_cache = None;",
         "let draw_celestial = !frame_underwater && !frame_sky_blocked",
         "pavo_gles2_submit_frame_prefix_v1(",
-        "hand_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
     )
     missing_hand = [marker for marker in hand_contract if marker not in partial_frame]
     if missing_hand:
@@ -3147,8 +3164,8 @@ else:
         "if draw_vanilla_sky {",
         "self.renderer.draw_sky_background(",
         "let sky_inverse_view = frame_view.view.inverse().to_cols_array();",
-        "frame_prefix_dark_disc_barrier",
-        "frame_prefix_night_stars_barrier",
+        "sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,",
+        "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),",
         "pavo_gles2_submit_frame_prefix_v1(",
     )
     missing_sky_runtime = [marker for marker in sky_runtime_contract if marker not in egl]
@@ -3179,9 +3196,12 @@ else:
     sky_draw_call_at = egl.find("self.renderer.draw_sky_background(", sky_draw_at)
     sky_end_at = egl.find("self.draw_end_sky(uv, &native_mvp)?")
     prefix_submit_at = egl.find("pavo_gles2_submit_frame_prefix_v1(")
-    terrain_barrier_at = egl.find("2 => frame_prefix_night_stars_barrier", prefix_submit_at)
-    if not (0 <= sky_init_at < sky_clear_at < sky_draw_at < sky_draw_call_at < prefix_submit_at < terrain_barrier_at) or sky_end_at < 0 or sky_end_at > prefix_submit_at:
-        blockers.append("Vanilla sky must draw after clear and before the prefix; stars/dark disc must use ordered prefix barriers")
+    sky_native_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+    stars_native_event = sky_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS)")
+    dark_disc_native_event = sky_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)")
+    if not (0 <= sky_init_at < sky_clear_at < sky_draw_at < sky_draw_call_at < prefix_submit_at
+            and 0 <= stars_native_event < dark_disc_native_event) or sky_end_at < 0 or sky_end_at > prefix_submit_at:
+        blockers.append("Vanilla sky must draw after clear and before the prefix; native stars/dark disc must use ordered Frame barriers")
     sky_cpp_contract = (
         "GL_FRAGMENT_PRECISION_HIGH",
         "GL_MAX_FRAGMENT_UNIFORM_VECTORS",
@@ -3204,8 +3224,9 @@ else:
         blockers.append("Android native build does not compile the GLES2 sky background source")
     if "cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end)" not in sky_patcher:
         blockers.append("Sky patcher must transport the exact upstream cloud_end value, not reuse sky_end")
-    if "context.renderer.draw_sky_background(" not in sky_patcher:
-        blockers.append("Dark-disc sky callback is not connected to the synchronous Frame prefix barrier")
+    if ("native_dark_disc_args" not in sky_patcher or "3 => Err(" not in native_build
+            or "handle->sky_background.draw(" not in sky_native_bridge):
+        blockers.append("Dark-disc sky inputs, fail-closed Rust route and native Frame barrier are not connected")
     if "gles2-sky-background.py" not in diagnostic_workflow or "gles2-sky-background-check.py" not in diagnostic_workflow or "test_gles2_sky_background.py" not in diagnostic_workflow:
         blockers.append("Diagnostic workflow must apply and validate the sky pass before the live-renderer gate")
     if "frame.dark_disc" not in sky_patcher or "dark_disc_gate" not in sky_patcher or 'Some("the dark disc")' in egl:
@@ -3226,8 +3247,8 @@ else:
         "if frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky {",
         "self.renderer.prepare_stars(&self.star_vertices)?",
         "frame_stars,",
-        "frame_prefix_night_stars_barrier",
-        "context.renderer.draw_stars(&matrix, brightness)?;",
+        "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
+        "2 => Err(",
     )
     missing_stars_runtime = [marker for marker in stars_runtime_contract if marker not in egl]
     if missing_stars_runtime or "|| frame.stars.is_some()" in egl:
@@ -3256,9 +3277,7 @@ else:
     )]
     if any(position < 0 for position in prefix_order) or prefix_order != sorted(prefix_order):
         blockers.append("Frame submit prefix stage order must be Celestial, stars, dark disc, opaque terrain, then entity passes")
-    for marker in ("fn frame_prefix_night_stars_barrier(", "fn frame_prefix_dark_disc_barrier(",
-                   "2 => frame_prefix_night_stars_barrier(context)", "3 => frame_prefix_dark_disc_barrier(context)",
-                   "1 => Runtime::draw_sections_parts("):
+    for marker in ("2 => Err(", "3 => Err(", "1 => Runtime::draw_sections_parts("):
         if marker not in egl:
             blockers.append("Frame prefix Rust callback dispatch is missing " + marker)
     for marker in (
@@ -3266,7 +3285,8 @@ else:
         "decode_frame_v1_bool32(native_frame_fields.field(21)?, 21)",
         "decode_frame_v1_bool32(native_frame_fields.field(22)?, 22)",
         "frame_skybox && !frame_underwater && !frame_sky_blocked && !frame_end_sky",
-        "gles2_star_triangles()", "context.renderer.draw_stars(&matrix, brightness)?;",
+        "gles2_star_triangles()",
+        "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
     ):
         if marker not in stars_patcher:
             blockers.append("Night stars patcher is missing " + marker)

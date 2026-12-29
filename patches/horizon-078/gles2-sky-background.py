@@ -75,8 +75,10 @@ elif sky_header_counts != (1, 1):
 bridge_h.write_text(h, encoding="utf-8")
 
 cpp = bridge_cpp.read_text(encoding="utf-8")
-cpp = once(cpp, '#include "gles2_hud_renderer.h"\n', '#include "gles2_hud_renderer.h"\n#include "gles2-sky-background.h"\n', "bridge include")
-cpp = once(cpp, "    pavo::Gles2HudRenderer hud_renderer;\n", "    pavo::Gles2HudRenderer hud_renderer;\n    pavo::Gles2SkyBackground sky_background;\n", "bridge owner")
+if '#include "gles2-sky-background.h"' not in cpp:
+    cpp = once(cpp, '#include "gles2_hud_renderer.h"\n', '#include "gles2_hud_renderer.h"\n#include "gles2-sky-background.h"\n', "bridge include")
+if "pavo::Gles2SkyBackground sky_background;" not in cpp:
+    cpp = once(cpp, "    pavo::Gles2HudRenderer hud_renderer;\n", "    pavo::Gles2HudRenderer hud_renderer;\n    pavo::Gles2SkyBackground sky_background;\n", "bridge owner")
 if "handle->sky_background.release();" not in cpp:
     cpp = once(cpp, "    delete handle;", "    handle->sky_background.release();\n    delete handle;", "bridge release")
 if "handle->sky_background.abandon_context();" not in cpp:
@@ -273,7 +275,12 @@ dark_disc_draw = """        // Horizon draws the dark disc after celestial bodie
         }
 """
 dark_disc_anchor = '        // Match Horizon\'s entity ordering around the opaque and translucent terrain passes.\n'
-if "fn frame_prefix_dark_disc_barrier(" in rt:
+if "pavo_gles2_submit_frame_prefix_v1(" in rt:
+    native_dark_disc_args = "sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,"
+    native_dark_disc_tail = "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),"
+    if native_dark_disc_args not in rt or native_dark_disc_tail not in rt or "3 => Err(" not in rt:
+        raise SystemExit("Native Frame prefix DARK_DISC matrix/fog handoff or Rust fail-closed route is missing")
+elif "fn frame_prefix_dark_disc_barrier(" in rt:
     context_defaults = (
         ("            draw_dark_disc: false,\n", "            draw_dark_disc,\n"),
         ("            sky_inverse_view: [0.0; 16],\n", "            sky_inverse_view,\n"),

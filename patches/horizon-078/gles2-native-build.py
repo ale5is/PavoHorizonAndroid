@@ -2764,6 +2764,16 @@ unsafe extern "C" {
         stars_clip_from_sky: *const f32,
         stars_brightness: f32,
         draw_stars: i32,
+        sky_inverse_view: *const f32,
+        sky_aspect: f32,
+        sky_tan_half_fov: f32,
+        sky_fog_color: *const f32,
+        sky_color: *const f32,
+        sky_sunrise: *const f32,
+        sky_sunrise_fan: *const f32,
+        sky_fog_end: f32,
+        cloud_fog_end: f32,
+        draw_dark_disc: i32,
         frame_camera: *const f64,
         mvp: *const f32,
         hand_mvp: *const f32,
@@ -6093,17 +6103,6 @@ impl Runtime {
             debug_lines: &frame_debug_lines,
             debug_lines_on_top: &frame_debug_lines_on_top,
             framebuffer_size,
-            // Later sky/stars patchers populate these no-op callback payloads
-            // without changing this generated Runtime's borrow topology.
-            frame_stars: None,
-            draw_dark_disc: false,
-            sky_inverse_view: [0.0; 16],
-            aspect: 1.0,
-            tan_half_fov: 1.0,
-            sky_color: [0.0; 3],
-            sunrise_color: [0.0; 4],
-            sky_sunrise_fan: [[0.0; 4]; 32],
-            sky_fog_end: 0.0,
             cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end),
             egl,
             surface_attached: *surface_attached,
@@ -6124,6 +6123,9 @@ impl Runtime {
                 native_frame_fields.frame_id, native_frame_fields.window_generation,
                 i32::from(draw_celestial),
                 stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),
+                sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,
+                native_fog_color.as_ptr(), frame_sky.sky_color.as_ptr(), frame_sky.sunrise_color.as_ptr(),
+                sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),
                 frame_camera.as_ptr(),
                 native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),
                 native_fog_color.as_ptr(), native_fog_range.as_ptr(),
@@ -6143,7 +6145,7 @@ impl Runtime {
                 1 => "cache identity validation",
                 2 => "Celestial entity pass",
                 3 => "NIGHT_STARS native pass",
-                4 => "DARK_DISC Rust barrier",
+                4 => "DARK_DISC native pass",
                 5 => "OPAQUE_TERRAIN Rust barrier",
                 6 => "Default entity pass",
                 7 => "Text entity pass",
@@ -6332,14 +6334,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     debug_lines: &'a [[f32; 8]],
     debug_lines_on_top: &'a [[f32; 8]],
     framebuffer_size: [u32; 2],
-    draw_dark_disc: bool,
-    sky_inverse_view: [f32; 16],
-    aspect: f32,
-    tan_half_fov: f32,
-    sky_color: [f32; 3],
-    sunrise_color: [f32; 4],
-    sky_sunrise_fan: [[f32; 4]; 32],
-    sky_fog_end: f32,
     cloud_fog_end: f32,
     egl: &'a EglOwner,
     surface_attached: bool,
@@ -6349,26 +6343,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],
     frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,
     error: Option<String>,
-}
-
-fn frame_prefix_dark_disc_barrier(
-    context: &mut OpaqueTerrainBarrierContext<'_>,
-) -> Result<(), String> {
-    if context.draw_dark_disc {
-        context.renderer.draw_sky_background(
-            &context.sky_inverse_view,
-            context.aspect,
-            context.tan_half_fov,
-            context.fog_color,
-            &context.sky_color,
-            &context.sunrise_color,
-            &context.sky_sunrise_fan,
-            context.sky_fog_end,
-            context.cloud_fog_end,
-            true,
-        )?;
-    }
-    Ok(())
 }
 
 unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
@@ -6382,7 +6356,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
             2 => Err(
                 "Frame v1 night stars must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
-            3 => frame_prefix_dark_disc_barrier(context),
+            3 => Err(
+                "Frame v1 dark disc must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             1 => Runtime::draw_sections_parts(
                 context.renderer,
                 context.retiring_lods,

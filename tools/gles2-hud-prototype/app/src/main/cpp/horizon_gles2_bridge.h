@@ -113,7 +113,7 @@ int pavo_gles2_draw_frame_lightning_v1(
     const float fog_color[4], const float fog_range[4],
     float glint_alpha, float glint_ticks, int nether_lighting);
 // Partial synchronous Frame v1 prefix only: Celestial -> Rust NIGHT_STARS,
-// DARK_DISC and OPAQUE_TERRAIN barriers -> Default/Text/TranslucentItem/
+// native NIGHT_STARS and DARK_DISC -> OPAQUE_TERRAIN -> Default/Text/TranslucentItem/
 // CrumblingOpaque/Shadow/WaterMask -> Lightning/EnergySwirl/Additive ->
 // Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
 // deferred outline barrier -> CrumblingTranslucent -> cloud/weather/border
@@ -132,6 +132,9 @@ int pavo_gles2_submit_frame_prefix_v1(
     std::uint32_t window_generation,
     int draw_celestial,
     const float stars_clip_from_sky[16], float stars_brightness, int draw_stars,
+    const float sky_inverse_view[16], float sky_aspect, float sky_tan_half_fov,
+    const float sky_fog_color[4], const float sky_color[3], const float sky_sunrise[4],
+    const float sky_sunrise_fan[128], float sky_fog_end, float cloud_fog_end, int draw_dark_disc,
     const double frame_camera[3],
     const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16],
     const float camera_position[3],

@@ -93,11 +93,19 @@ if min(crosshair_event, crosshair_field, crosshair_draw, crosshair_error) < 0 or
     raise SystemExit("FAIL: debug crosshair must consume validated Frame v1 field 34 natively before HUD")
 if "const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16]" not in bridge_header:
     raise SystemExit("FAIL: native Frame prefix does not receive the vanilla crosshair projection")
+if "const float sky_inverse_view[16], float sky_aspect, float sky_tan_half_fov" not in bridge_header:
+    raise SystemExit("FAIL: native Frame prefix does not receive the prevalidated dark-disc sky inputs")
 stars_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS)")
 stars_draw = bridge_cpp.find("handle->stars_renderer.draw(stars_clip_from_sky, stars_brightness)", stars_event)
 stars_error = bridge_cpp.find("handle->stars_renderer.last_error()", stars_draw)
 if min(stars_event, stars_draw, stars_error) < 0 or not stars_event < stars_draw < stars_error:
     raise SystemExit("FAIL: NIGHT_STARS must draw through the prepared native stars renderer")
+dark_disc_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)")
+dark_disc_draw = bridge_cpp.find("handle->sky_background.draw(", dark_disc_event)
+dark_disc_error = bridge_cpp.find("handle->sky_background.last_error()", dark_disc_draw)
+if min(dark_disc_event, dark_disc_draw, dark_disc_error) < 0 or not dark_disc_event < dark_disc_draw < dark_disc_error:
+    raise SystemExit("FAIL: dark disc must draw through the initialized native sky renderer")
+print("PASS: DARK_DISC is consumed natively by the prepared GLES2 sky renderer")
 print("PASS: NIGHT_STARS is consumed natively from the pre-prepared stars VBO")
 print("PASS: debug crosshair is consumed natively from Frame v1 field 34")
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
@@ -285,6 +293,8 @@ for marker in (
     "pub(crate) fn decode_frame_v1_entity_outline_vertices_into(",
     "native.color = color.to_le_bytes();",
     "stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),",
+    "sky_inverse_view.as_ptr(), aspect, frame_view.tan_half_fov,",
+    "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),",
     "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
     "23 => \"first-person Hand depth clear/entity pass\"",
 ):
@@ -330,6 +340,9 @@ native_frame_patcher = (Path(__file__).resolve().parents[1] / "patches/horizon-0
 for marker in (
     "2 => Err(",
     "Frame v1 night stars must be consumed by the native FrameViewV1 stage",
+    "3 => Err(",
+    "Frame v1 dark disc must be consumed by the native FrameViewV1 stage",
+    "4 => \"DARK_DISC native pass\"",
     "9 => Err(",
     "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",
