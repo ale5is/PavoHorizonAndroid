@@ -131,6 +131,32 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("inputs.build_armv7_apk", library_build)
         self.assertIn('sdkmanager --install "platforms;android-35"', sdk_install)
 
+    def test_armv7_apk_path_never_builds_or_smoke_tests_x86(self):
+        armv7_start = self.workflow.index("- name: Build optimized public ARMv7 API-22 GLES2 APK")
+        armv7_end = self.workflow.index("\n      - name:", armv7_start + 1)
+        armv7 = self.workflow[armv7_start:armv7_end]
+        x86_start = self.workflow.index("- name: Install x86 Rust target and build API-22 emulator APK")
+        x86_end = self.workflow.index("\n      - name:", x86_start + 1)
+        x86 = self.workflow[x86_start:x86_end]
+        smoke_start = self.workflow.index("- name: Smoke-test x86 APK on Android 5.1/API-22 emulator")
+        smoke_end = self.workflow.index("\n      - name:", smoke_start + 1)
+        smoke = self.workflow[smoke_start:smoke_end]
+        evidence_start = self.workflow.index("- name: Upload Android 5 emulator smoke evidence")
+        evidence_end = self.workflow.index("\n      - name:", evidence_start + 1)
+        evidence = self.workflow[evidence_start:evidence_end]
+        self.assertIn("inputs.build_armv7_apk", armv7)
+        self.assertNotIn("inputs.build_x86_apk", armv7)
+        self.assertNotIn("[x86-apk-validation]", armv7)
+        self.assertIn("inputs.build_x86_apk", x86)
+        self.assertNotIn("inputs.build_armv7_apk", x86)
+        self.assertIn("inputs.build_x86_apk", smoke)
+        self.assertNotIn("inputs.build_armv7_apk", smoke)
+        self.assertIn("inputs.build_x86_apk", evidence)
+        self.assertNotIn("inputs.build_armv7_apk", evidence)
+        self.assertIn("build_x86_apk:", self.workflow)
+        self.assertIn("build_x86_apk:\n        description:", self.workflow)
+        self.assertIn("default: false", self.workflow[self.workflow.index("build_x86_apk:"):self.workflow.index("permissions:")])
+
     def test_android5_emulator_smoke_uses_ps_not_unavailable_pidof(self):
         self.assertIn("adb shell ps", self.workflow)
         self.assertIn("grep -F dev.horizon.android.dev", self.workflow)
@@ -205,6 +231,19 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("pub(crate) fn draw_border(", native_build)
         self.assertIn("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)", bridge)
         self.assertIn("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", bridge)
+
+    def test_deferred_outline_draw_is_native_and_rust_callback_fails_closed(self):
+        native_build = NATIVE_BUILD_PATCHER.read_text(encoding="utf-8")
+        bridge = BRIDGE_CPP.read_text(encoding="utf-8")
+        self.assertIn("5 => Err(", native_build)
+        self.assertIn("Frame v1 deferred outline must be consumed by the native FrameViewV1 stage", native_build)
+        self.assertIn("17 => \"deferred outline native pass\"", native_build)
+        self.assertIn("if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)", bridge)
+        self.assertIn("handle, outline_secondary, outline_secondary_count", bridge)
+        self.assertIn("handle, outline_primary, outline_primary_count", bridge)
+        self.assertIn("outline_primary_count > 16384u", bridge)
+        self.assertIn("outline_secondary_count > 16384u", bridge)
+        self.assertIn("Frame v1 native deferred-outline pass failed; later stages were not submitted", bridge)
 
     def test_host_bridge_compile_includes_patcher_owned_sky_header(self):
         start = self.workflow.index("- name: Host-compile the GLES2 HUD and screen-effects renderer")

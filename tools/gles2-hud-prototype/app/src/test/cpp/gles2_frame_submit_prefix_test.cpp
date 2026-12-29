@@ -31,7 +31,7 @@ void test_exact_prefix_order() {
         200u, 201u, 202u, 203u, 204u, 205u, 212u, 206u, 209u,
         304u,       // synchronous post-Additive early-outline/debug/translucent-terrain callback
         207u,       // native TranslucentParticle after the callback
-        305u,       // deferred outline Rust barrier
+        305u,       // native deferred-outline pass
         208u,       // native CrumblingTranslucent
         306u,       // native clouds pass
         307u,       // native weather pass

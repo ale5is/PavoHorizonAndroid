@@ -82,6 +82,8 @@ cloud_ready_at = native_patcher.find("self.cloud_vbo.is_ready(self.context_gener
 cloud_clear_at = native_patcher.find("self.begin_frame(generation, frame_clear)?")
 barrier_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
 barrier = native_patcher[barrier_start:] if barrier_start >= 0 else ""
+outline_event = barrier.find("5 => Err(")
+outline_fail_closed = barrier.find("Frame v1 deferred outline must be consumed by the native FrameViewV1 stage", outline_event)
 cloud_event = barrier.find("6 => Err(")
 cloud_fail_closed = barrier.find("Frame v1 clouds must be consumed by the native FrameViewV1 stage", cloud_event)
 weather_event = barrier.find("7 => Err(")
@@ -91,6 +93,10 @@ border_fail_closed = barrier.find("Frame v1 world border must be consumed by the
 native_weather_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
 native_weather_draw = bridge_template.find("handle->weather_renderer.draw(", native_weather_event)
 native_weather_error = bridge_template.find("handle->weather_renderer.last_error()", native_weather_draw)
+native_outline_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)")
+native_outline_secondary = bridge_template.find("pavo_gles2_draw_lines(", native_outline_event)
+native_outline_primary = bridge_template.find("pavo_gles2_draw_lines(", native_outline_secondary + 1)
+native_outline_error = bridge_template.find("return false;", native_outline_primary)
 native_cloud_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
 native_cloud_draw = bridge_template.find("pavo_gles2_draw_clouds(", native_cloud_event)
 native_cloud_error = bridge_template.find("return false;", native_cloud_draw)
@@ -101,10 +107,11 @@ weather_stage = frame_prefix.find("if (!barrier(7u)) return fail(FrameSubmitPref
 border_stage = frame_prefix.find("if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);")
 see_through_stage = frame_prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
 if not (0 <= prepare_at < clear_at and 0 <= cloud_prepare_at < cloud_ready_at < cloud_clear_at
-        and 0 <= cloud_event < cloud_fail_closed < weather_event < weather_fail_closed < border_event < border_fail_closed
+        and 0 <= outline_event < outline_fail_closed < cloud_event < cloud_fail_closed < weather_event < weather_fail_closed < border_event < border_fail_closed
+        and 0 <= native_outline_event < native_outline_secondary < native_outline_primary < native_outline_error
         and 0 <= native_cloud_event < native_cloud_draw < native_cloud_error
         and 0 <= native_weather_event < native_weather_draw < native_weather_error
-        and native_cloud_event < native_weather_event
+        and native_outline_event < native_cloud_event < native_weather_event
         and native_weather_event < native_border_event < native_border_draw < native_border_error
         and 0 <= weather_stage < border_stage < see_through_stage):
     blockers.append("Runtime must prepare cloud and border VBOs/check residency before clear, then draw native clouds/weather/border in Frame order")
@@ -174,6 +181,19 @@ require(native_patcher, (
     'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(',
     "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+    "5 => Err(",
+    "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+    "17 => \"deferred outline native pass\"",
+    "outline_primary.as_ptr().cast::<f32>()",
+    "outline_primary.len()",
+    "outline_secondary.as_ptr().cast::<f32>()",
+    "outline_secondary.len()",
+    "i32::from(frame_outline_after_terrain)",
+    "i32::from(frame_outline_high_contrast)",
+    "native_fog_color.as_ptr()",
+    "native_fog_range.as_ptr()",
+    "framebuffer_size[0] as f32",
+    "framebuffer_size[1] as f32",
     "6 => Err(",
     "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
     "self.cloud_vbo.is_ready(self.context_generation)",
@@ -185,6 +205,9 @@ require(native_patcher, (
     "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr())",
 ), "Native source copy, compilation and Cargo rerun tracking")
 require(bridge_template, (
+    "PAVO_FRAME_BARRIER_DEFERRED_OUTLINE",
+    "pavo_gles2_draw_lines(\n                            handle, outline_secondary, outline_secondary_count",
+    "pavo_gles2_draw_lines(\n                        handle, outline_primary, outline_primary_count",
     "PAVO_FRAME_BARRIER_CLOUDS", "pavo_gles2_draw_clouds(",
     "PAVO_FRAME_BARRIER_WEATHER", "handle->weather_renderer.draw(",
     "handle->weather_renderer.last_error()",

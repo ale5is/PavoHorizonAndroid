@@ -106,6 +106,15 @@ dark_disc_error = bridge_cpp.find("handle->sky_background.last_error()", dark_di
 if min(dark_disc_event, dark_disc_draw, dark_disc_error) < 0 or not dark_disc_event < dark_disc_draw < dark_disc_error:
     raise SystemExit("FAIL: dark disc must draw through the initialized native sky renderer")
 print("PASS: DARK_DISC is consumed natively by the prepared GLES2 sky renderer")
+outline_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)")
+outline_secondary_draw = bridge_cpp.find("pavo_gles2_draw_lines(", outline_event)
+outline_primary_draw = bridge_cpp.find("pavo_gles2_draw_lines(", outline_secondary_draw + 1)
+outline_error = bridge_cpp.find("return false;", outline_primary_draw)
+if min(outline_event, outline_secondary_draw, outline_primary_draw, outline_error) < 0 or not outline_event < outline_secondary_draw < outline_primary_draw < outline_error:
+    raise SystemExit("FAIL: deferred outline must draw secondary then primary through the native GLES2 line renderer")
+if "Frame v1 native deferred-outline pass failed; later stages were not submitted" not in bridge_cpp:
+    raise SystemExit("FAIL: native deferred-outline failure must stop the ordered Frame prefix")
+print("PASS: DEFERRED_OUTLINE is consumed natively by the owner-thread line renderer")
 clouds_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
 clouds_draw = bridge_cpp.find("pavo_gles2_draw_clouds(", clouds_event)
 clouds_error = bridge_cpp.find("return false;", clouds_draw)
@@ -138,8 +147,8 @@ border_draw = bridge_cpp.find("pavo_gles2_draw_border(handle, mvp, &transforms, 
 border_error = bridge_cpp.find("return false;", border_draw)
 if min(border_event, border_draw, border_error) < 0 or not border_event < border_draw < border_error:
     raise SystemExit("FAIL: world border must draw through the prepared native GLES2 border renderer")
-if not dark_disc_event < clouds_event < weather_event < border_event:
-    raise SystemExit("FAIL: native Frame sky/cloud/weather/border event dispatch order changed")
+if not dark_disc_event < outline_event < clouds_event < weather_event < border_event:
+    raise SystemExit("FAIL: native Frame sky/outline/cloud/weather/border event dispatch order changed")
 if "Frame v1 native world-border pass failed; later stages were not submitted" not in bridge_cpp:
     raise SystemExit("FAIL: native world-border failure must stop the ordered Frame prefix")
 print("PASS: WORLD_BORDER is consumed natively from the pre-cleared prepared field-58 VBO")
@@ -385,6 +394,9 @@ for marker in (
     "6 => Err(",
     "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
     "19 => \"clouds native pass\"",
+    "5 => Err(",
+    "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+    "17 => \"deferred outline native pass\"",
     "8 => Err(",
     "Frame v1 world border must be consumed by the native FrameViewV1 stage",
     "21 => \"world-border native pass\"",
@@ -403,6 +415,11 @@ for marker in (
     "const float cloud_offset[3]",
     "const float cloud_colors[16]",
     "const float cloud_white_uv[2], int draw_clouds",
+    "const float* outline_primary, std::size_t outline_primary_count",
+    "const float* outline_secondary, std::size_t outline_secondary_count",
+    "int draw_outline, int outline_high_contrast",
+    "const float outline_fog_color[4], const float outline_fog_range[4]",
+    "float framebuffer_width, float framebuffer_height",
     "const float border_color[4]",
     "const float border_model_offset[3]",
     "const std::uint32_t* border_sides",

@@ -2776,6 +2776,16 @@ unsafe extern "C" {
         cloud_colors: *const f32,
         cloud_white_uv: *const f32,
         draw_clouds: i32,
+        outline_primary: *const f32,
+        outline_primary_count: usize,
+        outline_secondary: *const f32,
+        outline_secondary_count: usize,
+        draw_outline: i32,
+        outline_high_contrast: i32,
+        outline_fog_color: *const f32,
+        outline_fog_range: *const f32,
+        framebuffer_width: f32,
+        framebuffer_height: f32,
         border_color: *const f32,
         border_model_offset: *const f32,
         border_texture_offset: f32,
@@ -6109,6 +6119,16 @@ impl Runtime {
                 cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),
                 cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),
                 i32::from(draw_clouds),
+                if frame_outline_after_terrain { outline_primary.as_ptr().cast::<f32>() } else { std::ptr::null() },
+                if frame_outline_after_terrain { outline_primary.len() } else { 0 },
+                if frame_outline_after_terrain && frame_outline_high_contrast { outline_secondary.as_ptr().cast::<f32>() } else { std::ptr::null() },
+                if frame_outline_after_terrain && frame_outline_high_contrast { outline_secondary.len() } else { 0 },
+                i32::from(frame_outline_after_terrain),
+                i32::from(frame_outline_high_contrast),
+                if frame_outline_after_terrain { native_fog_color.as_ptr() } else { std::ptr::null() },
+                if frame_outline_after_terrain { native_fog_range.as_ptr() } else { std::ptr::null() },
+                framebuffer_size[0] as f32,
+                framebuffer_size[1] as f32,
                 frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr()),
                 frame_border_draw.map_or(std::ptr::null(), |border| border.model_offset.as_ptr()),
                 frame_border_draw.map_or(0.0, |border| border.texture_offset),
@@ -6141,7 +6161,7 @@ impl Runtime {
                 14 => "Additive entity pass",
                 15 => "post-Additive early-outline/debug/translucent-terrain Rust barrier",
                 16 => "TranslucentParticle entity pass",
-                17 => "deferred outline Rust barrier",
+                17 => "deferred outline native pass",
                 18 => "CrumblingTranslucent entity pass",
                 19 => "clouds native pass",
                 20 => "weather native pass",
@@ -6397,23 +6417,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
                     true,
                 )
             }
-            5 => {
-                if context.outline_after_terrain && !context.outline_primary.is_empty() {
-                    if context.outline_high_contrast {
-                        context.renderer.draw_lines(
-                            context.outline_secondary, context.mvp, context.fog_color, context.fog_range,
-                            context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
-                            1.0 - 1.0 / 4096.0, true, true, false, true,
-                        )?;
-                    }
-                    context.renderer.draw_lines(
-                        context.outline_primary, context.mvp, context.fog_color, context.fog_range,
-                        context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
-                        1.0 - 1.0 / 4096.0, true, true, true, true,
-                    )?;
-                }
-                Ok(())
-            }
+            5 => Err(
+                "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             6 => Err(
                 "Frame v1 clouds must be consumed by the native FrameViewV1 stage".to_owned(),
             ),

@@ -247,13 +247,14 @@ ordered(post_additive, (
 ), "early outline/debug/translucent terrain callback order")
 runtime_start = BUILD.find("let submit_code = unsafe {")
 runtime_tail = BUILD[runtime_start:]
-ordered(callback, ("5 => {", "6 => Err(",
+ordered(callback, ("5 => Err(", "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+                   "6 => Err(",
                    "Frame v1 clouds must be consumed by the native FrameViewV1 stage", "7 => Err(",
                    "Frame v1 weather must be consumed by the native FrameViewV1 stage",
                    "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage"),
         "deferred outline/native-cloud/native-weather/native-border callback order")
 for marker in (
-    "context.outline_after_terrain && !context.outline_primary.is_empty()",
+    "5 => Err(", "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
     "6 => Err(",
     "Frame v1 clouds must be consumed by the native FrameViewV1 stage", "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage",
@@ -262,6 +263,9 @@ for marker in (
     require(callback, marker, "post-translucent Rust callback implementation")
 ordered(BRIDGE, (
     "if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)",
+    "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)",
+    "handle, outline_secondary, outline_secondary_count",
+    "handle, outline_primary, outline_primary_count",
     "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)",
     "pavo_gles2_draw_clouds(",
     "if (event_id == PAVO_FRAME_BARRIER_WEATHER)",
@@ -269,11 +273,19 @@ ordered(BRIDGE, (
     "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)",
     "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
     "if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)",
-), "native Frame v1 sky/cloud/weather/border/post-Hand barrier order")
+), "native Frame v1 sky/deferred-outline/cloud/weather/border/post-Hand barrier order")
 require(BUILD, "self.cloud_vbo.is_ready(self.context_generation)", "pre-clear cloud VBO residency gate for native event 6")
 require(BUILD, "cloud_fog_end,", "validated cloud fog end shared by native dark-disc and cloud passes")
+for marker in (
+    "outline_primary.as_ptr().cast::<f32>()", "outline_primary.len()",
+    "outline_secondary.as_ptr().cast::<f32>()", "outline_secondary.len()",
+    "i32::from(frame_outline_after_terrain)", "i32::from(frame_outline_high_contrast)",
+    "native_fog_color.as_ptr()", "native_fog_range.as_ptr()",
+    "framebuffer_size[0] as f32", "framebuffer_size[1] as f32",
+):
+    require(BUILD, marker, "native deferred-outline synchronous input forwarding")
 ordered(runtime_tail, (
-    "if submit_code != 1 {", "17 => \"deferred outline Rust barrier\"",
+    "if submit_code != 1 {", "17 => \"deferred outline native pass\"",
     "18 => \"CrumblingTranslucent entity pass\"", "19 => \"clouds native pass\"",
     "20 => \"weather native pass\"", "21 => \"world-border native pass\"",
     "22 => \"SeeThrough entity pass\"", "23 => \"first-person Hand depth clear/entity pass\"",
@@ -285,6 +297,7 @@ for marker in (
     "FrameSubmitPrefixStageV1::PostAdditiveTerrainBarrier",
     "FrameSubmitPrefixStageV1::TranslucentParticle",
     "FrameSubmitPrefixStageV1::DeferredOutlineBarrier",
+    "305u,       // native deferred-outline pass",
     "FrameSubmitPrefixStageV1::CrumblingTranslucent",
     "FrameSubmitPrefixStageV1::CloudsBarrier",
     "FrameSubmitPrefixStageV1::WeatherBarrier",

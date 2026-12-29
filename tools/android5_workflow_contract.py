@@ -8,6 +8,8 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     armv7_push_build_condition = "if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[armv7-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_library)"
     android_sdk_setup_step = "- name: Install API-22 NDK and Rust ARMv7 target for the explicitly requested library build"
     apk_push_build_condition = "github.event_name == 'push' && contains(github.event.head_commit.message, '[android5-apk-validation]')"
+    x86_apk_push_condition = "github.event_name == 'push' && contains(github.event.head_commit.message, '[x86-apk-validation]')"
+    x86_apk_dispatch_condition = "github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_x86_apk"
     armv7_build_command = 'cargo "+$RUST_TOOLCHAIN" build --release --manifest-path crates/horizon-android/Cargo.toml --target armv7-linux-androideabi --lib --no-default-features --features audio,android5-low-memory'
     x86_push_build_condition = "if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[x86-api22-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_x86_library)"
     x86_build_command = 'cargo "+$RUST_TOOLCHAIN" build --release --manifest-path crates/horizon-android/Cargo.toml --target i686-linux-android --lib --no-default-features --features audio,android5-low-memory'
@@ -40,14 +42,64 @@ def workflow_contract_blockers(diagnostic_workflow: str) -> list[str]:
     if (
         "build_x86_library:" not in diagnostic_workflow
         or diagnostic_workflow.count("inputs.run_validation && inputs.build_x86_library") != 5
-        or diagnostic_workflow.count(x86_push_build_condition) != 5
+        or diagnostic_workflow.count(x86_push_build_condition) != 3
         or diagnostic_workflow.count(x86_build_command) != 1
     ):
         blockers.append("The x86/API-22 emulator library build and artifact must require the manual input or one-shot [x86-api22-validation] commit marker")
 
+    armv7_apk_start = diagnostic_workflow.find("- name: Build optimized public ARMv7 API-22 GLES2 APK")
+    armv7_apk_end = diagnostic_workflow.find("\n      - ", armv7_apk_start + 1) if armv7_apk_start >= 0 else -1
+    armv7_apk_step = diagnostic_workflow[armv7_apk_start:armv7_apk_end if armv7_apk_end >= 0 else len(diagnostic_workflow)]
+    x86_apk_start = diagnostic_workflow.find("- name: Install x86 Rust target and build API-22 emulator APK")
+    x86_apk_end = diagnostic_workflow.find("\n      - ", x86_apk_start + 1) if x86_apk_start >= 0 else -1
+    x86_apk_step = diagnostic_workflow[x86_apk_start:x86_apk_end if x86_apk_end >= 0 else len(diagnostic_workflow)]
+    x86_apk_input_start = diagnostic_workflow.find("      build_x86_apk:")
+    x86_apk_input_end = diagnostic_workflow.find("\npermissions:", x86_apk_input_start + 8) if x86_apk_input_start >= 0 else -1
+    x86_apk_input = diagnostic_workflow[x86_apk_input_start:x86_apk_input_end if x86_apk_input_end >= 0 else len(diagnostic_workflow)]
+    if "build_x86_apk:" not in diagnostic_workflow or "default: false" not in x86_apk_input:
+        blockers.append("The x86 APK and CI emulator smoke must have a separate opt-in input that defaults to false")
+    if "Build only the public ARMv7 API-22 GLES2 APK" not in diagnostic_workflow:
+        blockers.append("The ARMv7 APK input must explicitly build ARMv7 only")
+    if (
+        "inputs.build_armv7_apk" not in armv7_apk_step
+        or "inputs.build_x86_apk" in armv7_apk_step
+        or x86_apk_push_condition in armv7_apk_step
+    ):
+        blockers.append("The ARMv7 APK step must not build or depend on the x86 APK/emulator path")
+    if (
+        x86_apk_push_condition not in x86_apk_step
+        or x86_apk_dispatch_condition not in x86_apk_step
+        or "inputs.build_armv7_apk" in x86_apk_step
+    ):
+        blockers.append("The x86 APK must require its separate [x86-apk-validation] marker or build_x86_apk input")
+    collect_start = diagnostic_workflow.find("- name: Collect APKs and checksums")
+    collect_end = diagnostic_workflow.find("\n      - ", collect_start + 1) if collect_start >= 0 else -1
+    collect_step = diagnostic_workflow[collect_start:collect_end if collect_end >= 0 else len(diagnostic_workflow)]
+    if (
+        "BUILD_ARMV7_APK:" not in collect_step
+        or "BUILD_X86_APK:" not in collect_step
+        or 'if [[ "$BUILD_X86_APK" == "true" ]]' not in collect_step
+    ):
+        blockers.append("APK collection must include only the ABIs explicitly selected by the corresponding build inputs")
+
     smoke_start = diagnostic_workflow.find("- name: Smoke-test x86 APK on Android 5.1/API-22 emulator")
     smoke_end = diagnostic_workflow.find("\n      - name:", smoke_start + 1) if smoke_start >= 0 else -1
     smoke_step = diagnostic_workflow[smoke_start:smoke_end if smoke_end >= 0 else len(diagnostic_workflow)]
+    if (
+        x86_apk_push_condition not in smoke_step
+        or x86_apk_dispatch_condition not in smoke_step
+        or "inputs.build_armv7_apk" in smoke_step
+    ):
+        blockers.append("The x86 CI emulator smoke must run only for the separate x86 APK opt-in, never for ARMv7 APK builds")
+    evidence_start = diagnostic_workflow.find("- name: Upload Android 5 emulator smoke evidence")
+    evidence_end = diagnostic_workflow.find("\n      - name:", evidence_start + 1) if evidence_start >= 0 else -1
+    evidence_step = diagnostic_workflow[evidence_start:evidence_end if evidence_end >= 0 else len(diagnostic_workflow)]
+    if (
+        x86_apk_push_condition not in evidence_step
+        or x86_apk_dispatch_condition not in evidence_step
+        or "inputs.build_armv7_apk" in evidence_step
+    ):
+        blockers.append("The x86 emulator evidence upload must be separate from ARMv7-only APK validation")
     if "! grep -E \"FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV\"" not in smoke_step:
         blockers.append("The API-22 emulator smoke must use a single-line fail-closed logcat fatal-signal check")
     if "if grep -E \"FATAL EXCEPTION|Fatal signal [0-9]+|SIGSEGV\"" in smoke_step:

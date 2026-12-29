@@ -216,12 +216,16 @@ for symbol in (
 for field_id in (29, 30, 31, 32, 33, 34):
     require(native_build, f"native_frame_fields.field({field_id})?", f"Frame v1 field {field_id} consumer")
 for draw in (
-    "context.renderer.draw_lines(\n                            context.outline_secondary",
-    "context.renderer.draw_lines(\n                        context.outline_primary",
     "context.renderer.draw_lines(\n                    context.debug_lines,",
     "context.renderer.draw_lines(\n                    context.debug_lines_on_top,",
 ):
     require(native_build, draw, "runtime GLES2 line draw call")
+require(native_build, "5 => Err(", "deferred outline Rust callback fails closed")
+require(native_build, "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage", "deferred outline Rust callback fails closed")
+require(native_build, "17 => \"deferred outline native pass\"", "deferred outline native stage failure reporting")
+require(bridge_cpp, "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)", "native deferred outline Frame barrier")
+require(bridge_cpp, "pavo_gles2_draw_lines(\n                            handle, outline_secondary, outline_secondary_count", "native secondary outline draw")
+require(bridge_cpp, "pavo_gles2_draw_lines(\n                        handle, outline_primary, outline_primary_count", "native primary outline draw")
 
 require(native_build, "pub(crate) const MAX_GLOWING_OUTLINE_VERTICES: usize = 65_536;", "bounded Frame v1 field-40 outline budget")
 require(native_build, "decode_frame_v1_entity_outline_vertices_into(", "direct four-vertex Frame v1 field-40 decoder")
@@ -279,16 +283,30 @@ require(native_build, "!frame.screen.is_empty() || !frame.post_effects.effects.i
 require(native_build, "horizon_client_render::gfx::outline_vertices(\n            &frame_outline[..outline_edges], glam::DVec3::from_array(frame_camera)", "camera-relative outline conversion")
 require(native_build, "frame_outline_after_terrain", "outline-after-translucent selector")
 require(native_build, "frame_outline_high_contrast", "high-contrast selector")
+require(native_build, "outline_primary.as_ptr().cast::<f32>()", "deferred outline primary batch passed to native prefix")
+require(native_build, "outline_secondary.as_ptr().cast::<f32>()", "deferred outline secondary batch passed to native prefix")
+require(native_build, "i32::from(frame_outline_after_terrain)", "deferred outline draw selector passed to native prefix")
+require(native_build, "i32::from(frame_outline_high_contrast)", "deferred outline high-contrast selector passed to native prefix")
 require(native_build, "if lines.is_empty() { return Ok(()); }", "empty line slices do not require GL initialization")
 require(native_build, "const MAX_DEBUG_LINE_RECORDS: usize = 16_384;", "Frame debug line allocation limit")
 require(native_build, "count > MAX_DEBUG_LINE_RECORDS", "oversized debug line frame rejected before clear")
 require(native_build, "frame_outline.len().min(256)", "upstream outline edge cap")
 require(native_build, "native_frame_fields.field(55)", "crosshair hand-FOV Frame v1 decode")
 require(native_build, "hand_projection * frame_view.view", "crosshair matrix without bob or spin")
-require(native_build, "1.0 - 1.0 / 4096.0, true, true, false, true", "secondary outline flags")
-require(native_build, "1.0 - 1.0 / 4096.0, true, true, true, true", "primary outline flags")
+require(bridge_cpp, "1.0f - 1.0f / 4096.0f,\n                            1, 1, 0, 1", "secondary outline flags")
+require(bridge_cpp, "1.0f - 1.0f / 4096.0f,\n                        1, 1, 1, 1", "primary outline flags")
 require(native_build, "1.0, false, true, false, true", "depth-tested debug line flags")
 require(native_build, "1.0, false, false, false, true", "debug on-top flags")
+require(native_build, "1.0 - 1.0 / 4096.0, true, true, false, true", "early secondary outline flags")
+require(native_build, "1.0 - 1.0 / 4096.0, true, true, true, true", "early primary outline flags")
+require(bridge_cpp, "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)", "native deferred outline event 5")
+require(bridge_cpp, "pavo_gles2_draw_lines(\n                            handle, outline_secondary, outline_secondary_count", "native secondary deferred outline draw")
+require(bridge_cpp, "pavo_gles2_draw_lines(\n                        handle, outline_primary, outline_primary_count", "native primary deferred outline draw")
+require(bridge_cpp, "outline_primary_count > 16384u", "native deferred outline primary count cap")
+require(bridge_cpp, "outline_secondary_count > 16384u", "native deferred outline secondary count cap")
+require(bridge_cpp, "Frame v1 native deferred-outline pass failed; later stages were not submitted", "native deferred outline fail-stop")
+require(bridge_h, "const float* outline_primary, std::size_t outline_primary_count", "native prefix primary outline arguments")
+require(bridge_h, "const float* outline_secondary, std::size_t outline_secondary_count", "native prefix secondary outline arguments")
 require(bridge_cpp, "1.0f, false, false, false, false", "native crosshair no-depth/no-fog flags")
 if line_cpp.index("if (line_count == 0) return true;") > line_cpp.index("if (!program_ || !vbo_"):
     raise SystemExit("empty native line draws must return before requiring GL objects")
@@ -321,8 +339,10 @@ require(native_build, "native_frame_fields.field(52)?.element_count() > 0", "End
 require(native_build, "if let Some(uv) = frame_end_sky_sprite", "optional End sky sprite gate")
 require(native_build, "self.draw_end_sky(uv, &native_mvp)?;", "End sky dome draw before native prefix")
 require(sky_patcher, "frame.dark_disc", "dark-disc Frame v1 gate")
-require(sky_patcher, "context.renderer.draw_sky_background(", "synchronous prefix dark-disc callback")
-require(stars_patcher, "context.renderer.draw_stars(&matrix, brightness)?;", "synchronous prefix stars callback")
+require(native_build, "3 => Err(", "dark-disc Rust callback fails closed")
+require(native_build, "2 => Err(", "night-stars Rust callback fails closed")
+require(bridge_cpp, "if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)", "native dark-disc Frame barrier")
+require(bridge_cpp, "if (event_id == PAVO_FRAME_BARRIER_NIGHT_STARS)", "native night-stars Frame barrier")
 require(stars_patcher, '"            frame_stars: None,\\n", "            frame_stars,\\n"', "stars payload passed into prefix context")
 require(native_build, "let draw_celestial = !frame_underwater && !frame_sky_blocked\n            && native_frame_fields.field(52)?.element_count() > 0;", "underwater and sky-blocked frames suppress celestial bodies")
 require(native_build, "if frame_end_sky && !frame_underwater && !frame_sky_blocked", "underwater and sky-blocked frames suppress the End sky dome")
@@ -396,9 +416,37 @@ ordered(bridge_cpp, [
     "FrameSubmitPrefixStageV1::SeeThrough",
     "FrameSubmitPrefixStageV1::Hand",
 ], "native prefix lightning and entity pass dispatch/error handling")
+ordered(bridge_cpp, [
+    "if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)",
+    "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)",
+    "handle, outline_secondary, outline_secondary_count",
+    "handle, outline_primary, outline_primary_count",
+    "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)",
+    "pavo_gles2_draw_clouds(",
+    "if (event_id == PAVO_FRAME_BARRIER_WEATHER)",
+    "handle->weather_renderer.draw(",
+    "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)",
+    "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
+], "native Frame sky/deferred-outline/cloud/weather/border draw order")
+ordered(bridge_cpp, [
+    "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)",
+    "pavo_gles2_draw_lines(",
+    "pavo_gles2_draw_lines(",
+    "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)",
+], "native deferred outline secondary/primary draws before native clouds")
 require(bridge_cpp, "post-Additive Rust outline/debug/translucent-terrain barrier failed", "post-Additive callback failure reporting")
+require(bridge_cpp, "Frame v1 native deferred-outline pass failed; later stages were not submitted",
+        "native deferred-outline failure reporting")
 require(native_build, "frame_camera.as_ptr(),\n                native_mvp.as_ptr()", "borrowed Frame camera passed to native prefix")
 require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),", "native Frame prefix hand and crosshair MVP inputs")
+for marker in (
+    "outline_primary.as_ptr().cast::<f32>()", "outline_primary.len()",
+    "outline_secondary.as_ptr().cast::<f32>()", "outline_secondary.len()",
+    "i32::from(frame_outline_after_terrain)", "i32::from(frame_outline_high_contrast)",
+    "native_fog_color.as_ptr()", "native_fog_range.as_ptr()",
+    "framebuffer_size[0] as f32", "framebuffer_size[1] as f32",
+):
+    require(native_build, marker, "native deferred-outline Frame v1 input handoff")
 runtime_prefix_start = native_build.find("let submit_code = unsafe {")
 runtime_prefix_end = native_build.find("if submit_code != 1 {", runtime_prefix_start)
 if runtime_prefix_start < 0 or runtime_prefix_end < 0:
@@ -420,7 +468,7 @@ for marker in (
     "301u,       // synchronous OPAQUE_TERRAIN callback",
     "304u,       // synchronous post-Additive early-outline/debug/translucent-terrain callback",
     "207u,       // native TranslucentParticle after the callback",
-    "305u,       // deferred outline Rust barrier",
+    "305u,       // native deferred-outline pass",
     "208u,       // native CrumblingTranslucent",
     "306u,       // native clouds pass",
     "307u,       // native weather pass",
@@ -460,14 +508,16 @@ ordered(callback, [
     "context.renderer.draw_lines(\n                    context.debug_lines_on_top,",
     "Runtime::draw_sections_parts(",
     "false,\n                    true,",
+    "5 => Err(",
+    "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
 ], "post-Additive early outline/debug/translucent terrain callback order")
-ordered(callback, ["5 => {", "6 => Err(",
+ordered(callback, ["5 => Err(", "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage", "6 => Err(",
                     "Frame v1 clouds must be consumed by the native FrameViewV1 stage", "7 => Err(",
                     "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => Err(",
                     "Frame v1 world border must be consumed by the native FrameViewV1 stage"],
         "deferred outline/cloud/native-weather/native-border callback event order")
 for marker in (
-    "context.outline_after_terrain && !context.outline_primary.is_empty()",
+    "5 => Err(", "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
     "6 => Err(", "Frame v1 clouds must be consumed by the native FrameViewV1 stage", "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => Err(",
     "Frame v1 world border must be consumed by the native FrameViewV1 stage",
@@ -532,7 +582,7 @@ ordered(gfx, [
 runtime_tail = native_build[runtime_prefix_start:]
 ordered(runtime_tail, [
     "if submit_code != 1 {",
-    "17 => \"deferred outline Rust barrier\"",
+    "17 => \"deferred outline native pass\"",
     "18 => \"CrumblingTranslucent entity pass\"",
     "19 => \"clouds native pass\"",
     "20 => \"weather native pass\"",

@@ -479,6 +479,11 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     const float end_portal_sprites[8], float shader_game_time,
     const float crumbling_sprite_size[2],
     const float cloud_offset[3], const float cloud_colors[16], const float cloud_white_uv[2], int draw_clouds,
+    const float* outline_primary, std::size_t outline_primary_count,
+    const float* outline_secondary, std::size_t outline_secondary_count,
+    int draw_outline, int outline_high_contrast,
+    const float outline_fog_color[4], const float outline_fog_range[4],
+    float framebuffer_width, float framebuffer_height,
     const float border_color[4], const float border_model_offset[3], float border_texture_offset,
     const std::uint32_t* border_sides, std::size_t border_side_count, int draw_border,
     PavoGles2FrameBarrierCallbackV1 callback, void* user_data,
@@ -493,6 +498,14 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         (draw_dark_disc != 0 && draw_dark_disc != 1) ||
         (draw_clouds != 0 && draw_clouds != 1) ||
         (draw_clouds && (!cloud_offset || !cloud_colors || !cloud_white_uv)) ||
+        (draw_outline != 0 && draw_outline != 1) ||
+        (outline_high_contrast != 0 && outline_high_contrast != 1) ||
+        outline_primary_count > 16384u || outline_secondary_count > 16384u ||
+        (draw_outline && outline_primary_count &&
+            (!outline_primary || !outline_fog_color || !outline_fog_range ||
+                !std::isfinite(framebuffer_width) || !std::isfinite(framebuffer_height) ||
+                framebuffer_width <= 0.0f || framebuffer_height <= 0.0f)) ||
+        (draw_outline && outline_high_contrast && outline_secondary_count && !outline_secondary) ||
         (draw_border != 0 && draw_border != 1) ||
         (draw_border && (!border_color || !border_model_offset ||
             (border_side_count != 0u && !border_sides) || border_side_count > 4u)) ||
@@ -574,6 +587,26 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                         sky_fog_color, sky_color, sky_sunrise, fan,
                         sky_fog_end, cloud_fog_end, true)) {
                     set_error(handle, handle->sky_background.last_error());
+                    return false;
+                }
+                return true;
+            }
+            if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE) {
+                if (!draw_outline || outline_primary_count == 0u) return true;
+                if (outline_high_contrast && outline_secondary_count != 0u) {
+                    if (pavo_gles2_draw_lines(
+                            handle, outline_secondary, outline_secondary_count, mvp,
+                            outline_fog_color, outline_fog_range,
+                            framebuffer_width, framebuffer_height, 1.0f - 1.0f / 4096.0f,
+                            1, 1, 0, 1) != 1) {
+                        return false;
+                    }
+                }
+                if (pavo_gles2_draw_lines(
+                        handle, outline_primary, outline_primary_count, mvp,
+                        outline_fog_color, outline_fog_range,
+                        framebuffer_width, framebuffer_height, 1.0f - 1.0f / 4096.0f,
+                        1, 1, 1, 1) != 1) {
                     return false;
                 }
                 return true;
@@ -701,7 +734,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::TranslucentParticle)) {
             set_error(handle, "Frame v1 prefix native TranslucentParticle pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::DeferredOutlineBarrier)) {
-            set_error(handle, "Frame v1 prefix deferred-outline Rust barrier failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native deferred-outline pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrumblingTranslucent)) {
             set_error(handle, "Frame v1 prefix native CrumblingTranslucent pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CloudsBarrier)) {

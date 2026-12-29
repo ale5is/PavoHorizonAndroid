@@ -2974,6 +2974,16 @@ else:
         "let draw_celestial = !frame_underwater && !frame_sky_blocked",
         "pavo_gles2_submit_frame_prefix_v1(",
         "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "outline_primary.as_ptr().cast::<f32>()",
+        "outline_primary.len()",
+        "outline_secondary.as_ptr().cast::<f32>()",
+        "outline_secondary.len()",
+        "i32::from(frame_outline_after_terrain)",
+        "i32::from(frame_outline_high_contrast)",
+        "native_fog_color.as_ptr()",
+        "native_fog_range.as_ptr()",
+        "framebuffer_size[0] as f32",
+        "framebuffer_size[1] as f32",
     )
     missing_hand = [marker for marker in hand_contract if marker not in partial_frame]
     if missing_hand:
@@ -3586,6 +3596,7 @@ for marker in (
 cloud_barrier_start = native_build_lifecycle.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
 cloud_barrier = native_build_lifecycle[cloud_barrier_start:] if cloud_barrier_start >= 0 else ""
 cloud_weather_border_order = [cloud_barrier.find(marker) for marker in (
+    "5 => Err(", "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
     "6 => Err(", "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
     "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage",
@@ -3594,6 +3605,10 @@ cloud_prepare_at = clouds_runtime.find("self.cloud_vbo.prepare_if_needed(self.co
 cloud_ready_at = clouds_runtime.find("self.cloud_vbo.is_ready(self.context_generation)")
 cloud_clear_at = clouds_runtime.find("self.begin_frame(generation, frame_clear)?")
 weather_native_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+deferred_outline_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)")
+deferred_outline_secondary_draw = weather_native_bridge.find("pavo_gles2_draw_lines(", deferred_outline_native_event)
+deferred_outline_primary_draw = weather_native_bridge.find("pavo_gles2_draw_lines(", deferred_outline_secondary_draw + 1)
+deferred_outline_native_error = weather_native_bridge.find("return false;", deferred_outline_primary_draw)
 cloud_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
 cloud_native_draw = weather_native_bridge.find("pavo_gles2_draw_clouds(", cloud_native_event)
 cloud_native_error = weather_native_bridge.find("return false;", cloud_native_draw)
@@ -3607,10 +3622,13 @@ weather_native_outline = weather_native_bridge.find("if (event_id == PAVO_FRAME_
 if (not (0 <= cloud_prepare_at < cloud_ready_at < cloud_clear_at)
         or any(position < 0 for position in cloud_weather_border_order)
         or cloud_weather_border_order != sorted(cloud_weather_border_order)
-        or min(cloud_native_event, cloud_native_draw, cloud_native_error,
+        or min(deferred_outline_native_event, deferred_outline_secondary_draw,
+               deferred_outline_primary_draw, deferred_outline_native_error,
+               cloud_native_event, cloud_native_draw, cloud_native_error,
                weather_native_event, weather_native_draw, weather_native_error,
                border_native_event, border_native_draw, border_native_error, weather_native_outline) < 0
-        or not cloud_native_event < cloud_native_draw < cloud_native_error <
+        or not deferred_outline_native_event < deferred_outline_secondary_draw < deferred_outline_primary_draw < deferred_outline_native_error <
+               cloud_native_event < cloud_native_draw < cloud_native_error <
                weather_native_event < weather_native_draw < weather_native_error <
                border_native_event < border_native_draw < border_native_error < weather_native_outline):
     blockers.append("Cloud geometry/VBO residency must be validated before clear; native clouds/weather/border must draw at events 6/7/8 before post-Hand stages")

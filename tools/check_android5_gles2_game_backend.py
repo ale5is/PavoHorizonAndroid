@@ -194,8 +194,26 @@ for marker in (
     "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
     "self.renderer.prepare_clouds(&self.cloud_mesh.vertices)",
     "})?;",
-    "renderer.draw_clouds(",
-    "frame_fog_data.map_or(2048.0, |fog| fog.cloud_end)",
+    "let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);",
+    "let cloud_draw_data = cloud_draw.as_ref();",
+    "let draw_clouds = cloud_draw_data.is_some();",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr()),",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),",
+    "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),",
+    "i32::from(draw_clouds),",
+    "outline_primary.as_ptr().cast::<f32>()",
+    "outline_primary.len()",
+    "outline_secondary.as_ptr().cast::<f32>()",
+    "outline_secondary.len()",
+    "i32::from(frame_outline_after_terrain)",
+    "i32::from(frame_outline_high_contrast)",
+    "native_fog_color.as_ptr()",
+    "native_fog_range.as_ptr()",
+    "framebuffer_size[0] as f32",
+    "framebuffer_size[1] as f32",
+    "5 => Err(",
+    "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+    "17 => \"deferred outline native pass\"",
     "pub(crate) fn visible_block_entities(",
     "block_entity_revision: u64,",
     "block_entity_revision: 0,",
@@ -222,18 +240,43 @@ for marker in (
 ):
     if marker not in egl:
         raise SystemExit("GLES2 Runtime HUD/frame path is missing: " + marker)
+if "renderer.draw_clouds(" in egl:
+    raise SystemExit("GLES2 Runtime must not retain the legacy Rust cloud draw callback; native Frame v1 event 6 owns drawing")
+if "renderer.draw_border(" in egl:
+    raise SystemExit("GLES2 Runtime must not retain the legacy Rust border draw callback; native Frame v1 event 8 owns drawing")
+native_bridge = (ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/horizon_gles2_bridge.cpp").read_text(encoding="utf-8")
+if (
+    "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)" not in native_bridge
+    or "handle, outline_secondary, outline_secondary_count" not in native_bridge
+    or "handle, outline_primary, outline_primary_count" not in native_bridge
+    or "Frame v1 native deferred-outline pass failed; later stages were not submitted" not in native_bridge
+    or "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)" not in native_bridge
+    or "pavo_gles2_draw_clouds(\n                        handle, mvp, cloud_offset, cloud_colors, cloud_white_uv, cloud_fog_end)" not in native_bridge
+    or "Frame v1 native clouds pass failed; later stages were not submitted" not in native_bridge
+    or "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)" not in native_bridge
+    or "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)" not in native_bridge
+):
+    raise SystemExit("GLES2 native Frame v1 deferred outline/cloud/world-border draw handoff is incomplete")
+outline_event = native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)")
+cloud_event = native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
+weather_event = native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
+border_event = native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)")
+if not 0 <= outline_event < cloud_event < weather_event < border_event:
+    raise SystemExit("GLES2 native Frame v1 deferred-outline/cloud/weather/border event order changed")
 native_rs = (root / "crates/horizon-android/gles2_native.rs").read_text(encoding="utf-8")
 for marker in (
     "type Gles2CloudVertex = horizon_client_render::clouds::Gles2Vertex;",
     "fn pavo_gles2_prepare_clouds(",
-    "fn pavo_gles2_draw_clouds(",
     "pub(crate) fn prepare_clouds(",
-    "pub(crate) fn draw_clouds(",
     "pub(crate) struct FrameV1Clouds",
     "pub(crate) fn decode_frame_v1_clouds(",
 ):
     if marker not in native_rs:
         raise SystemExit("GLES2 native cloud FFI is missing " + marker)
+if "fn pavo_gles2_draw_clouds(" in native_rs or "pub(crate) fn draw_clouds(" in native_rs:
+    raise SystemExit("GLES2 cloud drawing must not route through the legacy Rust FFI adapter")
+if "fn pavo_gles2_draw_border(" in native_rs or "pub(crate) fn draw_border(" in native_rs:
+    raise SystemExit("GLES2 world-border drawing must not route through the legacy Rust FFI adapter")
 gfx = (root / "crates/horizon-client-render/src/gfx.rs").read_text(encoding="utf-8")
 if "pub fn camera_frustum_for_screen(" not in gfx:
     raise SystemExit("WGPU/GLES2 shared CPU camera-frustum helper is missing")

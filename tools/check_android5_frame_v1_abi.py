@@ -1148,8 +1148,19 @@ def main() -> None:
         "4 => \"DARK_DISC native pass\"",
         "19 => \"clouds native pass\"",
         "20 => \"weather native pass\"",
-        "5 => {",
-        "context.outline_after_terrain && !context.outline_primary.is_empty()",
+        "5 => Err(",
+        "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+        "outline_primary.as_ptr().cast::<f32>()",
+        "outline_primary.len()",
+        "outline_secondary.as_ptr().cast::<f32>()",
+        "outline_secondary.len()",
+        "i32::from(frame_outline_after_terrain)",
+        "i32::from(frame_outline_high_contrast)",
+        "native_fog_color.as_ptr()",
+        "native_fog_range.as_ptr()",
+        "framebuffer_size[0] as f32",
+        "framebuffer_size[1] as f32",
+        "17 => \"deferred outline native pass\"",
         "self.cloud_vbo.is_ready(self.context_generation)",
         "6 => Err(",
         "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
@@ -1344,6 +1355,7 @@ def main() -> None:
     hand_at = prefix_header.find("draw_pass(13u)")
     stars_fallback_at = barrier_body.find("2 => Err(")
     dark_disc_fallback_at = barrier_body.find("3 => Err(")
+    deferred_outline_fallback_at = barrier_body.find("5 => Err(")
     clouds_fallback_at = barrier_body.find("6 => Err(")
     weather_fallback_at = barrier_body.find("7 => Err(")
     border_fallback_at = barrier_body.find("8 => Err(")
@@ -1355,6 +1367,10 @@ def main() -> None:
     native_dark_disc_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_DARK_DISC)")
     native_dark_disc_draw = native_bridge_cpp.find("handle->sky_background.draw(", native_dark_disc_event)
     native_dark_disc_error = native_bridge_cpp.find("handle->sky_background.last_error()", native_dark_disc_draw)
+    native_deferred_outline_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)")
+    native_deferred_outline_secondary = native_bridge_cpp.find("pavo_gles2_draw_lines(", native_deferred_outline_event)
+    native_deferred_outline_primary = native_bridge_cpp.find("pavo_gles2_draw_lines(", native_deferred_outline_secondary + 1)
+    native_deferred_outline_error = native_bridge_cpp.find("return false;", native_deferred_outline_primary)
     native_clouds_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
     native_clouds_draw = native_bridge_cpp.find("pavo_gles2_draw_clouds(", native_clouds_event)
     native_clouds_error = native_bridge_cpp.find("return false;", native_clouds_draw)
@@ -1384,9 +1400,12 @@ def main() -> None:
     )
     if min(particle_at, translucent_terrain_at, translucent_terrain_args, deferred_outline_at, translucent_crumbling_at,
            clouds_at, weather_at, border_at, see_through_at, hand_at, outline_fallback_at, screen_effects_at,
-           stars_fallback_at, dark_disc_fallback_at, clouds_fallback_at, weather_fallback_at, border_fallback_at,
+           stars_fallback_at, dark_disc_fallback_at, deferred_outline_fallback_at,
+           clouds_fallback_at, weather_fallback_at, border_fallback_at,
            native_stars_event, native_stars_draw, native_stars_error,
            native_dark_disc_event, native_dark_disc_draw, native_dark_disc_error,
+           native_deferred_outline_event, native_deferred_outline_secondary,
+           native_deferred_outline_primary, native_deferred_outline_error,
            native_clouds_event, native_clouds_draw, native_clouds_error,
            native_weather_event, native_weather_draw, native_weather_error,
            native_border_event, native_border_draw, native_border_error,
@@ -1396,9 +1415,10 @@ def main() -> None:
            translucent_terrain_at < translucent_terrain_args and
            particle_at < deferred_outline_at < translucent_crumbling_at < clouds_at < weather_at < border_at < see_through_at < hand_at and
            prefix_return_err_at < barrier_start and
-           stars_fallback_at < dark_disc_fallback_at < clouds_fallback_at < weather_fallback_at < border_fallback_at < outline_fallback_at and
+           stars_fallback_at < dark_disc_fallback_at < deferred_outline_fallback_at < clouds_fallback_at < weather_fallback_at < border_fallback_at < outline_fallback_at and
            native_stars_event < native_stars_draw < native_stars_error <
            native_dark_disc_event < native_dark_disc_draw < native_dark_disc_error <
+           native_deferred_outline_event < native_deferred_outline_secondary < native_deferred_outline_primary < native_deferred_outline_error <
            native_clouds_event < native_clouds_draw < native_clouds_error <
            native_weather_event < native_weather_draw < native_weather_error <
            native_border_event < native_border_draw < native_border_error < native_outline_event <

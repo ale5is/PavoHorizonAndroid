@@ -109,12 +109,10 @@ fn section_recovery_size(
 fn draw_sections(chunk_fade_ms: u64, _other: bool) {}
 struct Gles2CloudVertex;
 fn pavo_gles2_prepare_clouds() {}
-fn pavo_gles2_draw_clouds() {}
 pub(crate) struct FrameV1Clouds;
 pub(crate) fn decode_frame_v1_clouds() {}
 impl Gles2NativeRenderer {
     pub(crate) fn prepare_clouds(&mut self) {}
-    pub(crate) fn draw_clouds(&mut self) {}
 }
 struct Runtime {
     cloud_mesh: horizon_client_render::clouds::Gles2Mesh,
@@ -186,8 +184,26 @@ impl Runtime {
             self.renderer.prepare_clouds(&self.cloud_mesh.vertices)
         })?;
         let frame_fog_data = None;
-        let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);
-        context.renderer.draw_clouds(&mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)?;
+        let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);
+        let cloud_draw = Some((uniform, white_uv));
+        let cloud_draw_data = cloud_draw.as_ref();
+        let draw_clouds = cloud_draw_data.is_some();
+        let _native_cloud_handoff = (
+            cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr()),
+            cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),
+            cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),
+            i32::from(draw_clouds),
+            cloud_fog_end,
+        );
+        let _native_outline_handoff = (
+            outline_primary.as_ptr().cast::<f32>(), outline_primary.len(),
+            outline_secondary.as_ptr().cast::<f32>(), outline_secondary.len(),
+            i32::from(frame_outline_after_terrain), i32::from(frame_outline_high_contrast),
+            native_fog_color.as_ptr(), native_fog_range.as_ptr(),
+            framebuffer_size[0] as f32, framebuffer_size[1] as f32,
+        );
+        let _outline_stage = (5 => Err("Frame v1 deferred outline must be consumed by the native FrameViewV1 stage"),
+            17 => "deferred outline native pass");
     }
 }
 unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
@@ -231,12 +247,10 @@ mod tests {
 """, encoding="utf-8")
         native_rs.write_text("""type Gles2CloudVertex = horizon_client_render::clouds::Gles2Vertex;
 fn pavo_gles2_prepare_clouds() {}
-fn pavo_gles2_draw_clouds() {}
 pub(crate) struct FrameV1Clouds;
 pub(crate) fn decode_frame_v1_clouds() {}
 impl Gles2NativeRenderer {
     pub(crate) fn prepare_clouds(&mut self) {}
-    pub(crate) fn draw_clouds(&mut self) {}
 }
 """, encoding="utf-8")
         backend.write_text("""impl<'frame> horizon_render_api::RenderBackend<Frame<'frame>> for Gles2GameBackend {}
@@ -287,6 +301,32 @@ impl GameRendererBackend for Gles2GameBackend {
                 "Horizon's exact cave-occlusion graph was not exposed to the native Runtime")
         require("cloud_vertices" not in egl_text,
                 "GLES2 Runtime must not retain a duplicate expanded cloud staging vector")
+        require("renderer.draw_clouds(" not in egl_text,
+                "GLES2 Runtime must leave cloud drawing to native Frame v1 event 6")
+        require("5 => Err(" in egl_text and "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage" in egl_text,
+                "GLES2 Runtime must leave deferred outline drawing to native Frame v1 event 5")
+        for marker in (
+            "let cloud_draw_data = cloud_draw.as_ref();",
+            "let draw_clouds = cloud_draw_data.is_some();",
+            "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr()),",
+            "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),",
+            "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),",
+            "i32::from(draw_clouds),",
+        ):
+            require(marker in egl_text, "GLES2 Runtime native cloud Frame prefix handoff missing " + marker)
+        for marker in (
+            "outline_primary.as_ptr().cast::<f32>()", "outline_primary.len()",
+            "outline_secondary.as_ptr().cast::<f32>()", "outline_secondary.len()",
+            "i32::from(frame_outline_after_terrain)", "i32::from(frame_outline_high_contrast)",
+            "native_fog_color.as_ptr()", "native_fog_range.as_ptr()",
+            "framebuffer_size[0] as f32", "framebuffer_size[1] as f32",
+        ):
+            require(marker in egl_text, "GLES2 Runtime native deferred-outline Frame prefix handoff missing " + marker)
+        native_rs_text = native_rs.read_text(encoding="utf-8")
+        require("fn pavo_gles2_draw_clouds(" not in native_rs_text and "pub(crate) fn draw_clouds(" not in native_rs_text,
+                "GLES2 cloud draw must not retain the redundant Rust FFI/Backend wrapper")
+        require("fn pavo_gles2_draw_border(" not in native_rs_text and "pub(crate) fn draw_border(" not in native_rs_text,
+                "GLES2 border draw must not retain the redundant Rust FFI/Backend wrapper")
         for marker in (
             "block_entity_revision: u64,",
             "pub(crate) fn block_entity_revision(&self) -> u64",

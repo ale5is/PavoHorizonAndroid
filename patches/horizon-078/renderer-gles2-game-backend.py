@@ -171,8 +171,26 @@ for marker in (
     "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
     "self.renderer.prepare_clouds(&self.cloud_mesh.vertices)",
     "})?;",
-    "renderer.draw_clouds(",
-    "let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);",
+    "let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);",
+    "let cloud_draw_data = cloud_draw.as_ref();",
+    "let draw_clouds = cloud_draw_data.is_some();",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr()),",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),",
+    "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),",
+    "i32::from(draw_clouds),",
+    "outline_primary.as_ptr().cast::<f32>()",
+    "outline_primary.len()",
+    "outline_secondary.as_ptr().cast::<f32>()",
+    "outline_secondary.len()",
+    "i32::from(frame_outline_after_terrain)",
+    "i32::from(frame_outline_high_contrast)",
+    "native_fog_color.as_ptr()",
+    "native_fog_range.as_ptr()",
+    "framebuffer_size[0] as f32",
+    "framebuffer_size[1] as f32",
+    "5 => Err(",
+    "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+    "17 => \"deferred outline native pass\"",
     "pub(crate) fn visible_block_entities(",
     "section.block_entities.iter()",
     "uploaded_at: std::time::Instant",
@@ -224,14 +242,18 @@ native_rs_source = native_rs.read_text(encoding="utf-8")
 for marker in (
     "type Gles2CloudVertex = horizon_client_render::clouds::Gles2Vertex;",
     "fn pavo_gles2_prepare_clouds(",
-    "fn pavo_gles2_draw_clouds(",
     "pub(crate) fn prepare_clouds(",
-    "pub(crate) fn draw_clouds(",
     "pub(crate) struct FrameV1Clouds",
     "pub(crate) fn decode_frame_v1_clouds(",
 ):
     if marker not in native_rs_source:
         raise SystemExit("GLES2 native cloud FFI is missing " + marker)
+if "fn pavo_gles2_draw_clouds(" in native_rs_source or "pub(crate) fn draw_clouds(" in native_rs_source:
+    raise SystemExit("GLES2 cloud drawing must be owned by native Frame v1 event 6, not a Rust FFI wrapper")
+if "fn pavo_gles2_draw_border(" in native_rs_source or "pub(crate) fn draw_border(" in native_rs_source:
+    raise SystemExit("GLES2 world-border drawing must be owned by native Frame v1 event 8, not a Rust FFI wrapper")
+if "renderer.draw_clouds(" in egl_source:
+    raise SystemExit("GLES2 Runtime must not retain the legacy Rust cloud draw callback; native Frame v1 event 6 owns drawing")
 
 gfx_source = gfx.read_text(encoding="utf-8")
 frustum_helper = """/// Backend-neutral CPU frustum shared by WGPU and native GLES2 Game culling.

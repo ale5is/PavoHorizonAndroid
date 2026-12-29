@@ -219,6 +219,9 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
           "MVP/fog finite checks must run before GL initialization and framebuffer clear")
     _tokens(errors, rust, (
         "unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(",
+        "5 => Err(",
+        "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
+        "17 => \"deferred outline native pass\"",
         "6 => Err(",
         "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
         "7 => Err(",
@@ -231,6 +234,11 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr())",
         "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr())",
     ), "pre-clear cloud VBO residency and native draw inputs")
+    _tokens(errors, native_bridge, (
+        "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)",
+        "pavo_gles2_draw_lines(",
+        "Frame v1 native deferred-outline pass failed; later stages were not submitted",
+    ), "native FrameViewV1 deferred outline draw")
     _tokens(errors, native_bridge, (
         "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)",
         "pavo_gles2_draw_clouds(",
@@ -245,6 +253,9 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
     ), "native FrameViewV1 world-border draw")
     _ordered(errors, native_bridge, (
+        "if (event_id == PAVO_FRAME_BARRIER_DEFERRED_OUTLINE)",
+        "handle, outline_secondary, outline_secondary_count",
+        "handle, outline_primary, outline_primary_count",
         "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)", "pavo_gles2_draw_clouds(",
         "if (event_id == PAVO_FRAME_BARRIER_WEATHER)", "handle->weather_renderer.draw(",
         "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)",
@@ -333,6 +344,7 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
     cloud_barrier_start = rust.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
     cloud_barrier = rust[cloud_barrier_start:] if cloud_barrier_start >= 0 else ""
     _tokens(errors, cloud_barrier, (
+        "5 => Err(", "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage",
         "6 => Err(", "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
         "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
         "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage",
