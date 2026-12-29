@@ -1,0 +1,86 @@
+name: Crash PC native Android 5.1 ARMv7 port build
+
+on:
+  push:
+    branches:
+      - port/crash-trilogy-android5-armv7
+    paths:
+      - '.github/workflows/crash-pc-android5-armv7.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crash-pc-android5-armv7
+  cancel-in-progress: false
+
+jobs:
+  build-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Android integration branch
+        uses: actions/checkout@v4
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android toolchain
+        run: |
+          set -euxo pipefail
+          sdkmanager --install "ndk;28.2.13676358" "cmake;3.31.6"
+          echo "$ANDROID_HOME/cmake/3.31.6/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Checkout Crash PC C11 port and PsyZ/SDL submodules
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/khasinski/crash-bandicoot-pc.git build/crash-bandicoot-pc
+          git -C build/crash-bandicoot-pc checkout fc2a1812eae59803e2d205984bb337eab6a3b663
+          git -C build/crash-bandicoot-pc submodule update --init --recursive
+          git -C build/crash-bandicoot-pc submodule status --recursive | tee build/upstream-submodules.txt
+          git -C build/crash-bandicoot-pc rev-parse HEAD | tee build/upstream-commit.txt
+
+      - name: Configure real Crash PC C11 engine for Android 5.1 ARMv7
+        run: |
+          set -euxo pipefail
+          cmake -S build/crash-bandicoot-pc -B build/crash-pc-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=android-22 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DCRASH_GTE_ORACLE=OFF \
+            -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -fPIC"
+
+      - name: Compile the Crash PC game engine and PsyZ runtime
+        run: |
+          set -euxo pipefail
+          cmake --build build/crash-pc-android --parallel 2 --verbose 2>&1 | tee build/crash-pc-android-build.log
+          find build/crash-pc-android -type f \( -name '*.so' -o -name 'crash-bandicoot-pc' \) -print
+          test -x build/crash-pc-android/crash-bandicoot-pc
+
+      - name: Record ABI and Android API dependencies
+        run: |
+          set -euxo pipefail
+          READELF="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$READELF" -h build/crash-pc-android/crash-bandicoot-pc | tee build/elf-header.txt
+          "$READELF" -d build/crash-pc-android/crash-bandicoot-pc | tee build/elf-dynamic.txt
+          grep -q 'ELF32' build/elf-header.txt
+          grep -q 'ARM' build/elf-header.txt
+
+      - name: Upload Android ARMv7 native build and diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-pc-c11-android5-api22-armv7-native
+          path: |
+            build/crash-pc-android/crash-bandicoot-pc
+            build/crash-pc-android-build.log
+            build/elf-header.txt
+            build/elf-dynamic.txt
+            build/upstream-commit.txt
+            build/upstream-submodules.txt
+          if-no-files-found: error
+          retention-days: 14
