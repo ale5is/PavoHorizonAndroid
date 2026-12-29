@@ -1909,7 +1909,7 @@ impl Game<'_> {
                     let p = glam::DVec3::new(x, y, z) - camera;
                     let lo = p - glam::DVec3::new(WIDTH / 2.0 + 0.5, 0.5, WIDTH / 2.0 + 0.5);
                     let hi = p + glam::DVec3::new(WIDTH / 2.0 + 0.5, top + 0.5, WIDTH / 2.0 + 0.5);
-                    if !view.intersects(lo.as_vec3().to_array(), hi.as_vec3().to_array()) {
+                    if !view.intersects(lo.as_vec3(), hi.as_vec3()) {
                         continue;
                     }
                 }

@@ -417,7 +417,7 @@ int main() {
     assert(view.read_field_bytes(FrameFieldId::Screen, &empty_screen_field));
     decoded_screen_count = 99u;
     assert(decode_frame_v1_screen_quads(
-        empty_screen_field, nullptr, 0u, &decoded_screen_count));
+        empty_screen_field, static_cast<ScreenQuadV1*>(nullptr), 0u, &decoded_screen_count));
     assert(decoded_screen_count == 0u);
     fields[55].payload = saved_screen_slice;
     assert(view.bind(&frame, 9u));
@@ -453,7 +453,7 @@ int main() {
     assert(bad_screen_result.error == FrameError::InvalidStride);
     bad_screen_field = screen_field;
     bad_screen_result = decode_frame_v1_screen_quads(
-        bad_screen_field, nullptr, 0u, &decoded_screen_count);
+        bad_screen_field, static_cast<ScreenQuadV1*>(nullptr), 0u, &decoded_screen_count);
     assert(bad_screen_result.error == FrameError::InvalidCount);
     bad_screen_field = screen_field;
     bad_screen_field.element_count = kMaxFrameV1ScreenQuads + 1u;

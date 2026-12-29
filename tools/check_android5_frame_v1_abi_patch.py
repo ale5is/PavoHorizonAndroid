@@ -210,7 +210,7 @@ for marker in (
     "23 => \"first-person Hand depth clear/entity pass\"",
     "frame_prefix_opaque_terrain_barrier",
     "24 => \"post-Hand glowing-outline Rust barrier\"",
-    "25 => \"screen-effects Rust barrier\"",
+    "25 => \"screen-effects native field-56 pass\"",
     "26 => \"debug-crosshair Rust barrier\"",
     "27 => \"HUD Rust barrier\"",
     "28 => \"EGL present Rust barrier\"",
@@ -273,13 +273,22 @@ for marker in (
     "draw_dark_disc: bool",
     "OPAQUE_TERRAIN Rust barrier",
     "context.renderer.draw_entity_outline(context.mvp)?;",
-    "10 => context.renderer.draw_screen_quads(",
+    # Field 56 is consumed in the native C++ FrameView barrier, not as a
+    # second Rust-owned screen-quad Vec/draw call.
+    "10 => Err(",
     "11 => context.renderer.draw_lines(",
     "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
     "context.egl.present()",
 ):
     if marker not in native_patcher:
         raise SystemExit(f"Rust native Frame prefix callback contract is missing: {marker}")
+for marker in (
+    "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
+    "decode_frame_v1_screen_quads(",
+    "hud_renderer.draw_screen_quads(",
+):
+    if marker not in frame_prefix_bridge:
+        raise SystemExit(f"Native Frame v1 bridge is missing field-56 screen dispatch: {marker}")
 callback_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
 callback_end = native_patcher.find("\n}\n\n#[cfg(test)]", callback_start)
 if callback_start < 0 or callback_end < 0 or "&mut Runtime" in native_patcher[callback_start:callback_end]:

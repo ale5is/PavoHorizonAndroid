@@ -12,7 +12,6 @@ use crate::{
 };
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
-pub use horizon_render_types::Frustum;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 pub use crate::frame::HorizonFrameFamily;
@@ -5577,14 +5576,13 @@ impl Renderer {
         fov_degrees: f32,
         yaw: f32,
         pitch: f32,
-        bob: [[f32; 4]; 4],
+        bob: Mat4,
         depth_far: f32,
     ) -> Frustum {
         let views = ViewSet::single(self.screen_view(fov_degrees, yaw, pitch, depth_far));
-        Frustum::new(
-            frustum(views.cull().view_proj(glam::Mat4::from_cols_array_2d(&bob)))
-                .map(|plane| plane.to_array()),
-        )
+        Frustum {
+            planes: frustum(views.cull().view_proj(bob)),
+        }
     }
     fn screen_view(&self, fov_degrees: f32, yaw: f32, pitch: f32, far: f32) -> View {
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
@@ -6171,7 +6169,9 @@ impl Renderer {
         );
         // Frustum culling and camera-relative origins.
         let cull_proj = views.cull().view_proj(pose);
-        let view = Frustum::new((frustum(cull_proj)).map(|plane| plane.to_array()));
+        let view = Frustum {
+            planes: frustum(cull_proj),
+        };
         let camera = frame.camera;
         let camera_section = camera_section(camera, self.layout.min_y());
         // The water mirror draws the same lists: they take in what its camera sees too
@@ -6179,10 +6179,12 @@ impl Renderer {
         let mirror_plane = frame
             .water_plane
             .filter(|_| !frame.title && self.wants_water_plane());
-        let mirror = mirror_plane.map(|plane| Frustum::new((frustum(mirror_view_projection(
+        let mirror = mirror_plane.map(|plane| Frustum {
+            planes: frustum(mirror_view_projection(
                 cull_proj,
                 plane - frame.camera.y as f32,
-            ))).map(|plane| plane.to_array())));
+            )),
+        });
         // Solid quads facing away from the eye are left out: the bob moves
         // the eye off `camera`, so it is found from the projection. With the mirror, those
         // facing its eye are kept too: it sits straight below, at this camera-relative y.
@@ -6264,11 +6266,15 @@ impl Renderer {
             let radius = v
                 .distance
                 .map_or(radius, |d| radius.min((d / 16.0).ceil() as i32));
-            let light = Frustum::new((frustum(v.cull)).map(|plane| plane.to_array()));
+            let light = Frustum {
+                planes: frustum(v.cull),
+            };
             crate::spans::time("shadow visibility", || {
                 // Within the unculled distance every section, then those in the light's box.
                 if let Some(d) = v.unculled {
-                    let all = Frustum::new(([glam::Vec4::W; 6]).map(|plane| plane.to_array()));
+                    let all = Frustum {
+                        planes: [glam::Vec4::W; 6],
+                    };
                     let near = radius.min((d / 16.0).ceil() as i32);
                     self.sections.visible(
                         camera,
@@ -8954,21 +8960,51 @@ pub trait Cull {
 }
 impl Cull for Frustum {
     fn intersects(&self, min: Vec3, max: Vec3) -> bool {
-        Frustum::intersects(self, min.to_array(), max.to_array())
+        Frustum::intersects(self, min, max)
     }
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
-        Frustum::contains(self, min.to_array(), max.to_array())
+        Frustum::contains(self, min, max)
     }
 }
 impl Cull for Frusta {
     fn intersects(&self, min: Vec3, max: Vec3) -> bool {
-        self.0.intersects(min.to_array(), max.to_array())
-            || self.1.is_some_and(|f| f.intersects(min.to_array(), max.to_array()))
+        self.0.intersects(min, max) || self.1.is_some_and(|f| f.intersects(min, max))
     }
     /// Entirely inside one of them is entirely inside the union.
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
-        self.0.contains(min.to_array(), max.to_array())
-            || self.1.is_some_and(|f| f.contains(min.to_array(), max.to_array()))
+        self.0.contains(min, max) || self.1.is_some_and(|f| f.contains(min, max))
+    }
+}
+/// Camera-relative clip planes (`Frustum`).
+#[derive(Clone, Copy, Debug)]
+pub struct Frustum {
+    planes: [Vec4; 6],
+}
+impl Frustum {
+    /// Whether the camera-relative box `min..max` is at least partly inside.
+    pub fn intersects(&self, min: Vec3, max: Vec3) -> bool {
+        !self.planes.iter().any(|p| {
+            let v = Vec3::new(
+                if p.x >= 0.0 { max.x } else { min.x },
+                if p.y >= 0.0 { max.y } else { min.y },
+                if p.z >= 0.0 { max.z } else { min.z },
+            );
+            p.truncate().dot(v) + p.w < 0.0
+        })
+    }
+    /// Whether the camera-relative box `min..max` is entirely inside. Then
+    /// `intersects` accepts every box within it: each plane's distance only
+    /// grows from this box's nearest corner to the inner box's farthest, and
+    /// rounding keeps that order.
+    pub fn contains(&self, min: Vec3, max: Vec3) -> bool {
+        self.planes.iter().all(|p| {
+            let v = Vec3::new(
+                if p.x >= 0.0 { min.x } else { max.x },
+                if p.y >= 0.0 { min.y } else { max.y },
+                if p.z >= 0.0 { min.z } else { max.z },
+            );
+            p.truncate().dot(v) + p.w >= 0.0
+        })
     }
 }
 /// Backend-neutral CPU frustum shared by WGPU and native GLES2 Game culling.
@@ -8982,7 +9018,7 @@ pub fn camera_frustum_for_screen(
 ) -> Frustum {
     let view = View::screen(yaw, pitch, fov_degrees, aspect, depth_far);
     let views = ViewSet::single(view);
-    Frustum::new((frustum(views.cull().view_proj(bob))).map(|plane| plane.to_array()))
+    Frustum { planes: frustum(views.cull().view_proj(bob)) }
 }
 
 /// Vanilla's `Projection`: reversed depth (near maps to 1, far to 0, tests
@@ -9196,7 +9232,9 @@ mod tests {
         let camera = DVec3::new(8.0, 64.0, 8.0);
         let proj = super::world_projection(70.0, 16.0 / 9.0, 512.0);
         let view = crate::camera::view_matrix(0.0, 0.0);
-        let frustum = super::Frustum::new((super::frustum(proj * view)).map(|plane| plane.to_array()));
+        let frustum = super::Frustum {
+            planes: super::frustum(proj * view),
+        };
         let fog = nether_fog(96.0);
         let detail_distance = 192.0; // 12 chunks
         let end_cover = super::FogCullCover {

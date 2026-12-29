@@ -138,7 +138,8 @@ impl Game<'_> {
     }
 
     pub(super) fn gui_scale(&self) -> Option<HudBatch> {
-        self.game_backend()
+        self.renderer
+            .as_ref()
             .map(|r| HudBatch::new(super::GameRendererBackend::screen_size(r)))
             .or_else(|| {
                 self.window.as_ref().map(|w| {

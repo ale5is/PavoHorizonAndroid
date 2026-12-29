@@ -335,10 +335,9 @@ impl Game<'_> {
             draws.extend(charts);
             if self.debug_charts.lightmap
                 && let Some(r) = &self.renderer
-                && let Some(pixels) = super::GameRendererBackend::lightmap_pixels(r)
             {
                 draws.extend(horizon_client::debug_chart::lightmap(
-                    pixels,
+                    &r.lightmap_pixels,
                     width,
                     height,
                 ));
@@ -353,8 +352,13 @@ impl Game<'_> {
         let present = self
             .renderer
             .as_ref()
-            .and_then(|r| super::GameRendererBackend::present_mode_label(r))
-            .unwrap_or("");
+            .map_or("", |r| match r.config.present_mode {
+                wgpu::PresentMode::Immediate => " (immediate)",
+                wgpu::PresentMode::Mailbox => " (mailbox)",
+                wgpu::PresentMode::Fifo => " (fifo)",
+                wgpu::PresentMode::FifoRelaxed => " (fifo relaxed)",
+                _ => "",
+            });
         let refresh = self
             .window
             .as_ref()
@@ -391,16 +395,15 @@ impl Game<'_> {
             s.biome_blend
         ));
         d.line("Filtering: None");
-        let terrain_rendering = self.renderer.as_ref().map_or("naive", |r| {
-            match super::GameRendererBackend::indirect_draws(r) {
-                Ok(true) => "multidrawindirect",
-                Ok(false) => "naive",
-                Err(_) => "unknown",
+        d.line(format!(
+            "Terrain Rendering: {}",
+            if self.renderer.as_ref().is_some_and(|r| r.multi_draw) {
+                "multidrawindirect"
+            } else {
+                "naive"
             }
-        });
-        d.line(format!("Terrain Rendering: {terrain_rendering}"));
+        ));
     }
-
     /// `DebugEntrySystemSpecs` (no Java line: Horizon has no JVM).
     pub(super) fn debug_system_lines(
         &self,
@@ -416,15 +419,20 @@ impl Game<'_> {
                     CPU.get_or_init(horizon_client::crash::cpu)
                 )],
             );
-            let info = super::GameRendererBackend::system_info(r, self.settings.horizon.hdr);
-            let vendor = match (info.vendor, info.backend.as_deref()) {
-                (Some(0), Some("Metal")) => "Apple".to_owned(),
-                (Some(vendor), _) => debug_overlay::vendor_name(vendor),
-                (None, _) => "Unknown".to_owned(),
-            };
+            let info = &r.info;
             d.group(
                 "system",
-                [format!("Display: {}x{} ({vendor})", framebuffer[0], framebuffer[1])],
+                [format!(
+                    "Display: {}x{} ({})",
+                    framebuffer[0],
+                    framebuffer[1],
+                    // Metal adapters report no PCI vendor.
+                    if info.vendor == 0 && info.backend == wgpu::Backend::Metal {
+                        "Apple".into()
+                    } else {
+                        debug_overlay::vendor_name(info.vendor)
+                    }
+                )],
             );
             if let Some(w) = self.window.as_ref() {
                 let density = w.scale_factor();
@@ -438,31 +446,36 @@ impl Game<'_> {
                     )],
                 );
             }
-            let kind = match info.device_type.as_deref() {
-                Some("integrated") => " (iGPU)",
-                Some("discrete") => " (dGPU)",
-                Some("virtual") => " (vGPU)",
-                Some("cpu") => " (software)",
-                _ => "",
+            let kind = match info.device_type {
+                wgpu::DeviceType::IntegratedGpu => " (iGPU)",
+                wgpu::DeviceType::DiscreteGpu => " (dGPU)",
+                wgpu::DeviceType::VirtualGpu => " (vGPU)",
+                wgpu::DeviceType::Cpu => " (software)",
+                wgpu::DeviceType::Other => "",
             };
-            let gpu = info.gpu.as_deref().unwrap_or("Unknown");
-            let backend = info.backend.as_deref().unwrap_or("Unknown");
-            let driver = info.driver.as_deref().unwrap_or("");
+            let driver = format!("{} {}", info.driver, info.driver_info);
             d.group(
                 "system",
                 [
-                    format!("{gpu}{kind}"),
-                    format!("{backend} {}", driver.trim().lines().next().unwrap_or(""))
-                        .trim_end()
-                        .to_owned(),
+                    format!("{}{kind}", info.name),
+                    format!(
+                        "{:?} {}",
+                        info.backend,
+                        driver.trim().lines().next().unwrap_or("")
+                    )
+                    .trim_end()
+                    .to_owned(),
                 ],
             );
-            if let Some(hdr_line) = info.hdr_line {
-                d.group("system", [hdr_line]);
-            }
+        }
+        // Horizon's own: HDR's output while the setting is on, under the GPU (a group of its
+        // own would move others to the other column).
+        if self.settings.horizon.hdr
+            && let Some(r) = self.renderer.as_ref()
+        {
+            d.group("system", [r.hdr_line()]);
         }
     }
-
     /// `DebugEntryTps` for local and remote connections.
     pub(super) fn debug_tps_line(&self, d: &mut debug_overlay::Displayer) {
         if self.player.is_some() {

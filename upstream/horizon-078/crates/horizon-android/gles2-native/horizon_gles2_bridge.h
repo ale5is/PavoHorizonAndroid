@@ -35,40 +35,6 @@ typedef struct PavoGles2FrameFieldViewV1 {
     const std::uint8_t* data; // Borrowed from the Frame packet; valid only while it remains alive.
 } PavoGles2FrameFieldViewV1;
 
-typedef std::int32_t (*PavoGles2FrameBarrierCallbackV1)(void* user_data, std::uint32_t event_id);
-
-enum PavoGles2FrameBarrierEventV1 : std::uint32_t {
-    PAVO_FRAME_BARRIER_OPAQUE_TERRAIN = 1u,
-    PAVO_FRAME_BARRIER_NIGHT_STARS = 2u,
-    PAVO_FRAME_BARRIER_DARK_DISC = 3u,
-    PAVO_FRAME_BARRIER_POST_ADDITIVE_TERRAIN = 4u,
-    PAVO_FRAME_BARRIER_DEFERRED_OUTLINE = 5u,
-    PAVO_FRAME_BARRIER_CLOUDS = 6u,
-    PAVO_FRAME_BARRIER_WEATHER = 7u,
-    PAVO_FRAME_BARRIER_WORLD_BORDER = 8u,
-    PAVO_FRAME_BARRIER_POST_HAND_OUTLINE = 9u,
-    PAVO_FRAME_BARRIER_SCREEN_EFFECTS = 10u,
-    PAVO_FRAME_BARRIER_CROSSHAIR = 11u,
-    PAVO_FRAME_BARRIER_HUD = 12u,
-    PAVO_FRAME_BARRIER_PRESENT = 13u,
-};
-
-enum PavoGles2FrameEntityPassV1 : std::uint32_t {
-    PAVO_FRAME_ENTITY_PASS_DEFAULT = 0u,
-    PAVO_FRAME_ENTITY_PASS_TEXT = 1u,
-    PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_ITEM = 2u,
-    PAVO_FRAME_ENTITY_PASS_CRUMBLING_OPAQUE = 3u,
-    PAVO_FRAME_ENTITY_PASS_SHADOW = 4u,
-    PAVO_FRAME_ENTITY_PASS_WATER_MASK = 5u,
-    PAVO_FRAME_ENTITY_PASS_ENERGY_SWIRL = 6u,
-    PAVO_FRAME_ENTITY_PASS_TRANSLUCENT_PARTICLE = 7u,
-    PAVO_FRAME_ENTITY_PASS_CRUMBLING_TRANSLUCENT = 8u,
-    PAVO_FRAME_ENTITY_PASS_ADDITIVE = 9u,
-    PAVO_FRAME_ENTITY_PASS_SEE_THROUGH = 10u,
-    PAVO_FRAME_ENTITY_PASS_CELESTIAL = 11u,
-    PAVO_FRAME_ENTITY_PASS_HAND = 12u,
-};
-
 
 int pavo_gles2_validate_frame_v1(
     const pavo::gles2::abi_v1::PavoGles2FrameV1* frame,
@@ -77,74 +43,11 @@ int pavo_gles2_validate_frame_v1(
 // Reads all 71 schema fields through one validated, non-aliasing FrameViewV1.
 // Returned data pointers are borrowed and must not outlive the Rust FrameArena.
 int pavo_gles2_frame_v1_read_fields(
-    PavoGles2Handle* handle,
     const pavo::gles2::abi_v1::PavoGles2FrameV1* frame,
     std::uint32_t expected_window_generation,
     PavoGles2FrameFieldViewV1* output,
     std::uint32_t output_capacity,
     std::uint32_t* error_field_id);
-void pavo_gles2_invalidate_frame_v1_cache(PavoGles2Handle* handle);
-// Decode and draw one vanilla material pass directly from the borrowed 71-field
-// table, using bounded native scratch instead of Rust-owned converted Vecs.
-int pavo_gles2_draw_frame_entity_pass_v1(
-    PavoGles2Handle* handle,
-    const PavoGles2FrameFieldViewV1* fields,
-    std::uint32_t field_count,
-    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
-    std::uint64_t frame_id,
-    std::uint32_t window_generation,
-    std::uint32_t pass_id,
-    const float mvp[16], const float camera_position[3],
-    const float fog_color[4], const float fog_range[4],
-    float glint_alpha, float glint_ticks, int nether_lighting,
-    const float end_portal_sprites[8], float shader_game_time,
-    const float crumbling_sprite_size[2]);
-// Consumes field 48 directly from the borrowed Frame table. Bolt geometry is
-// generated into the existing bounded native scratch and drawn synchronously.
-int pavo_gles2_draw_frame_lightning_v1(
-    PavoGles2Handle* handle,
-    const PavoGles2FrameFieldViewV1* fields,
-    std::uint32_t field_count,
-    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
-    std::uint64_t frame_id,
-    std::uint32_t window_generation,
-    const double frame_camera[3],
-    const float mvp[16], const float camera_position[3],
-    const float fog_color[4], const float fog_range[4],
-    float glint_alpha, float glint_ticks, int nether_lighting);
-// Partial synchronous Frame v1 prefix only: Celestial -> Rust NIGHT_STARS,
-// DARK_DISC and OPAQUE_TERRAIN barriers -> Default/Text/TranslucentItem/
-// CrumblingOpaque/Shadow/WaterMask -> Lightning/EnergySwirl/Additive ->
-// Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
-// deferred outline barrier -> CrumblingTranslucent -> cloud/weather/border
-// barriers -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
-// field-54 draw using hand_mvp) -> glowing outline -> screen effects ->
-// crosshair -> HUD -> EGL present. All callbacks are synchronous.
-// The callback is invoked synchronously on the EGL owner thread and is never
-// retained. Hand may clear depth only; color clear/frame prelude stay outside.
-int pavo_gles2_submit_frame_prefix_v1(
-    PavoGles2Handle* handle,
-    const PavoGles2FrameFieldViewV1* fields,
-    std::uint32_t field_count,
-    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
-    std::uint64_t frame_id,
-    std::uint32_t window_generation,
-    int draw_celestial,
-    const double frame_camera[3],
-    const float mvp[16], const float hand_mvp[16], const float camera_position[3],
-    const float fog_color[4], const float fog_range[4],
-    float glint_alpha, float glint_ticks, int nether_lighting,
-    const float end_portal_sprites[8], float shader_game_time,
-    const float crumbling_sprite_size[2],
-    PavoGles2FrameBarrierCallbackV1 callback, void* user_data,
-    std::uint32_t* failed_stage);
-int pavo_gles2_prepare_frame_crumbling_atlas_v1(
-    PavoGles2Handle* handle,
-    const PavoGles2FrameFieldViewV1* fields,
-    std::uint32_t field_count,
-    const pavo::gles2::abi_v1::PavoGles2FrameV1* descriptor,
-    std::uint64_t frame_id,
-    std::uint32_t window_generation);
 PavoGles2Handle* pavo_gles2_create();
 void pavo_gles2_destroy(PavoGles2Handle* handle);
 void pavo_gles2_abandon(PavoGles2Handle* handle);
@@ -194,22 +97,14 @@ void pavo_gles2_remove_section(PavoGles2Handle* handle, const std::int32_t key[3
 int pavo_gles2_set_lod_cutout(PavoGles2Handle* handle, const std::int32_t* columns, std::size_t count);
 int pavo_gles2_set_section_lod_retiring(PavoGles2Handle* handle, const std::int32_t key[3], int retiring);
 void pavo_gles2_clear_sections(PavoGles2Handle* handle);
-int pavo_gles2_set_dynamic_lights(PavoGles2Handle* handle,
-    const float* camera_relative_xyz_level, std::size_t count);
 int pavo_gles2_set_colored_lights(PavoGles2Handle* handle,
     const float* interleaved_position_radius_color_intensity, std::size_t count);
-int pavo_gles2_set_emissive_layers(PavoGles2Handle* handle,
-    const std::uint32_t* base_overlay_reserved_records, std::size_t count);
 int pavo_gles2_initialize_sky_background(PavoGles2Handle* handle);
 int pavo_gles2_draw_sky_background(
     PavoGles2Handle* handle, const float inverse_view[16], float aspect,
     float tan_half_fov, const float fog_color[4], const float sky_color[3],
     const float sunrise[4], const float sunrise_fan[128], float sky_fog_end,
     float cloud_fog_end, int dark_disc);
-int pavo_gles2_initialize_title_panorama(PavoGles2Handle* handle);
-int pavo_gles2_set_title_panorama(PavoGles2Handle* handle, std::uint32_t size,
-    const std::uint8_t* rgba, std::size_t length);
-int pavo_gles2_draw_title_panorama(PavoGles2Handle* handle, const float view_proj[16]);
 int pavo_gles2_draw_sections(
     PavoGles2Handle* handle,
     const float mvp[16],
@@ -233,9 +128,7 @@ int pavo_gles2_draw_entity_batch(
     const PavoGles2EntityVertex* vertices, std::size_t vertex_count,
     const float mvp[16], const float camera_position[3],
     const float fog_color[4], const float fog_range[4], float glint_alpha, float glint_ticks, int additive,
-    int see_through, int polygon_offset, int water_mask, int entity_shadow, int translucent_item, int nether_lighting,
-    const float end_portal_sprites[8], float shader_game_time);
-int pavo_gles2_supports_energy_swirl(PavoGles2Handle* handle, int atlas_width, int atlas_height);
+    int see_through, int polygon_offset, int water_mask, int entity_shadow, int translucent_item, int nether_lighting);
 // Prepare the field-40 outline batch and its bounded targets before the back-buffer clear.
 int pavo_gles2_prepare_entity_outline(PavoGles2Handle* handle,
     const PavoGles2EntityVertex* vertices, std::size_t vertex_count,
@@ -252,6 +145,7 @@ int pavo_gles2_draw_crumbling_batch(
 int pavo_gles2_prepare_crumbling_atlas(
     PavoGles2Handle* handle, const PavoGles2EntityVertex* vertices, std::size_t vertex_count,
     const float sprite_size[2]);
+int pavo_gles2_clear_depth_for_hand(PavoGles2Handle* handle);
 // Weather samples the real shared HudAtlas uploaded by pavo_gles2_hud_initialize,
 // plus the terrain renderer's existing 16x16 lightmap.
 int pavo_gles2_prepare_weather(PavoGles2Handle* handle,
@@ -285,96 +179,16 @@ int pavo_gles2_draw_hud(
     const PavoGles2HudRun* runs, std::size_t run_count,
     const PavoGles2HudPatch* patches, std::size_t patch_count,
     int framebuffer_width, int framebuffer_height);
-int pavo_gles2_supports_screen_quads(
-    PavoGles2Handle* handle, int atlas_width, int atlas_height);
+int pavo_gles2_draw_screen_quads(
+    PavoGles2Handle* handle,
+    const PavoGles2ScreenQuad* quads, std::size_t quad_count,
+    int framebuffer_width, int framebuffer_height);
 void pavo_gles2_hud_release(PavoGles2Handle* handle);
 const char* pavo_gles2_last_error(const PavoGles2Handle* handle);
 
 #if defined(__cplusplus)
 }
 #endif
-
-namespace pavo::gles2::abi_v1 {
-
-// Owns only decoded values. Descriptor identity is stored as an integer key;
-// no pointer into the borrowed FrameArena is retained between bridge calls.
-class FrameEntityDecodeContextCacheV1 final {
-public:
-    void invalidate() noexcept {
-        descriptor_identity_ = 0u;
-        frame_id_ = 0u;
-        window_generation_ = 0u;
-        context_ = {};
-        valid_ = false;
-    }
-
-    bool store(const PavoGles2FrameV1* descriptor, std::uint64_t frame_id,
-               std::uint32_t window_generation,
-               const PavoGles2FrameFieldViewV1* fields, std::uint32_t field_count,
-               const FrameEntityDecodeContextV1& prepared) noexcept {
-        invalidate();
-        if (!descriptor || !descriptor->fields || !fields || field_count != kFieldCount ||
-            descriptor->field_count != kFieldCount || descriptor->frame_id != frame_id ||
-            descriptor->window_generation != window_generation ||
-            !prepared.bound_to_frame || !prepared.dispatch_validated ||
-            prepared.descriptor != descriptor || prepared.frame_id != frame_id ||
-            prepared.window_generation != window_generation ||
-            prepared.dynamic_light_count > kMaxFrameV1ColoredLights) return false;
-        if (!matches_dynamic_light_field(descriptor, fields)) return false;
-
-        context_ = prepared;
-        context_.descriptor = nullptr;
-        context_.frame_id = 0u;
-        context_.window_generation = 0u;
-        context_.bound_to_frame = false;
-        descriptor_identity_ = reinterpret_cast<std::uintptr_t>(descriptor);
-        frame_id_ = frame_id;
-        window_generation_ = window_generation;
-        valid_ = true;
-        return true;
-    }
-
-    const FrameEntityDecodeContextV1* get(
-        const PavoGles2FrameV1* descriptor, std::uint64_t frame_id,
-        std::uint32_t window_generation, const PavoGles2FrameFieldViewV1* fields,
-        std::uint32_t field_count) noexcept {
-        if (!valid_) return nullptr;
-        if (!descriptor || !fields || field_count != kFieldCount ||
-            descriptor_identity_ != reinterpret_cast<std::uintptr_t>(descriptor) ||
-            frame_id_ != frame_id || window_generation_ != window_generation ||
-            descriptor->frame_id != frame_id || descriptor->window_generation != window_generation ||
-            descriptor->field_count != kFieldCount || !descriptor->fields ||
-            !matches_dynamic_light_field(descriptor, fields)) {
-            invalidate();
-            return nullptr;
-        }
-        return &context_;
-    }
-
-private:
-    static bool matches_dynamic_light_field(
-        const PavoGles2FrameV1* descriptor,
-        const PavoGles2FrameFieldViewV1* fields) noexcept {
-        const auto& source = descriptor->fields[43u];
-        const auto& view = fields[43u];
-        return source.field_id == 44u && view.field_id == 44u &&
-            source.value_type == view.value_type && view.value_type == kExpectedValueTypes[44u] &&
-            source.payload.element_count == view.element_count && view.element_count <= 16u &&
-            source.payload.element_stride == view.element_stride && view.element_stride == 16u &&
-            source.payload.element_type == view.element_type &&
-            source.payload.payload_bytes == view.payload_bytes &&
-            view.payload_bytes == view.element_count * 16u &&
-            source.payload.data == view.data && (view.payload_bytes == 0u || view.data);
-    }
-
-    std::uintptr_t descriptor_identity_ = 0u;
-    std::uint64_t frame_id_ = 0u;
-    std::uint32_t window_generation_ = 0u;
-    FrameEntityDecodeContextV1 context_{};
-    bool valid_ = false;
-};
-
-} // namespace pavo::gles2::abi_v1
 
 static_assert(offsetof(PavoGles2FrameFieldViewV1, data) == 24,
     "Frame v1 field-view pointer offset must match the C ABI");
