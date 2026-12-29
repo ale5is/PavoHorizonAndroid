@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pavohorizon-078-android22-diagnostic.yml"
 PINNED_MANIFEST_PATCHER = ROOT / "patches/horizon-078/android5-prepare-pinned-manifest.py"
 LIVE_RENDERER_CHECKER = ROOT / "tools/check_android5_live_renderer_integration.py"
+OUTLINE_CHECKER = ROOT / "patches/horizon-078/gles2-outline-debug-check.py"
+NATIVE_LINK_CHECKER = ROOT / "tools/check_android5_native_gles2_link.py"
 LINE_RENDERER = ROOT / "tools/gles2-hud-prototype/app/src/main/cpp/gles2-line-renderer.cpp"
 DIAGNOSTIC_GATE = "if: github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_diagnostic_apk"
 
@@ -178,6 +180,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('egl.find("i32::from(frame_stars.is_some()),", stars_prepare_at)', checker)
         self.assertNotIn('egl.find("frame_stars,", stars_prepare_at)', checker)
         self.assertNotIn('"frame_stars,",', checker)
+
+    def test_native_cloud_fog_gate_matches_prefix_uniform_handoff(self):
+        checker = OUTLINE_CHECKER.read_text(encoding="utf-8")
+        self.assertIn('"let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);"', checker)
+        self.assertIn('"sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),"', checker)
+        self.assertIn('"cloud_offset, cloud_colors, cloud_white_uv, cloud_fog_end"', checker)
+        self.assertNotIn('"cloud_fog_end: frame_fog_data.as_ref()', checker)
+
+    def test_native_cloud_link_gate_checks_vbo_prepare_draw_and_context_loss(self):
+        checker = NATIVE_LINK_CHECKER.read_text(encoding="utf-8")
+        self.assertIn('"pavo_gles2_prepare_clouds", "pavo_gles2_draw_clouds"', checker)
+        self.assertIn('"handle->cloud_renderer.prepare(vertices, vertex_count)"', checker)
+        self.assertIn('"handle->cloud_renderer.draw(handle->hud_renderer.shared_entity_atlas_texture()"', checker)
+        self.assertIn('"handle->cloud_renderer.abandon_context()"', checker)
 
     def test_host_bridge_compile_includes_patcher_owned_sky_header(self):
         start = self.workflow.index("- name: Host-compile the GLES2 HUD and screen-effects renderer")

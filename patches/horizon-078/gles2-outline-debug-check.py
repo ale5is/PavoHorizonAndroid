@@ -422,7 +422,7 @@ for marker in (
     "207u,       // native TranslucentParticle after the callback",
     "305u,       // deferred outline Rust barrier",
     "208u,       // native CrumblingTranslucent",
-    "306u,       // cloud Rust barrier",
+    "306u,       // native clouds pass",
     "307u,       // native weather pass",
     "308u,       // native world-border pass",
     "210u,       // native SeeThrough",
@@ -461,18 +461,24 @@ ordered(callback, [
     "Runtime::draw_sections_parts(",
     "false,\n                    true,",
 ], "post-Additive early outline/debug/translucent terrain callback order")
-ordered(callback, ["5 => {", "6 => {", "7 => Err(",
+ordered(callback, ["5 => {", "6 => Err(",
+                    "Frame v1 clouds must be consumed by the native FrameViewV1 stage", "7 => Err(",
                     "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => Err(",
                     "Frame v1 world border must be consumed by the native FrameViewV1 stage"],
         "deferred outline/cloud/native-weather/native-border callback event order")
 for marker in (
     "context.outline_after_terrain && !context.outline_primary.is_empty()",
-    "cloud_vbo.draw_if_ready(", "7 => Err(",
+    "6 => Err(", "Frame v1 clouds must be consumed by the native FrameViewV1 stage", "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage", "8 => Err(",
     "Frame v1 world border must be consumed by the native FrameViewV1 stage",
 ):
     require(callback, marker, "post-translucent Rust callback implementation")
-require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
+require(native_build, "let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);",
+        "validated cloud fog end for native dark-disc and cloud passes")
+require(native_build, "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),",
+        "native Frame prefix sky/cloud fog handoff")
+require(bridge_cpp, "cloud_offset, cloud_colors, cloud_white_uv, cloud_fog_end",
+        "native cloud uniforms and fog handoff")
 ordered(callback, [
     # Both post-hand outline and field 56 are native FrameViewV1 stages.
     "9 => Err(",
@@ -505,6 +511,8 @@ for marker in (
     "PAVO_FRAME_BARRIER_WEATHER",
     "handle->weather_renderer.draw(",
     "handle->weather_renderer.last_error()",
+    "PAVO_FRAME_BARRIER_CLOUDS",
+    "pavo_gles2_draw_clouds(",
     "PAVO_FRAME_BARRIER_WORLD_BORDER",
     "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
 ):
@@ -526,7 +534,7 @@ ordered(runtime_tail, [
     "if submit_code != 1 {",
     "17 => \"deferred outline Rust barrier\"",
     "18 => \"CrumblingTranslucent entity pass\"",
-    "19 => \"clouds Rust barrier\"",
+    "19 => \"clouds native pass\"",
     "20 => \"weather native pass\"",
     "21 => \"world-border native pass\"",
     "22 => \"SeeThrough entity pass\"",

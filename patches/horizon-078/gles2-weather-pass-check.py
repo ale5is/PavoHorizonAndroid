@@ -219,11 +219,22 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
           "MVP/fog finite checks must run before GL initialization and framebuffer clear")
     _tokens(errors, rust, (
         "unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(",
+        "6 => Err(",
+        "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
         "7 => Err(",
         "Frame v1 weather must be consumed by the native FrameViewV1 stage",
         "8 => Err(",
         "Frame v1 world border must be consumed by the native FrameViewV1 stage",
     ), "fail-closed Rust weather callback")
+    _tokens(errors, rust, (
+        "self.cloud_vbo.is_ready(self.context_generation)",
+        "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr())",
+        "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr())",
+    ), "pre-clear cloud VBO residency and native draw inputs")
+    _tokens(errors, native_bridge, (
+        "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)",
+        "pavo_gles2_draw_clouds(",
+    ), "native FrameViewV1 clouds draw")
     _tokens(errors, native_bridge, (
         "if (event_id == PAVO_FRAME_BARRIER_WEATHER)",
         "handle->weather_renderer.draw(",
@@ -233,6 +244,12 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)",
         "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
     ), "native FrameViewV1 world-border draw")
+    _ordered(errors, native_bridge, (
+        "if (event_id == PAVO_FRAME_BARRIER_CLOUDS)", "pavo_gles2_draw_clouds(",
+        "if (event_id == PAVO_FRAME_BARRIER_WEATHER)", "handle->weather_renderer.draw(",
+        "if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)",
+        "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
+    ), "native clouds/weather/world-border dispatch order")
     _ordered(errors, frame_prefix, (
         "if (!draw_pass(7u)) return fail(FrameSubmitPrefixStageV1::TranslucentParticle);",
         "if (!barrier(5u)) return fail(FrameSubmitPrefixStageV1::DeferredOutlineBarrier);",
@@ -250,9 +267,10 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
         "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
     ), "Runtime cloud VBO residency callsites")
     _tokens(errors, rust, (
-        "cloud_vbo.draw_if_ready(context_generation, || {",
-        "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
-    ), "Frame barrier cloud draw requires current-generation VBO")
+        "self.cloud_vbo.is_ready(self.context_generation)",
+        "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>())",
+        "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr())",
+    ), "Frame prefix cloud draw requires current-generation VBO")
     _need(errors, "mod cloud_context_recovery_tests" not in rust,
           "cloud recovery test remains in Android-only gles2_egl.rs")
     _tokens(errors, game_backend, (
@@ -315,11 +333,10 @@ def check(repo_root: Path, upstream_root: Path) -> list[str]:
     cloud_barrier_start = rust.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
     cloud_barrier = rust[cloud_barrier_start:] if cloud_barrier_start >= 0 else ""
     _tokens(errors, cloud_barrier, (
-        "6 => {", "cloud_vbo.draw_if_ready(context_generation, || {",
-        "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
+        "6 => Err(", "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
         "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
         "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage",
-    ), "cloud/weather Frame barrier requires current-generation VBO and WGPU order")
+    ), "cloud/weather/border Frame barriers retain native order and fail-closed Rust callbacks")
     _tokens(errors, game_backend, (
         "pub struct Gles2Mesh", "if self.key.as_ref() == Some(&key)",
         "This key tracks CPU geometry only.", "EGL generation owning the native VBO",

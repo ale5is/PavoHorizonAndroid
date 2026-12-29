@@ -478,6 +478,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     float glint_alpha, float glint_ticks, int nether_lighting,
     const float end_portal_sprites[8], float shader_game_time,
     const float crumbling_sprite_size[2],
+    const float cloud_offset[3], const float cloud_colors[16], const float cloud_white_uv[2], int draw_clouds,
     const float border_color[4], const float border_model_offset[3], float border_texture_offset,
     const std::uint32_t* border_sides, std::size_t border_side_count, int draw_border,
     PavoGles2FrameBarrierCallbackV1 callback, void* user_data,
@@ -490,6 +491,8 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         !std::isfinite(stars_brightness) || stars_brightness < 0.0f || stars_brightness > 1.0f ||
         !sky_inverse_view || !sky_fog_color || !sky_color || !sky_sunrise || !sky_sunrise_fan ||
         (draw_dark_disc != 0 && draw_dark_disc != 1) ||
+        (draw_clouds != 0 && draw_clouds != 1) ||
+        (draw_clouds && (!cloud_offset || !cloud_colors || !cloud_white_uv)) ||
         (draw_border != 0 && draw_border != 1) ||
         (draw_border && (!border_color || !border_model_offset ||
             (border_side_count != 0u && !border_sides) || border_side_count > 4u)) ||
@@ -571,6 +574,14 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                         sky_fog_color, sky_color, sky_sunrise, fan,
                         sky_fog_end, cloud_fog_end, true)) {
                     set_error(handle, handle->sky_background.last_error());
+                    return false;
+                }
+                return true;
+            }
+            if (event_id == PAVO_FRAME_BARRIER_CLOUDS) {
+                if (!draw_clouds) return true;
+                if (pavo_gles2_draw_clouds(
+                        handle, mvp, cloud_offset, cloud_colors, cloud_white_uv, cloud_fog_end) != 1) {
                     return false;
                 }
                 return true;
@@ -694,7 +705,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrumblingTranslucent)) {
             set_error(handle, "Frame v1 prefix native CrumblingTranslucent pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CloudsBarrier)) {
-            set_error(handle, "Frame v1 prefix clouds Rust barrier failed; later stages were not submitted");
+            set_error(handle, "Frame v1 native clouds pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::WeatherBarrier)) {
             set_error(handle, "Frame v1 native weather pass failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::BorderBarrier)) {

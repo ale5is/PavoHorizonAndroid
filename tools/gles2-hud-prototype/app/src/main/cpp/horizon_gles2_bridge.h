@@ -116,7 +116,7 @@ int pavo_gles2_draw_frame_lightning_v1(
 // native DARK_DISC -> OPAQUE_TERRAIN -> Default/Text/TranslucentItem/
 // CrumblingOpaque/Shadow/WaterMask -> Lightning/EnergySwirl/Additive ->
 // Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
-// deferred outline barrier -> CrumblingTranslucent -> clouds -> native WEATHER
+// deferred outline barrier -> CrumblingTranslucent -> native CLOUDS -> native WEATHER
 // -> native WORLD_BORDER -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
 // field-54 draw using hand_mvp) -> native glowing outline -> native screen
 // effects -> native field-34 crosshair -> HUD callback -> EGL present callback.
@@ -141,6 +141,7 @@ int pavo_gles2_submit_frame_prefix_v1(
     float glint_alpha, float glint_ticks, int nether_lighting,
     const float end_portal_sprites[8], float shader_game_time,
     const float crumbling_sprite_size[2],
+    const float cloud_offset[3], const float cloud_colors[16], const float cloud_white_uv[2], int draw_clouds,
     const float border_color[4], const float border_model_offset[3], float border_texture_offset,
     const std::uint32_t* border_sides, std::size_t border_side_count, int draw_border,
     PavoGles2FrameBarrierCallbackV1 callback, void* user_data,

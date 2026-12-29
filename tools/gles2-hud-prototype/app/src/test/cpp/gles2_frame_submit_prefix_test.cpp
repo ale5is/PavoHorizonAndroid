@@ -33,7 +33,7 @@ void test_exact_prefix_order() {
         207u,       // native TranslucentParticle after the callback
         305u,       // deferred outline Rust barrier
         208u,       // native CrumblingTranslucent
-        306u,       // cloud Rust barrier
+        306u,       // native clouds pass
         307u,       // native weather pass
         308u,       // native world-border pass
         210u,       // native SeeThrough

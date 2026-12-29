@@ -77,8 +77,13 @@ for name, method in (("EGL context recovery", ensure_context), ("Android resume"
         blockers.append(f"{name} must replay the retained forcefield mip chain from cached assets")
 prepare_at = runtime.find("self.renderer.prepare_border(&border.vertices, border.rebuilt)?;")
 clear_at = runtime.find("self.begin_frame(generation, frame_clear)?", prepare_at)
+cloud_prepare_at = native_patcher.find("self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {")
+cloud_ready_at = native_patcher.find("self.cloud_vbo.is_ready(self.context_generation)")
+cloud_clear_at = native_patcher.find("self.begin_frame(generation, frame_clear)?")
 barrier_start = native_patcher.find('unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(')
 barrier = native_patcher[barrier_start:] if barrier_start >= 0 else ""
+cloud_event = barrier.find("6 => Err(")
+cloud_fail_closed = barrier.find("Frame v1 clouds must be consumed by the native FrameViewV1 stage", cloud_event)
 weather_event = barrier.find("7 => Err(")
 weather_fail_closed = barrier.find("Frame v1 weather must be consumed by the native FrameViewV1 stage", weather_event)
 border_event = barrier.find("8 => Err(")
@@ -86,17 +91,23 @@ border_fail_closed = barrier.find("Frame v1 world border must be consumed by the
 native_weather_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
 native_weather_draw = bridge_template.find("handle->weather_renderer.draw(", native_weather_event)
 native_weather_error = bridge_template.find("handle->weather_renderer.last_error()", native_weather_draw)
+native_cloud_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
+native_cloud_draw = bridge_template.find("pavo_gles2_draw_clouds(", native_cloud_event)
+native_cloud_error = bridge_template.find("return false;", native_cloud_draw)
 native_border_event = bridge_template.find("if (event_id == PAVO_FRAME_BARRIER_WORLD_BORDER)")
 native_border_draw = bridge_template.find("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", native_border_event)
 native_border_error = bridge_template.find("return false;", native_border_draw)
 weather_stage = frame_prefix.find("if (!barrier(7u)) return fail(FrameSubmitPrefixStageV1::WeatherBarrier);")
 border_stage = frame_prefix.find("if (!barrier(8u)) return fail(FrameSubmitPrefixStageV1::BorderBarrier);")
 see_through_stage = frame_prefix.find("if (!draw_pass(10u)) return fail(FrameSubmitPrefixStageV1::SeeThrough);")
-if not (0 <= prepare_at < clear_at and 0 <= weather_event < weather_fail_closed < border_event < border_fail_closed
+if not (0 <= prepare_at < clear_at and 0 <= cloud_prepare_at < cloud_ready_at < cloud_clear_at
+        and 0 <= cloud_event < cloud_fail_closed < weather_event < weather_fail_closed < border_event < border_fail_closed
+        and 0 <= native_cloud_event < native_cloud_draw < native_cloud_error
         and 0 <= native_weather_event < native_weather_draw < native_weather_error
+        and native_cloud_event < native_weather_event
         and native_weather_event < native_border_event < native_border_draw < native_border_error
         and 0 <= weather_stage < border_stage < see_through_stage):
-    blockers.append("Runtime must prepare border VBO before clear and the ordered Frame barrier must draw it after weather and before see-through")
+    blockers.append("Runtime must prepare cloud and border VBOs/check residency before clear, then draw native clouds/weather/border in Frame order")
 if "world-border geometry yet" in native_rs or "world-border geometry yet" in runtime:
     blockers.append("The obsolete field58 unsupported gate remains installed")
 
@@ -162,16 +173,23 @@ require(native_patcher, (
     'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(',
     "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+    "6 => Err(",
+    "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
+    "self.cloud_vbo.is_ready(self.context_generation)",
     "8 => Err(",
     "Frame v1 world border must be consumed by the native FrameViewV1 stage",
     "frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr())",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr())",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>())",
+    "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr())",
 ), "Native source copy, compilation and Cargo rerun tracking")
 require(bridge_template, (
+    "PAVO_FRAME_BARRIER_CLOUDS", "pavo_gles2_draw_clouds(",
     "PAVO_FRAME_BARRIER_WEATHER", "handle->weather_renderer.draw(",
     "handle->weather_renderer.last_error()",
     "PAVO_FRAME_BARRIER_WORLD_BORDER",
     "pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)",
-), "Native event-7 weather and event-8 border draws before see-through")
+), "Native event-6 clouds, event-7 weather and event-8 border draws before see-through")
 require(cmake, 'gles2_border_renderer.cpp', "Prototype native CMake integration")
 require(shader_checker, (
     "kBorderVertexShader", "kBorderFragmentShader", "glslangValidator", "varying highp vec2 v_uv;",

@@ -106,6 +106,25 @@ dark_disc_error = bridge_cpp.find("handle->sky_background.last_error()", dark_di
 if min(dark_disc_event, dark_disc_draw, dark_disc_error) < 0 or not dark_disc_event < dark_disc_draw < dark_disc_error:
     raise SystemExit("FAIL: dark disc must draw through the initialized native sky renderer")
 print("PASS: DARK_DISC is consumed natively by the prepared GLES2 sky renderer")
+clouds_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
+clouds_draw = bridge_cpp.find("pavo_gles2_draw_clouds(", clouds_event)
+clouds_error = bridge_cpp.find("return false;", clouds_draw)
+if min(clouds_event, clouds_draw, clouds_error) < 0 or not clouds_event < clouds_draw < clouds_error:
+    raise SystemExit("FAIL: clouds must draw through the prepared native GLES2 cloud renderer")
+if "Frame v1 native clouds pass failed; later stages were not submitted" not in bridge_cpp:
+    raise SystemExit("FAIL: native clouds failure must stop the ordered Frame prefix")
+for symbol in ("pavo_gles2_prepare_clouds", "pavo_gles2_draw_clouds"):
+    if symbol not in bridge_header or symbol not in bridge_cpp:
+        raise SystemExit(f"FAIL: native cloud VBO bridge is missing {symbol}")
+for marker in (
+    "pavo::Gles2CloudRenderer cloud_renderer;",
+    "handle->cloud_renderer.prepare(vertices, vertex_count)",
+    "handle->cloud_renderer.draw(handle->hud_renderer.shared_entity_atlas_texture()",
+    "handle->cloud_renderer.abandon_context()",
+):
+    if marker not in bridge_cpp:
+        raise SystemExit(f"FAIL: native cloud VBO lifecycle is missing {marker}")
+print("PASS: CLOUDS is consumed natively from the pre-cleared prepared cloud VBO")
 weather_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
 weather_draw = bridge_cpp.find("handle->weather_renderer.draw(", weather_event)
 weather_error = bridge_cpp.find("handle->weather_renderer.last_error()", weather_draw)
@@ -119,6 +138,8 @@ border_draw = bridge_cpp.find("pavo_gles2_draw_border(handle, mvp, &transforms, 
 border_error = bridge_cpp.find("return false;", border_draw)
 if min(border_event, border_draw, border_error) < 0 or not border_event < border_draw < border_error:
     raise SystemExit("FAIL: world border must draw through the prepared native GLES2 border renderer")
+if not dark_disc_event < clouds_event < weather_event < border_event:
+    raise SystemExit("FAIL: native Frame sky/cloud/weather/border event dispatch order changed")
 if "Frame v1 native world-border pass failed; later stages were not submitted" not in bridge_cpp:
     raise SystemExit("FAIL: native world-border failure must stop the ordered Frame prefix")
 print("PASS: WORLD_BORDER is consumed natively from the pre-cleared prepared field-58 VBO")
@@ -361,6 +382,9 @@ for marker in (
     "4 => \"DARK_DISC native pass\"",
     "7 => Err(",
     "Frame v1 weather must be consumed by the native FrameViewV1 stage",
+    "6 => Err(",
+    "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
+    "19 => \"clouds native pass\"",
     "8 => Err(",
     "Frame v1 world border must be consumed by the native FrameViewV1 stage",
     "21 => \"world-border native pass\"",
@@ -376,6 +400,9 @@ for marker in (
     if marker not in native_frame_patcher:
         raise SystemExit(f"FAIL: native ordered Frame-body post-Hand stage missing {marker}")
 for marker in (
+    "const float cloud_offset[3]",
+    "const float cloud_colors[16]",
+    "const float cloud_white_uv[2], int draw_clouds",
     "const float border_color[4]",
     "const float border_model_offset[3]",
     "const std::uint32_t* border_sides",

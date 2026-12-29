@@ -649,6 +649,10 @@ else:
         "self.draw_end_sky(uv, &native_mvp)?;",
         "pavo_gles2_submit_frame_prefix_v1(",
         "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr())",
+        "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>())",
+        "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr())",
+        "i32::from(draw_clouds)",
         "frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr())",
     )
     positions = [runtime_frame.find(marker) for marker in ordered_calls]
@@ -3582,13 +3586,17 @@ for marker in (
 cloud_barrier_start = native_build_lifecycle.find("unsafe extern \"C\" fn frame_prefix_opaque_terrain_barrier(")
 cloud_barrier = native_build_lifecycle[cloud_barrier_start:] if cloud_barrier_start >= 0 else ""
 cloud_weather_border_order = [cloud_barrier.find(marker) for marker in (
-    "6 => {", "renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)",
+    "6 => Err(", "Frame v1 clouds must be consumed by the native FrameViewV1 stage",
     "7 => Err(", "Frame v1 weather must be consumed by the native FrameViewV1 stage",
     "8 => Err(", "Frame v1 world border must be consumed by the native FrameViewV1 stage",
 )]
 cloud_prepare_at = clouds_runtime.find("self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {")
+cloud_ready_at = clouds_runtime.find("self.cloud_vbo.is_ready(self.context_generation)")
 cloud_clear_at = clouds_runtime.find("self.begin_frame(generation, frame_clear)?")
 weather_native_bridge = read("crates/horizon-android/gles2-native/horizon_gles2_bridge.cpp")
+cloud_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_CLOUDS)")
+cloud_native_draw = weather_native_bridge.find("pavo_gles2_draw_clouds(", cloud_native_event)
+cloud_native_error = weather_native_bridge.find("return false;", cloud_native_draw)
 weather_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_WEATHER)")
 weather_native_draw = weather_native_bridge.find("handle->weather_renderer.draw(", weather_native_event)
 weather_native_error = weather_native_bridge.find("handle->weather_renderer.last_error()", weather_native_draw)
@@ -3596,14 +3604,16 @@ border_native_event = weather_native_bridge.find("if (event_id == PAVO_FRAME_BAR
 border_native_draw = weather_native_bridge.find("pavo_gles2_draw_border(handle, mvp, &transforms, border_sides, border_side_count)", border_native_event)
 border_native_error = weather_native_bridge.find("return false;", border_native_draw)
 weather_native_outline = weather_native_bridge.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)", border_native_event)
-if (not (0 <= cloud_prepare_at < cloud_clear_at)
+if (not (0 <= cloud_prepare_at < cloud_ready_at < cloud_clear_at)
         or any(position < 0 for position in cloud_weather_border_order)
         or cloud_weather_border_order != sorted(cloud_weather_border_order)
-        or min(weather_native_event, weather_native_draw, weather_native_error,
+        or min(cloud_native_event, cloud_native_draw, cloud_native_error,
+               weather_native_event, weather_native_draw, weather_native_error,
                border_native_event, border_native_draw, border_native_error, weather_native_outline) < 0
-        or not weather_native_event < weather_native_draw < weather_native_error <
+        or not cloud_native_event < cloud_native_draw < cloud_native_error <
+               weather_native_event < weather_native_draw < weather_native_error <
                border_native_event < border_native_draw < border_native_error < weather_native_outline):
-    blockers.append("Cloud geometry must be prepared before clear; native weather and border must draw at events 7/8 before post-Hand stages")
+    blockers.append("Cloud geometry/VBO residency must be validated before clear; native clouds/weather/border must draw at events 6/7/8 before post-Hand stages")
 if '.file(native.join("gles2_weather_renderer.cpp"))' not in build_rs:
     blockers.append("Android native build does not compile the GLES2 cloud/weather renderer")
 

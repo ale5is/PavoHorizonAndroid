@@ -2681,10 +2681,6 @@ unsafe extern "C" {
     fn pavo_gles2_prepare_clouds(
         handle: *mut c_void, vertices: *const Gles2CloudVertex, vertex_count: usize,
     ) -> i32;
-    fn pavo_gles2_draw_clouds(
-        handle: *mut c_void, mvp: *const f32, offset: *const f32, colors: *const f32,
-        white_uv: *const f32, cloud_fog_end: f32,
-    ) -> i32;
     fn pavo_gles2_hud_initialize(
         handle: *mut c_void, atlas_rgba: *const u8, atlas_width: i32, atlas_height: i32,
         glint_rgba: *const u8, glint_width: i32, glint_height: i32,
@@ -2787,6 +2783,10 @@ unsafe extern "C" {
         end_portal_sprites: *const f32,
         shader_game_time: f32,
         crumbling_sprite_size: *const f32,
+        cloud_offset: *const f32,
+        cloud_colors: *const f32,
+        cloud_white_uv: *const f32,
+        draw_clouds: i32,
         border_color: *const f32,
         border_model_offset: *const f32,
         border_texture_offset: f32,
@@ -3363,20 +3363,6 @@ impl Backend {
     pub(crate) fn prepare_clouds(&mut self, vertices: &[Gles2CloudVertex]) -> Result<(), String> {
         let handle = self.check_owner()?;
         let ok = unsafe { pavo_gles2_prepare_clouds(handle, vertices.as_ptr(), vertices.len()) };
-        if ok == 1 { Ok(()) } else { Err(self.native_error()) }
-    }
-
-    pub(crate) fn draw_clouds(
-        &mut self, mvp: &[f32; 16], offset: &[f32; 4], colors: &[[f32; 4]; 4],
-        white_uv: &[f32; 2], cloud_fog_end: f32,
-    ) -> Result<(), String> {
-        let handle = self.check_owner()?;
-        let ok = unsafe {
-            pavo_gles2_draw_clouds(
-                handle, mvp.as_ptr(), offset.as_ptr(), colors.as_ptr().cast::<f32>(),
-                white_uv.as_ptr(), cloud_fog_end,
-            )
-        };
         if ok == 1 { Ok(()) } else { Err(self.native_error()) }
     }
 
@@ -6033,6 +6019,9 @@ impl Runtime {
         } else {
             None
         };
+        if cloud_draw.is_some() && !self.cloud_vbo.is_ready(self.context_generation) {
+            return Err("Cloud mesh has no VBO uploaded for the active EGL context generation".to_owned());
+        }
         // C++ scans the borrowed field-39 bytes, keeps at most ten unique
         // destroy-stage quads, and prepares the crumbling atlas without a Rust Vec.
         self.renderer.prepare_frame_crumbling_atlas_v1(&native_frame_fields)?;
@@ -6080,16 +6069,17 @@ impl Runtime {
         let Runtime {
             renderer, egl, context_generation, frame_context_generation,
             hud_ready, hud_animation_states, surface_attached, glowing_scratch,
-            player_camera, cloud_vbo, retiring_lods,
+            player_camera, retiring_lods,
             recovery_cache_bytes, detail_min_y, visible_section_keys,
             apply_occlusion, ..
         } = self;
+        let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);
+        let cloud_draw_data = cloud_draw.as_ref();
+        let draw_clouds = cloud_draw_data.is_some();
         let frame_border_draw = frame_border.as_ref().filter(|border| !border.sides.is_empty());
         let mut barrier_context = OpaqueTerrainBarrierContext {
             renderer,
-            cloud_vbo,
             context_generation: *context_generation,
-            cloud_draw,
             retiring_lods,
             recovery_cache_bytes,
             detail_min_y: *detail_min_y,
@@ -6108,7 +6098,6 @@ impl Runtime {
             debug_lines: &frame_debug_lines,
             debug_lines_on_top: &frame_debug_lines_on_top,
             framebuffer_size,
-            cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end),
             egl,
             surface_attached: *surface_attached,
             frame_context_generation: *frame_context_generation,
@@ -6137,6 +6126,10 @@ impl Runtime {
                 frame_glint_alpha, frame_glint_ticks, i32::from(frame_nether_lighting),
                 frame_end_portal_sprites.as_ptr(), frame_shader_game_time,
                 frame_crumbling_sprite_size.as_ptr(),
+                cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr()),
+                cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),
+                cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),
+                i32::from(draw_clouds),
                 frame_border_draw.map_or(std::ptr::null(), |border| border.color.as_ptr()),
                 frame_border_draw.map_or(std::ptr::null(), |border| border.model_offset.as_ptr()),
                 frame_border_draw.map_or(0.0, |border| border.texture_offset),
@@ -6171,7 +6164,7 @@ impl Runtime {
                 16 => "TranslucentParticle entity pass",
                 17 => "deferred outline Rust barrier",
                 18 => "CrumblingTranslucent entity pass",
-                19 => "clouds Rust barrier",
+                19 => "clouds native pass",
                 20 => "weather native pass",
                 21 => "world-border native pass",
                 22 => "SeeThrough entity pass",
@@ -6322,9 +6315,7 @@ impl Runtime {
 
 struct OpaqueTerrainBarrierContext<'a> {
     renderer: &'a mut super::gles2_native::Backend,
-    cloud_vbo: &'a horizon_client_render::clouds::CloudVboResidency,
     context_generation: u64,
-    cloud_draw: Option<(horizon_client_render::clouds::Uniform, [f32; 2])>,
     retiring_lods: &'a mut std::collections::HashMap<[i32; 3], (CachedLod, Instant)>,
     recovery_cache_bytes: &'a mut usize,
     detail_min_y: i32,
@@ -6343,7 +6334,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     debug_lines: &'a [[f32; 8]],
     debug_lines_on_top: &'a [[f32; 8]],
     framebuffer_size: [u32; 2],
-    cloud_fog_end: f32,
     egl: &'a EglOwner,
     surface_attached: bool,
     frame_context_generation: u64,
@@ -6445,19 +6435,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
                 }
                 Ok(())
             }
-            6 => {
-                if let Some((uniform, white_uv)) = context.cloud_draw {
-                    let cloud_vbo = context.cloud_vbo;
-                    let context_generation = context.context_generation;
-                    let renderer = &mut *context.renderer;
-                    let mvp = context.mvp;
-                    let cloud_fog_end = context.cloud_fog_end;
-                    cloud_vbo.draw_if_ready(context_generation, || {
-                        renderer.draw_clouds(mvp, &uniform.offset, &uniform.colors, &white_uv, cloud_fog_end)
-                    })?;
-                }
-                Ok(())
-            }
+            6 => Err(
+                "Frame v1 clouds must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             7 => Err(
                 "Frame v1 weather must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
