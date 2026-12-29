@@ -1328,8 +1328,11 @@ def main() -> None:
     border_at = prefix_header.find("barrier(8u)")
     see_through_at = prefix_header.find("draw_pass(10u)")
     hand_at = prefix_header.find("draw_pass(13u)")
-    outline_draw_at = barrier_body.find("context.renderer.draw_entity_outline(context.mvp)?;")
+    outline_fallback_at = barrier_body.find("9 => Err(")
     screen_effects_at = barrier_body.find("10 => Err(")
+    native_outline_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)")
+    native_outline_draw = native_bridge_cpp.find("handle->entity_outline_renderer.draw(mvp)", native_outline_event)
+    native_outline_error = native_bridge_cpp.find("handle->entity_outline_renderer.last_error()", native_outline_draw)
     crosshair_draw_at = barrier_body.find("11 => context.renderer.draw_lines(")
     hud_event_at = barrier_body.find("12 => {")
     hud_draw_at = barrier_body.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")
@@ -1341,12 +1344,14 @@ def main() -> None:
         prefix_header.find("barrier(13u)"),
     )
     if min(particle_at, translucent_terrain_at, translucent_terrain_args, deferred_outline_at, translucent_crumbling_at,
-           clouds_at, weather_at, border_at, see_through_at, hand_at, outline_draw_at, screen_effects_at,
+           clouds_at, weather_at, border_at, see_through_at, hand_at, outline_fallback_at, screen_effects_at,
+           native_outline_event, native_outline_draw, native_outline_error,
            crosshair_draw_at, hud_event_at, hud_draw_at, present_event_at, present_at, *post_barrier_order) < 0 or not (
            translucent_terrain_at < translucent_terrain_args and
            particle_at < deferred_outline_at < translucent_crumbling_at < clouds_at < weather_at < border_at < see_through_at < hand_at and
            prefix_return_err_at < barrier_start and
-           outline_draw_at < screen_effects_at < crosshair_draw_at < hud_event_at < hud_draw_at < present_event_at < present_at and
+           native_outline_event < native_outline_draw < native_outline_error and
+           outline_fallback_at < screen_effects_at < crosshair_draw_at < hud_event_at < hud_draw_at < present_event_at < present_at and
            post_barrier_order == tuple(sorted(post_barrier_order))):
         raise SystemExit("Native Frame v1 translucent, see-through, hand and HUD pass order is invalid")
     if "self.renderer.clear_depth_for_hand()?;" in native_build or "NativeFrameEntityPassV1::Hand" in native_build:

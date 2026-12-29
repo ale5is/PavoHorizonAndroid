@@ -6496,14 +6496,9 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
                 }
                 Ok(())
             }
-            9 => {
-                // WGPU's glowing-entity silhouette/Sobel/blur/composite follows
-                // the native first-person hand and precedes screen effects.
-                if !context.glowing_scratch.is_empty() {
-                    context.renderer.draw_entity_outline(context.mvp)?;
-                }
-                Ok(())
-            }
+            9 => Err(
+                "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage".to_owned(),
+            ),
             10 => Err(
                 "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage".to_owned(),
             ),

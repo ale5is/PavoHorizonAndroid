@@ -471,11 +471,9 @@ for marker in (
     require(callback, marker, "post-translucent Rust callback implementation")
 require(native_build, "cloud_fog_end: frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end)", "validated cloud fog end shared by dark-disc and cloud callbacks")
 ordered(callback, [
-    "9 => {",
-    "if !context.glowing_scratch.is_empty()",
-    "context.renderer.draw_entity_outline(context.mvp)?;",
-    # Rust deliberately fails closed at the screen event; field 56 is drawn
-    # synchronously by the native FrameView barrier before this callback.
+    # Both post-hand outline and field 56 are native FrameViewV1 stages.
+    "9 => Err(",
+    "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",
     "11 => context.renderer.draw_lines(\n                context.debug_crosshair, context.crosshair_mvp",
     "12 => {",
@@ -485,9 +483,13 @@ ordered(callback, [
     "13 => {",
     "context.egl.present()",
 ], "post-hand outline, screen effects, debug crosshair, HUD draw and EGL present callback order")
+require(prefix_header, "if (!barrier(9u)) return fail(FrameSubmitPrefixStageV1::PostHandOutlineBarrier);",
+        "native post-Hand outline barrier order")
 require(prefix_header, "if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);",
         "native Frame v1 field-56 screen barrier order")
 for marker in (
+    "PAVO_FRAME_BARRIER_POST_HAND_OUTLINE",
+    "handle->entity_outline_renderer.draw(mvp)",
     "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
     "decode_frame_v1_screen_quads(",
     "hud_renderer.draw_screen_quads(",

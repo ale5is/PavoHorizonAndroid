@@ -272,7 +272,10 @@ for marker in (
     "frame_stars: Option<([f32; 16], f32)>",
     "draw_dark_disc: bool",
     "OPAQUE_TERRAIN Rust barrier",
-    "context.renderer.draw_entity_outline(context.mvp)?;",
+    # Event 9 is consumed by the native FrameViewV1 outline renderer; Rust
+    # deliberately rejects accidental callback routing for that event.
+    "9 => Err(",
+    "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     # Field 56 is consumed in the native C++ FrameView barrier, not as a
     # second Rust-owned screen-quad Vec/draw call.
     "10 => Err(",
@@ -283,6 +286,8 @@ for marker in (
     if marker not in native_patcher:
         raise SystemExit(f"Rust native Frame prefix callback contract is missing: {marker}")
 for marker in (
+    "PAVO_FRAME_BARRIER_POST_HAND_OUTLINE",
+    "handle->entity_outline_renderer.draw(mvp)",
     "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
     "decode_frame_v1_screen_quads(",
     "hud_renderer.draw_screen_quads(",

@@ -542,6 +542,17 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
             // Field 56 is consumed directly from the validated borrowed Frame
             // view. The FrameArena bytes are copied into native-owned scratch;
             // Rust never materializes a second screen-quad Vec.
+            if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE) {
+                // Field 40 was decoded and uploaded into the outline renderer's
+                // bounded native VBO before begin_frame(). The pass is ordered
+                // after the native Hand draw and before screen effects; it must
+                // not round-trip through Rust or allocate in this stage.
+                if (!handle->entity_outline_renderer.draw(mvp)) {
+                    set_error(handle, handle->entity_outline_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
             if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS) {
                 const auto& source = fields[55u];
                 const FrameFieldBytesV1 screen_field{
@@ -612,7 +623,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::Hand)) {
             set_error(handle, "Frame v1 prefix native Hand depth clear or field-54 draw failed; later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::PostHandOutlineBarrier)) {
-            set_error(handle, "Frame v1 post-Hand glowing-outline Rust barrier failed; screen effects and later stages were not submitted");
+            set_error(handle, "Frame v1 native post-Hand glowing-outline pass failed; screen effects and later stages were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::ScreenEffectsBarrier)) {
             set_error(handle, "Frame v1 native field-56 screen pass failed; crosshair, HUD and present were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrosshairBarrier)) {

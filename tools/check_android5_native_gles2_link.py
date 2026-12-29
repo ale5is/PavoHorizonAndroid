@@ -76,6 +76,15 @@ for symbol in ("pavo_gles2_prepare_entity_outline", "pavo_gles2_draw_entity_outl
         raise SystemExit(f"FAIL: GLES2 field-40 entity-outline bridge is missing {symbol}")
 if "pavo_gles2_upload_hud_patches" not in bridge_header or "pavo_gles2_upload_hud_patches" not in bridge_cpp:
     raise SystemExit("FAIL: shared HudAtlas pre-world patch upload is not exposed through the C++ bridge")
+outline_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)")
+outline_draw = bridge_cpp.find("handle->entity_outline_renderer.draw(mvp)", outline_event)
+outline_error = bridge_cpp.find("handle->entity_outline_renderer.last_error()", outline_draw)
+outline_return = bridge_cpp.find("return true;", outline_error)
+if min(outline_event, outline_draw, outline_error, outline_return) < 0 or not outline_event < outline_draw < outline_error < outline_return:
+    raise SystemExit("FAIL: post-Hand glowing outline must draw from the prepared native field-40 VBO before screen effects")
+if "Frame v1 native post-Hand glowing-outline pass failed" not in bridge_cpp:
+    raise SystemExit("FAIL: native post-Hand outline failure must be reported as a native pass, not a Rust callback")
+print("PASS: post-Hand glowing outline is consumed natively in Frame barrier event 9")
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
 
 native_terrain = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
