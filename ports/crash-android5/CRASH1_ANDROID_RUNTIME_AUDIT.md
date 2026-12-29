@@ -131,3 +131,13 @@ The current leading hypothesis is a bad task-table index or callback/list corrup
 - Preserve the existing event-system register/RAM behavior and task-list invariants; add narrowly scoped instrumentation at the failing dispatch and the relevant table writer.
 - Keep the full diagnostic TXT and GZIP/Base64 export path. The 0.1.38 APK is evidence only, not the final playable build.
 - The next acceptance gate is a clean trace proving the effective table slot, index, pointer writer and caller, followed by a targeted correction and a regression test. Do not claim the LZSS stage or level loading is fixed until the guest passes the task-manager dispatch and reaches it.
+
+### Recompiler dispatch check
+
+The pinned PS1Recomp source was checked directly at `49c4a5164149a0b0eeaf1299f7cffa56d5ee1df1`:
+
+- `ps1Recomp/src/dispatch_emitter.cpp` already performs an exact lookup, then normalizes a KUSEG/KSEG mirror with `phys = addr & 0x1FFFFFFF` and `normalized = phys | 0x80000000`, and retries the dispatch table.
+- The Android patch only guards the host `backtrace()` call in that emitter; it does not remove or bypass address normalization.
+- Therefore the reported `0x0005A2B0` should already be retried as `0x8005A2B0`. Do **not** add another alias-normalization workaround. If it still fails, the remaining question is whether `0x8005A2B0` is a real function entry present in the generated dispatch table, or whether the task-table entry/index is wrong.
+- The pinned analyzer's function finder has computed-jump-array detection and a validated linear sweep, but a callback reached only through a data table can still be absent if its body is not independently identified. The private generated `recompiled_out.cpp` is not in Git, so presence/absence of `func_8005A2B0` has not yet been verified.
+- Next instrumentation should hook the two suspected indirect sites in `func_80012F10` (`0x80013060` and `0x8001328C`) and log `r3`, `r5`, `[r5+8]`, the `*28` offset, effective slot in table `0x800514EC`, raw slot value, indirect target, site PC and RA. The addresses and index calculation remain hypotheses until that runtime capture.
