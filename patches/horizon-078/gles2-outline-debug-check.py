@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Source-level contract checker for the Frame v1 GLES2 outline/debug passes."""
 from pathlib import Path
 import json
@@ -154,7 +154,7 @@ for expression, label in (
 ):
     require(terrain_cpp, expression, label)
 require(bridge_cpp, "handle->renderer.clear_depth_for_hand()", "native-prefix first-person depth clear")
-require(bridge_h, "const float mvp[16], const float hand_mvp[16]", "validated hand MVP C ABI input")
+require(bridge_h, "const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16]", "validated hand and crosshair MVP C ABI inputs")
 require(read(CPP / "gles2_frame_submit_prefix.h"), "set_clear_depth(0.0f)", "reversed-Z first-person depth value")
 
 # End sky and End flash share Horizon's celestial shader/blend/depth contract.
@@ -231,7 +231,7 @@ require(native_build, "!super::gles2_native::entity_quad_metadata_is_valid(frame
 require(native_build, "!super::gles2_native::hand_layers_supported(frame.hand)", "unsupported hand material preflight")
 require(native_build, "hand_materials_accept_vanilla_hurt_white_flash_and_glint_overlays", "hand material regression tests")
 require(native_build, "let hand_mvp = (hand_projection * frame_bob * frame_view.view).to_cols_array();", "vanilla hand projection with bob")
-require(native_build, "hand_mvp.as_ptr(), relative_origin.as_ptr(),", "hand MVP and camera-relative origin passed to native prefix")
+require(native_build, "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),", "hand MVP and camera-relative origin passed to native prefix")
 require(native_build, "pub(crate) fn celestial_layers_supported(", "End flash layer preflight")
 require(native_build, "&& vertex.light == 0", "End flash uses the vanilla zero-light vertex payload")
 require(native_build, "let invalid_light = horizon_client_render::mesher::Vertex { light: 0x0f0f, ..valid };", "End flash nonzero-light rejection fixture")
@@ -289,7 +289,7 @@ require(native_build, "1.0 - 1.0 / 4096.0, true, true, false, true", "secondary 
 require(native_build, "1.0 - 1.0 / 4096.0, true, true, true, true", "primary outline flags")
 require(native_build, "1.0, false, true, false, true", "depth-tested debug line flags")
 require(native_build, "1.0, false, false, false, true", "debug on-top flags")
-require(native_build, "1.0, false, false, false, false", "crosshair no-depth/no-fog flags")
+require(bridge_cpp, "1.0f, false, false, false, false", "native crosshair no-depth/no-fog flags")
 if line_cpp.index("if (line_count == 0) return true;") > line_cpp.index("if (!program_ || !vbo_"):
     raise SystemExit("empty native line draws must return before requiring GL objects")
 ordered(native_build, [
@@ -369,7 +369,7 @@ for marker in (
     require(prefix_header, marker, "post-translucent Frame prefix failure-stage identity")
 require(bridge_h, "const double frame_camera[3],", "native prefix lightning camera input")
 require(bridge_h, "PAVO_FRAME_BARRIER_POST_ADDITIVE_TERRAIN = 4u", "post-Additive callback event")
-require(bridge_h, "All callbacks are synchronous.", "synchronous prefix callback contract")
+require(bridge_h, "Remaining callbacks are synchronous on the EGL owner thread and never retained.", "synchronous prefix callback contract")
 for marker in (
     "PAVO_FRAME_BARRIER_DEFERRED_OUTLINE = 5u", "PAVO_FRAME_BARRIER_CLOUDS = 6u",
     "PAVO_FRAME_BARRIER_WEATHER = 7u", "PAVO_FRAME_BARRIER_WORLD_BORDER = 8u",
@@ -398,7 +398,7 @@ ordered(bridge_cpp, [
 ], "native prefix lightning and entity pass dispatch/error handling")
 require(bridge_cpp, "post-Additive Rust outline/debug/translucent-terrain barrier failed", "post-Additive callback failure reporting")
 require(native_build, "frame_camera.as_ptr(),\n                native_mvp.as_ptr()", "borrowed Frame camera passed to native prefix")
-require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), relative_origin.as_ptr(),", "native Frame prefix hand MVP input")
+require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),", "native Frame prefix hand and crosshair MVP inputs")
 runtime_prefix_start = native_build.find("let submit_code = unsafe {")
 runtime_prefix_end = native_build.find("if submit_code != 1 {", runtime_prefix_start)
 if runtime_prefix_start < 0 or runtime_prefix_end < 0:
@@ -448,8 +448,6 @@ for marker in (
     "debug_lines_on_top: &'a [[f32; 8]],",
     "glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],",
     "mvp: &'a [f32; 16],",
-    "debug_crosshair: &'a [[f32; 8]],",
-    "crosshair_mvp: &'a [f32; 16],",
     "framebuffer_size: [u32; 2],",
 ):
     require(native_build, marker, "post-Additive Rust callback context payload")
@@ -475,7 +473,8 @@ ordered(callback, [
     "9 => Err(",
     "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",
-    "11 => context.renderer.draw_lines(\n                context.debug_crosshair, context.crosshair_mvp",
+    "11 => Err(",
+    "Frame v1 crosshair field 34 must be consumed by the native FrameViewV1 stage",
     "12 => {",
     "*context.hud_ready = false;",
     "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
@@ -487,19 +486,22 @@ require(prefix_header, "if (!barrier(9u)) return fail(FrameSubmitPrefixStageV1::
         "native post-Hand outline barrier order")
 require(prefix_header, "if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);",
         "native Frame v1 field-56 screen barrier order")
+require(prefix_header, "if (!barrier(11u)) return fail(FrameSubmitPrefixStageV1::CrosshairBarrier);",
+        "native field-34 crosshair barrier order")
 for marker in (
     "PAVO_FRAME_BARRIER_POST_HAND_OUTLINE",
     "handle->entity_outline_renderer.draw(mvp)",
     "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
     "decode_frame_v1_screen_quads(",
     "hud_renderer.draw_screen_quads(",
+    "PAVO_FRAME_BARRIER_CROSSHAIR",
+    "source.field_id != 34u",
+    "handle->line_renderer.draw(",
 ):
-    require(bridge_cpp, marker, "native Frame v1 field-56 screen dispatch")
-ordered(native_build, [
-    "debug_crosshair: &frame_debug_crosshair,",
-    "crosshair_mvp: &crosshair_mvp,",
-    "frame_hud: &frame_hud,",
-], "Frame v1 crosshair/HUD payload bound into the synchronous callback context")
+    require(bridge_cpp, marker, "native Frame v1 screen/crosshair dispatch")
+require(native_build, "native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "Frame v1 crosshair projection passed directly to the native prefix")
+require(native_build, "frame_hud: &frame_hud,", "Frame v1 HUD payload bound into the synchronous callback context")
 ordered(gfx, [
     "if additive_quads > 0 && !oit_on",
     "if outline_edges > 0 && !frame.outline_after_terrain",

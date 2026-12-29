@@ -45,11 +45,11 @@ inline bool hand_mvp_is_valid_v1(const float* hand_mvp) noexcept {
     return true;
 }
 
-// This is intentionally a tiny ordered transaction primitive. The callbacks
-// are synchronous and each stage is advanced only after the previous stage
-// succeeds. It owns no GL state; the Hand draw callback performs its explicit
-// depth-only clear. Post-hand callbacks preserve outline, screen-effect,
-// crosshair, HUD and present ordering; frame clear/prelude still stay outside.
+// This is intentionally a tiny ordered transaction primitive. The barrier
+// dispatcher is synchronous and each stage advances only after the previous
+// stage succeeds. Events 9/10/11 are native outline/screen/crosshair draws;
+// remaining events dispatch synchronously to Rust. The Hand stage owns only its
+// explicit depth clear; frame clear/prelude still stay outside.
 template <typename CacheIdentity, typename DrawPass, typename Barrier>
 bool execute_frame_submit_prefix_v1(
     CacheIdentity&& cache_identity,

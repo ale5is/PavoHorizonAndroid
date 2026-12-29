@@ -118,10 +118,10 @@ int pavo_gles2_draw_frame_lightning_v1(
 // Rust outline/debug/translucent-terrain barrier -> TranslucentParticle ->
 // deferred outline barrier -> CrumblingTranslucent -> cloud/weather/border
 // barriers -> SeeThrough -> Hand (reversed-Z full-surface depth clear and
-// field-54 draw using hand_mvp) -> glowing outline -> screen effects ->
-// crosshair -> HUD -> EGL present. All callbacks are synchronous.
-// The callback is invoked synchronously on the EGL owner thread and is never
-// retained. Hand may clear depth only; color clear/frame prelude stay outside.
+// field-54 draw using hand_mvp) -> native glowing outline -> native screen
+// effects -> native field-34 crosshair -> HUD callback -> EGL present callback.
+// Remaining callbacks are synchronous on the EGL owner thread and never retained.
+// Hand may clear depth only; color clear/frame prelude stay outside.
 int pavo_gles2_submit_frame_prefix_v1(
     PavoGles2Handle* handle,
     const PavoGles2FrameFieldViewV1* fields,
@@ -131,7 +131,8 @@ int pavo_gles2_submit_frame_prefix_v1(
     std::uint32_t window_generation,
     int draw_celestial,
     const double frame_camera[3],
-    const float mvp[16], const float hand_mvp[16], const float camera_position[3],
+    const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16],
+    const float camera_position[3],
     const float fog_color[4], const float fog_range[4],
     float glint_alpha, float glint_ticks, int nether_lighting,
     const float end_portal_sprites[8], float shader_game_time,

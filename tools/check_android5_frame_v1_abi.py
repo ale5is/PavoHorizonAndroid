@@ -1158,7 +1158,7 @@ def main() -> None:
         "cloud_fog_end,",
         "let draw_celestial = !frame_underwater && !frame_sky_blocked",
         "let hand_mvp = (hand_projection * frame_bob * frame_view.view).to_cols_array();",
-        "hand_mvp.as_ptr(), relative_origin.as_ptr(),",
+        "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
         "23 => \"first-person Hand depth clear/entity pass\"",
         "let origin_px = (f32::from(origin) * scale * dimension as f32).round();",
     ):
@@ -1305,7 +1305,7 @@ def main() -> None:
     ):
         raise SystemExit("Native Frame prefix must use the existing cached context and must not read/rebind or present")
     if ("frame_entity_context_cache.get(" not in prefix_cpp or "callback(user_data, event_id) == 0" not in prefix_cpp
-            or "const float mvp[16], const float hand_mvp[16]" not in prefix_cpp
+            or "const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16]" not in prefix_cpp
             or "hand_mvp_is_valid_v1(hand_mvp)" not in prefix_cpp
             or "execute_hand_pass_v1(" not in prefix_cpp):
         raise SystemExit("Native Frame prefix must validate cached descriptor identity and synchronously invoke its barrier")
@@ -1333,7 +1333,12 @@ def main() -> None:
     native_outline_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_POST_HAND_OUTLINE)")
     native_outline_draw = native_bridge_cpp.find("handle->entity_outline_renderer.draw(mvp)", native_outline_event)
     native_outline_error = native_bridge_cpp.find("handle->entity_outline_renderer.last_error()", native_outline_draw)
-    crosshair_draw_at = barrier_body.find("11 => context.renderer.draw_lines(")
+    crosshair_fallback_at = barrier_body.find("11 => Err(")
+    native_screen_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_SCREEN_EFFECTS)")
+    native_screen_draw = native_bridge_cpp.find("hud_renderer.draw_screen_quads(", native_screen_event)
+    native_crosshair_event = native_bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_CROSSHAIR)")
+    native_crosshair_draw = native_bridge_cpp.find("handle->line_renderer.draw(", native_crosshair_event)
+    native_crosshair_error = native_bridge_cpp.find("handle->line_renderer.last_error()", native_crosshair_draw)
     hud_event_at = barrier_body.find("12 => {")
     hud_draw_at = barrier_body.find("context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;")
     present_event_at = barrier_body.find("13 => {")
@@ -1346,12 +1351,14 @@ def main() -> None:
     if min(particle_at, translucent_terrain_at, translucent_terrain_args, deferred_outline_at, translucent_crumbling_at,
            clouds_at, weather_at, border_at, see_through_at, hand_at, outline_fallback_at, screen_effects_at,
            native_outline_event, native_outline_draw, native_outline_error,
-           crosshair_draw_at, hud_event_at, hud_draw_at, present_event_at, present_at, *post_barrier_order) < 0 or not (
+           native_screen_event, native_screen_draw, native_crosshair_event, native_crosshair_draw, native_crosshair_error,
+           crosshair_fallback_at, hud_event_at, hud_draw_at, present_event_at, present_at, *post_barrier_order) < 0 or not (
            translucent_terrain_at < translucent_terrain_args and
            particle_at < deferred_outline_at < translucent_crumbling_at < clouds_at < weather_at < border_at < see_through_at < hand_at and
            prefix_return_err_at < barrier_start and
-           native_outline_event < native_outline_draw < native_outline_error and
-           outline_fallback_at < screen_effects_at < crosshair_draw_at < hud_event_at < hud_draw_at < present_event_at < present_at and
+           native_outline_event < native_outline_draw < native_outline_error < native_screen_event < native_screen_draw <
+           native_crosshair_event < native_crosshair_draw < native_crosshair_error and
+           outline_fallback_at < screen_effects_at < crosshair_fallback_at < hud_event_at < hud_draw_at < present_event_at < present_at and
            post_barrier_order == tuple(sorted(post_barrier_order))):
         raise SystemExit("Native Frame v1 translucent, see-through, hand and HUD pass order is invalid")
     if "self.renderer.clear_depth_for_hand()?;" in native_build or "NativeFrameEntityPassV1::Hand" in native_build:

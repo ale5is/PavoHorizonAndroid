@@ -2764,6 +2764,7 @@ unsafe extern "C" {
         frame_camera: *const f64,
         mvp: *const f32,
         hand_mvp: *const f32,
+        crosshair_mvp: *const f32,
         camera_position: *const f32,
         fog_color: *const f32,
         fog_range: *const f32,
@@ -6107,8 +6108,6 @@ impl Runtime {
             hud_ready,
             hud_animation_states,
             glowing_scratch,
-            debug_crosshair: &frame_debug_crosshair,
-            crosshair_mvp: &crosshair_mvp,
             frame_hud: &frame_hud,
             error: None,
         };
@@ -6121,7 +6120,7 @@ impl Runtime {
                 native_frame_fields.frame_id, native_frame_fields.window_generation,
                 i32::from(draw_celestial),
                 frame_camera.as_ptr(),
-                native_mvp.as_ptr(), hand_mvp.as_ptr(), relative_origin.as_ptr(),
+                native_mvp.as_ptr(), hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),
                 native_fog_color.as_ptr(), native_fog_range.as_ptr(),
                 frame_glint_alpha, frame_glint_ticks, i32::from(frame_nether_lighting),
                 frame_end_portal_sprites.as_ptr(), frame_shader_game_time,
@@ -6159,9 +6158,9 @@ impl Runtime {
                 21 => "world-border Rust barrier",
                 22 => "SeeThrough entity pass",
                 23 => "first-person Hand depth clear/entity pass",
-                24 => "post-Hand glowing-outline Rust barrier",
+                24 => "post-Hand native glowing-outline pass",
                 25 => "screen-effects native field-56 pass",
-                26 => "debug-crosshair Rust barrier",
+                26 => "debug-crosshair native field-34 pass",
                 27 => "HUD Rust barrier",
                 28 => "EGL present Rust barrier",
                 _ => "unknown prefix stage",
@@ -6344,8 +6343,6 @@ struct OpaqueTerrainBarrierContext<'a> {
     hud_ready: &'a mut bool,
     hud_animation_states: &'a mut Vec<(usize, usize, u32)>,
     glowing_scratch: &'a [super::gles2_native::Gles2EntityVertex],
-    debug_crosshair: &'a [[f32; 8]],
-    crosshair_mvp: &'a [f32; 16],
     frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>,
     error: Option<String>,
 }
@@ -6502,10 +6499,8 @@ unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(
             10 => Err(
                 "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
-            11 => context.renderer.draw_lines(
-                context.debug_crosshair, context.crosshair_mvp, &[0.0; 4], context.fog_range,
-                context.framebuffer_size[0] as f32, context.framebuffer_size[1] as f32,
-                1.0, false, false, false, false,
+            11 => Err(
+                "Frame v1 crosshair field 34 must be consumed by the native FrameViewV1 stage".to_owned(),
             ),
             12 => {
                 *context.hud_ready = false;

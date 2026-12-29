@@ -209,9 +209,9 @@ for marker in (
     "hand_mvp.as_ptr()",
     "23 => \"first-person Hand depth clear/entity pass\"",
     "frame_prefix_opaque_terrain_barrier",
-    "24 => \"post-Hand glowing-outline Rust barrier\"",
+    "24 => \"post-Hand native glowing-outline pass\"",
     "25 => \"screen-effects native field-56 pass\"",
-    "26 => \"debug-crosshair Rust barrier\"",
+    "26 => \"debug-crosshair native field-34 pass\"",
     "27 => \"HUD Rust barrier\"",
     "28 => \"EGL present Rust barrier\"",
     "Runtime::draw_sections_parts(",
@@ -279,7 +279,8 @@ for marker in (
     # Field 56 is consumed in the native C++ FrameView barrier, not as a
     # second Rust-owned screen-quad Vec/draw call.
     "10 => Err(",
-    "11 => context.renderer.draw_lines(",
+    "11 => Err(",
+    "Frame v1 crosshair field 34 must be consumed by the native FrameViewV1 stage",
     "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
     "context.egl.present()",
 ):
@@ -291,6 +292,8 @@ for marker in (
     "PAVO_FRAME_BARRIER_SCREEN_EFFECTS",
     "decode_frame_v1_screen_quads(",
     "hud_renderer.draw_screen_quads(",
+    "PAVO_FRAME_BARRIER_CROSSHAIR",
+    "handle->line_renderer.draw(",
 ):
     if marker not in frame_prefix_bridge:
         raise SystemExit(f"Native Frame v1 bridge is missing field-56 screen dispatch: {marker}")

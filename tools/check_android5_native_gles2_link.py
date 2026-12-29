@@ -64,7 +64,7 @@ for symbol in ("pavo_gles2_draw_celestial_batch", "pavo_gles2_draw_crumbling_bat
         raise SystemExit(f"FAIL: GLES2 world material pass bridge is missing {symbol}")
 if "pavo_gles2_atlas_preflight" not in bridge_header or "pavo_gles2_atlas_preflight" not in bridge_cpp:
     raise SystemExit("FAIL: bounded terrain atlas preflight is not exposed through the C++ bridge")
-if ("const float mvp[16], const float hand_mvp[16]" not in bridge_header
+if ("const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16]" not in bridge_header
         or "hand_mvp_is_valid_v1(hand_mvp)" not in bridge_cpp
         or "execute_hand_pass_v1(" not in bridge_cpp):
     raise SystemExit("FAIL: native Frame prefix does not validate and dispatch the hand MVP/depth-clear transaction")
@@ -85,6 +85,15 @@ if min(outline_event, outline_draw, outline_error, outline_return) < 0 or not ou
 if "Frame v1 native post-Hand glowing-outline pass failed" not in bridge_cpp:
     raise SystemExit("FAIL: native post-Hand outline failure must be reported as a native pass, not a Rust callback")
 print("PASS: post-Hand glowing outline is consumed natively in Frame barrier event 9")
+crosshair_event = bridge_cpp.find("if (event_id == PAVO_FRAME_BARRIER_CROSSHAIR)")
+crosshair_field = bridge_cpp.find("source.field_id != 34u", crosshair_event)
+crosshair_draw = bridge_cpp.find("handle->line_renderer.draw(", crosshair_field)
+crosshair_error = bridge_cpp.find("handle->line_renderer.last_error()", crosshair_draw)
+if min(crosshair_event, crosshair_field, crosshair_draw, crosshair_error) < 0 or not crosshair_event < crosshair_field < crosshair_draw < crosshair_error:
+    raise SystemExit("FAIL: debug crosshair must consume validated Frame v1 field 34 natively before HUD")
+if "const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16]" not in bridge_header:
+    raise SystemExit("FAIL: native Frame prefix does not receive the vanilla crosshair projection")
+print("PASS: debug crosshair is consumed natively from Frame v1 field 34")
 print("PASS: Frame v1 descriptor header and validation bridge are part of the Android cdylib source set")
 
 native_terrain = (Path(__file__).resolve().parents[1] / "tools/gles2-hud-prototype/app/src/main/cpp/gles2_terrain_renderer.cpp").read_text(encoding="utf-8")
@@ -269,7 +278,7 @@ for marker in (
     "pub(crate) const MAX_GLOWING_OUTLINE_VERTICES: usize = 65_536;",
     "pub(crate) fn decode_frame_v1_entity_outline_vertices_into(",
     "native.color = color.to_le_bytes();",
-    "hand_mvp.as_ptr()",
+    "hand_mvp.as_ptr(), crosshair_mvp.as_ptr(), relative_origin.as_ptr(),",
     "23 => \"first-person Hand depth clear/entity pass\"",
 ):
     if marker not in native_patcher:
@@ -312,17 +321,18 @@ for marker in ("pub(crate) struct Runtime", "pavo_egl_create", "pavo_egl_swap", 
 
 native_frame_patcher = (Path(__file__).resolve().parents[1] / "patches/horizon-078/gles2-native-build.py").read_text(encoding="utf-8")
 for marker in (
-    "9 => {",
-    "context.renderer.draw_entity_outline(context.mvp)?;",
+    "9 => Err(",
+    "Frame v1 post-Hand outline must be consumed by the native FrameViewV1 stage",
     "10 => Err(",
     "Frame v1 screen field 56 must be consumed by the native FrameViewV1 stage",
-    "11 => context.renderer.draw_lines(",
+    "11 => Err(",
+    "Frame v1 crosshair field 34 must be consumed by the native FrameViewV1 stage",
     "context.renderer.draw_hud(context.frame_hud, context.framebuffer_size)?;",
     "context.egl.present()",
 ):
     if marker not in native_frame_patcher:
         raise SystemExit(f"FAIL: native ordered Frame-body post-Hand stage missing {marker}")
-print("PASS: native ordered Frame-body owns outline, fail-closed native screen field 56, crosshair, HUD and EGL present")
+print("PASS: native ordered Frame-body fails closed for Rust outline/screen/crosshair routes and retains HUD/EGL ownership")
 
 runtime_impl = egl_text.split("impl Runtime {", 1)[1]
 runtime_resume = runtime_impl.split("pub(crate) fn resume", 1)[1].split("pub(crate) fn is_initialized", 1)[0]

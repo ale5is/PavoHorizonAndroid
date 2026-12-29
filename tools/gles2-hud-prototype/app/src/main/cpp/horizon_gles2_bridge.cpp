@@ -465,8 +465,8 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     std::uint32_t window_generation,
     int draw_celestial,
     const double frame_camera[3],
-    const float mvp[16], const float hand_mvp[16], const float camera_position[3],
-    const float fog_color[4], const float fog_range[4],
+    const float mvp[16], const float hand_mvp[16], const float crosshair_mvp[16],
+    const float camera_position[3], const float fog_color[4], const float fog_range[4],
     float glint_alpha, float glint_ticks, int nether_lighting,
     const float end_portal_sprites[8], float shader_game_time,
     const float crumbling_sprite_size[2],
@@ -475,7 +475,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
     using namespace pavo::gles2::abi_v1;
     if (failed_stage) *failed_stage = static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::None);
     if (!handle || !handle->initialized || !fields || field_count != kFieldCount || !descriptor ||
-        !frame_camera || !mvp || !hand_mvp || !camera_position || !fog_color || !fog_range || !end_portal_sprites ||
+        !frame_camera || !mvp || !hand_mvp || !crosshair_mvp || !camera_position || !fog_color || !fog_range || !end_portal_sprites ||
         !crumbling_sprite_size || !callback) {
         if (handle) handle->frame_entity_context_cache.invalidate();
         set_error(handle, "Frame v1 prefix requires an initialized renderer, validated field table, uniforms and synchronous barrier callback");
@@ -578,6 +578,29 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
                 }
                 return true;
             }
+            if (event_id == PAVO_FRAME_BARRIER_CROSSHAIR) {
+                const auto& source = fields[33u];
+                if (source.field_id != 34u || source.element_stride != 32u ||
+                    source.payload_bytes != static_cast<std::uint64_t>(source.element_count) * 32u ||
+                    (source.element_count != 0u && !source.data) ||
+                    source.element_count > 16'384u) {
+                    set_error(handle, "Frame v1 native crosshair field 34 metadata is invalid");
+                    return false;
+                }
+                if (source.element_count == 0u) return true;
+                const float no_fog_color[4] = {};
+                const float no_fog_range[4] = {};
+                if (!handle->line_renderer.draw(
+                        reinterpret_cast<const float*>(source.data), source.element_count,
+                        crosshair_mvp, no_fog_color, no_fog_range,
+                        static_cast<float>(descriptor->drawable_width),
+                        static_cast<float>(descriptor->drawable_height),
+                        1.0f, false, false, false, false)) {
+                    set_error(handle, handle->line_renderer.last_error());
+                    return false;
+                }
+                return true;
+            }
             // All remaining callbacks are borrowed only for this call. No
             // callback pointer, user data or Frame pointer is stored on the handle.
             return callback(user_data, event_id) == 0;
@@ -627,7 +650,7 @@ extern "C" int pavo_gles2_submit_frame_prefix_v1(
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::ScreenEffectsBarrier)) {
             set_error(handle, "Frame v1 native field-56 screen pass failed; crosshair, HUD and present were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::CrosshairBarrier)) {
-            set_error(handle, "Frame v1 debug-crosshair Rust barrier failed; HUD and present were not submitted");
+            set_error(handle, "Frame v1 native debug-crosshair pass failed; HUD and present were not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::HudBarrier)) {
             set_error(handle, "Frame v1 HUD Rust barrier failed; present was not submitted");
         } else if (stage == static_cast<std::uint32_t>(FrameSubmitPrefixStageV1::PresentBarrier)) {
