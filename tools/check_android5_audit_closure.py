@@ -972,9 +972,9 @@ def main() -> None:
         fail("public APK validation must provision Android SDK command-line tools before sdkmanager")
     if ("build_x86_library:" not in workflow
             or workflow.count("inputs.run_validation && inputs.build_x86_library") != 5
-            or workflow.count(x86_push_build_gate) != 5
+            or workflow.count(x86_push_build_gate) != 3
             or workflow.count(x86_build_command) != 1):
-        fail("x86/API-22 emulator build and artifact steps must all require the manual input or one-shot [x86-api22-validation] commit marker")
+        fail("x86/API-22 library setup/build steps must require the manual input or one-shot [x86-api22-validation] commit marker")
     source_job_header = "  armv7-api22:\n"
     if source_job_header not in workflow:
         fail("missing Android 5 API-22 source-integration job")

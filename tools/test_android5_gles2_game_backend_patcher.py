@@ -303,6 +303,8 @@ impl GameRendererBackend for Gles2GameBackend {
                 "GLES2 Runtime must not retain a duplicate expanded cloud staging vector")
         require("renderer.draw_clouds(" not in egl_text,
                 "GLES2 Runtime must leave cloud drawing to native Frame v1 event 6")
+        require("renderer.draw_border(" not in egl_text,
+                "GLES2 Runtime must leave border drawing to native Frame v1 event 8")
         require("5 => Err(" in egl_text and "Frame v1 deferred outline must be consumed by the native FrameViewV1 stage" in egl_text,
                 "GLES2 Runtime must leave deferred outline drawing to native Frame v1 event 5")
         for marker in (

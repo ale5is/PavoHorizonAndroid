@@ -254,6 +254,8 @@ if "fn pavo_gles2_draw_border(" in native_rs_source or "pub(crate) fn draw_borde
     raise SystemExit("GLES2 world-border drawing must be owned by native Frame v1 event 8, not a Rust FFI wrapper")
 if "renderer.draw_clouds(" in egl_source:
     raise SystemExit("GLES2 Runtime must not retain the legacy Rust cloud draw callback; native Frame v1 event 6 owns drawing")
+if "renderer.draw_border(" in egl_source:
+    raise SystemExit("GLES2 Runtime must not retain the legacy Rust border draw callback; native Frame v1 event 8 owns drawing")
 
 gfx_source = gfx.read_text(encoding="utf-8")
 frustum_helper = """/// Backend-neutral CPU frustum shared by WGPU and native GLES2 Game culling.
