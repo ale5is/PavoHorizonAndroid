@@ -536,7 +536,7 @@ jobs:
           python3 patches/horizon-078/gles2-sky-background-check.py
           python3 patches/horizon-078/test_gles2_sky_background.py
 
-      - name: Install and validate the vanilla title panorama GLES2 pass
+      # The title contract also checks native Frame events 10/11 before HUD.\r\n      - name: Install and validate the vanilla title panorama GLES2 pass
         run: |
           python3 patches/horizon-078/gles2-title-panorama.py "$RUNNER_TEMP/horizon-078"
           python3 patches/horizon-078/gles2-title-panorama.py "$RUNNER_TEMP/horizon-078"
