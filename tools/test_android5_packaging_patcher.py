@@ -19,10 +19,28 @@ def fixture(root: Path) -> None:
         '<manifest><uses-feature android:glEsVersion="0x00030000" android:required="true"/>'
         '<application android:label="Horizon Android"/></manifest>\n', encoding="utf-8")
     (root / "tools/android_build.py").write_text(
-        "legacy = True\n    min_sdk = 22 if args.abi == 'armeabi-v7a' else (27 if legacy else 28)\n"
-        "    features = ['--no-default-features', '--features', 'audio,android5-low-memory'] if args.abi == 'armeabi-v7a' else (['--no-default-features', '--features', 'audio'] if legacy else [])\n"
-        "    if args.abi == 'armeabi-v7a':\n        cxx_runtime = ndk / 'sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so'\n        if not cxx_runtime.is_file():\n            raise FileNotFoundError(f'Android NDK ARMv7 C++ runtime not found: {cxx_runtime}')\n        shutil.copyfile(cxx_runtime, staging / 'libc++_shared.so')\n"
-        "    assets = ROOT / '.local/android/gradle-assets'\n", encoding="utf-8")
+        """def generated_engine_file(name):
+    return name.endswith('.json')
+
+def engine_data(public=False):
+    resources = ROOT / '.local/horizon-client' / '26.3'
+    files = list(resources.iterdir())
+    if public:
+        files = [p for p in files if generated_engine_file(p.relative_to(resources).as_posix())]
+
+parser.add_argument('--public', action='store_true', help='Distribution APK: generated tables only; original resources download from Mojang')
+legacy = True
+    min_sdk = 22 if args.abi == 'armeabi-v7a' else (27 if legacy else 28)
+    features = ['--no-default-features', '--features', 'audio,android5-low-memory'] if args.abi == 'armeabi-v7a' else (['--no-default-features', '--features', 'audio'] if legacy else [])
+    if args.abi == 'armeabi-v7a':
+        cxx_runtime = ndk / 'sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so'
+        if not cxx_runtime.is_file():
+            raise FileNotFoundError(f'Android NDK ARMv7 C++ runtime not found: {cxx_runtime}')
+        shutil.copyfile(cxx_runtime, staging / 'libc++_shared.so')
+    assets = ROOT / '.local/android/gradle-assets'
+    if args.public:
+        (assets / 'bedrock-controls.zip').unlink(missing_ok=True)
+""", encoding="utf-8")
 
 
 def run() -> None:
@@ -44,6 +62,10 @@ def run() -> None:
         assert "Android NDK ARMv7 C++ runtime not found" not in builder, "obsolete ARMv7-only runtime copy remains"
         assert "audio,android5-low-memory" in builder and "if legacy else []" in builder, "x86 and ARMv7 must both use the low-memory Android feature"
         assert "args.abi == 'armeabi-v7a'" not in builder, "ARMv7-only feature gate must be removed for the x86 API-22 emulator"
+        assert "parser.add_argument('--public', action='store_true'" in builder, "public APK build mode must remain available"
+        assert "generated_engine_file(p.relative_to(resources).as_posix())" in builder, "public APK must bundle generated engine tables only"
+        assert "original resources download from Mojang" in builder, "public APK must retain the official-resource download policy"
+        assert "(assets / 'bedrock-controls.zip').unlink(missing_ok=True)" in builder, "public APK must exclude non-public Bedrock controls"
         snapshot = {name: (root / name).read_bytes() for name in expected}
         MODULE.apply(root)
         assert snapshot == {name: (root / name).read_bytes() for name in expected}, "patch is not idempotent"
@@ -91,6 +113,24 @@ def run() -> None:
             pass
         else:
             raise AssertionError("unknown NDK API floor must fail closed")
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        fixture(root)
+        builder = root / "tools/android_build.py"
+        builder.write_text(
+            builder.read_text(encoding="utf-8").replace(
+                "parser.add_argument('--public', action='store_true', help='Distribution APK: generated tables only; original resources download from Mojang')\n",
+                "",
+            ),
+            encoding="utf-8",
+        )
+        try:
+            MODULE.apply(root)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("public APK resource-policy guard must fail closed when --public is missing")
 
 
 if __name__ == "__main__":

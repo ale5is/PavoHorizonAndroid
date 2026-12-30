@@ -45,6 +45,17 @@ def apply(root: Path) -> None:
     m = manifest.read_text(encoding="utf-8")
     b = builder.read_text(encoding="utf-8")
 
+    public_flag = "parser.add_argument('--public', action='store_true', help='Distribution APK: generated tables only; original resources download from Mojang')"
+    public_generated_filter = """    if public:
+        files = [p for p in files if generated_engine_file(p.relative_to(resources).as_posix())]"""
+    public_controls_exclusion = """    if args.public:
+        (assets / 'bedrock-controls.zip').unlink(missing_ok=True)"""
+    if public_flag not in b or public_generated_filter not in b or public_controls_exclusion not in b:
+        raise SystemExit(
+            "Public APK resource policy changed: require generated engine tables only, official Mojang resource download, "
+            "and exclusion of non-public Bedrock controls"
+        )
+
     g2 = replace_exact(g, "getOrElse('28').toInteger()", "getOrElse('22').toInteger()", "Gradle minSdk default")
     m2 = replace_exact(m, 'android:glEsVersion="0x00030000"', 'android:glEsVersion="0x00020000"', "required GLES version")
     m2 = replace_exact(m2, 'android:label="Horizon Android"', 'android:label="PavoHorizon"', "application label")
