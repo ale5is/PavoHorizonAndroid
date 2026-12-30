@@ -755,3 +755,12 @@ Next work should continue compiling the generated Android Rust/C++/GLSL path in 
 ## GitHub run #119 — GLES2 terrain partition host validation (2026-12-29)
 
 - The terrain partition contract workflow completed successfully without an Android build. It validates the GLES2 partitioning/retention checks independently from the Frame v1 renderer migration.
+
+## Investigación de arquitectura de migración del renderer (2026-12-30)
+
+- Informe técnico nuevo: [`reports/ANDROID5-RENDERER-MIGRATION-RESEARCH-20261230.md`](reports/ANDROID5-RENDERER-MIGRATION-RESEARCH-20261230.md). Revisa el pipeline real Frame v1, el ownership de eventos y el orden correcto para completar la migración sin duplicar el renderer ni romper EGL/LOD/recovery.
+- Hallazgo principal: eventos 1 y 4 siguen siendo callbacks Rust de orquestación, pero sus draws ya llegan al renderer GLES2 C++ mediante `pavo_gles2_draw_sections` y `pavo_gles2_draw_lines`. No son draws WGPU ni una ruta de render Rust. Para retirarlos del callback se debe formalizar el paquete de draw y el commit de caches LOD/recovery; no basta con mover el `match event_id` a C++.
+- Evento 12 delega el draw HUD a C++ pero Rust confirma estado de animación y `hud_ready`; evento 13 debe seguir bajo `EglOwner` hasta una migración completa del propietario EGL. No eliminar callbacks solo para hacer que el dispatcher parezca enteramente nativo.
+- Validación local de investigación: Frame v1 ABI 71 campos PASS; Game backend patcher fixture/idempotencia PASS; crumbling PASS; outline/debug 2/2 PASS. No se compiló ni se abrió emulador.
+- La auditoría de cierre local no se ejecutó contra un checkout upstream limpio: el snapshot vendorizado contiene overlays del port y no puede sustituir la raíz limpia que requiere ese verificador. GitHub #2179 sí reportó host audit 29/29 sobre checkout limpio.
+- Estado al redactar: HEAD `3e0411a1b1a6ffd90b51d190235f124c8a934850`, rama sincronizada y worktree limpio antes de agregar este informe; C: 33.59 GiB libres.
