@@ -3542,12 +3542,14 @@ for marker in ("pavo_gles2_prepare_clouds", "pavo_gles2_draw_clouds", "cloud_ren
 if "PavoGles2CloudVertex" not in clouds_bridge_header or "pavo_gles2_prepare_clouds" not in clouds_bridge_header or "pavo_gles2_draw_clouds" not in clouds_bridge_header:
     blockers.append("GLES2 cloud bridge header does not expose the cloud ABI")
 for marker in (
-    "fn pavo_gles2_prepare_clouds", "fn pavo_gles2_draw_clouds",
-    "pub(crate) fn prepare_clouds(", "pub(crate) fn draw_clouds(",
+    "fn pavo_gles2_prepare_clouds",
+    "pub(crate) fn prepare_clouds(",
     "pub(crate) struct FrameV1Clouds", "pub(crate) fn decode_frame_v1_clouds(",
 ):
     if marker not in clouds_native_rs:
         blockers.append("Rust cloud FFI is missing " + marker)
+if "fn pavo_gles2_draw_clouds(" in clouds_native_rs or "pub(crate) fn draw_clouds(" in clouds_native_rs:
+    blockers.append("Cloud draw must be owned by native Frame v1 event 6, not a Rust FFI/Backend wrapper")
 for marker in (
     "let frame_clouds = super::gles2_native::decode_frame_v1_clouds(",
     "cloud_mesh: horizon_client_render::clouds::Gles2Mesh",
@@ -3558,11 +3560,19 @@ for marker in (
     "self.cloud_vbo.prepare_if_needed(self.context_generation, rebuilt, || {",
     "self.renderer.prepare_clouds(&self.cloud_mesh.vertices)",
     "})?;",
-    "let cloud_fog_end = frame_fog_data.map_or(2048.0, |fog| fog.cloud_end);",
+    "let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);",
+    "let cloud_draw_data = cloud_draw.as_ref();",
+    "let draw_clouds = cloud_draw_data.is_some();",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.offset.as_ptr()),",
+    "cloud_draw_data.map_or(std::ptr::null(), |(uniform, _)| uniform.colors.as_ptr().cast::<f32>()),",
+    "cloud_draw_data.map_or(std::ptr::null(), |(_, white_uv)| white_uv.as_ptr()),",
+    "i32::from(draw_clouds),",
     "cloud_fog_end,",
 ):
     if marker not in clouds_runtime:
         blockers.append("Frame v1 cloud integration is missing " + marker)
+if "renderer.draw_clouds(" in clouds_runtime:
+    blockers.append("Frame v1 cloud draw must not retain the legacy Rust callback")
 for marker in (
     "pub time: i64",
     "pub range: i32",

@@ -824,7 +824,7 @@ jobs:
           cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry
           cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again
 
-      - name: Show default Android CPU RAM and FPS diagnostics in Game
+      - name: Show Android FPS CPU RAM uptime and renderer diagnostics in Game
         run: |
           python3 patches/horizon-078/android5-runtime-metrics-overlay.py "$RUNNER_TEMP/horizon-078"
           python3 tools/test_android5_runtime_metrics_overlay_patcher.py

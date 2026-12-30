@@ -34,6 +34,14 @@ impl Game<'_> {
         });
         batch
     }
+    fn android_touch(&mut self) {
+            let overlay_point = [
+                touch.location.x as f32 / size.width.max(1) as f32,
+                touch.location.y as f32 / size.height.max(1) as f32,
+            ];
+            let in_menu = self.pad_in_menu();
+            let waiting_for_key = self.screen == Screen::Options && self.options_waiting_for_key();
+    }
     fn open_world(
         &mut self,
         folder: &str,
@@ -63,7 +71,6 @@ impl Game<'_> {
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 fn memory() -> Option<u64> { None }
-fn resident_bytes() -> Option<u64> { None }
 #[cfg(not(windows))]
 fn resident_bytes() -> Option<u64> {
     horizon_bench::rss_bytes(std::process::id())
@@ -86,6 +93,39 @@ impl FrameGraph {
     pub fn draw(&self, mode: Overlay, batch: &mut HudBatch, atlas: &HudAtlas) {
     }
 }
+""") ,
+        "diagnostics": write(root, "crates/horizon-client/src/android/diagnostics.rs", """\
+pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+    if let Some(state) = STATE.lock().unwrap().as_mut() {
+        state.session["context"] = context();
+        let _ = state.sender.try_send(Event::Session(state.session.clone()));
+    }
+}
+#[cfg(test)]
+mod tests {
+    fn writer_survives_errors_and_heartbeat_is_lazy() {
+        assert!(text.contains("before initialization"));
+    }
+}
+""") ,
+        "android_main": write(root, "crates/horizon-client/src/android_main.rs", """\
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    if let Err(error) = diagnostics::initialize(&home, serde_json::json!({})) {
+        log::error!("Cannot initialize local diagnostics: {error}");
+    }
+    if let Ok(vm) = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) } {
+        secure_store::initialize(vm);
+    }
+}
+""") ,
+        "launcher_pages": write(root, "crates/horizon-client/src/android/launcher_pages.rs", """\
+"Export ZIP"
+"Open Reports"
+Action::ExportDiagnostics
+Action::OpenReportsFolder
+crate::diagnostics::export(&home)
+crate::diagnostics::summary(&self.home)
 """) ,
     }
 
@@ -111,13 +151,15 @@ def main() -> None:
         root = Path(temporary)
         files = fixture(root)
         original = {name: path.read_text(encoding="utf-8") for name, path in files.items()}
-        files["game"].write_text(original["game"].replace("self.draw_debug_overlay(b, safe_size);", "self.draw_debug_overlay(b, wrong_size);"), encoding="utf-8")
+        broken_game = original["game"].replace("self.draw_debug_overlay(b, safe_size);", "self.draw_debug_overlay(b, wrong_size);")
+        files["game"].write_text(broken_game, encoding="utf-8")
         failed = run(root)
         assert failed.returncode != 0, "missing HUD overlay anchor must fail closed"
-        assert files["native"].read_text(encoding="utf-8") == original["native"]
-        assert files["frame_graph"].read_text(encoding="utf-8") == original["frame_graph"]
+        expected = dict(original)
+        expected["game"] = broken_game
+        assert {name: path.read_text(encoding="utf-8") for name, path in files.items()} == expected
 
-    print("PASS: Android runtime metrics patcher is idempotent, fail-closed, and covers FPS/CPU/RAM plus Game-open logs")
+    print("PASS: Android runtime metrics patcher is idempotent, fail-closed, and covers FPS/CPU/RAM/uptime/renderer, touch toggle, device diagnostics and periodic metric logs")
 
 
 if __name__ == "__main__":
