@@ -206,8 +206,15 @@ class WorkflowContractTests(unittest.TestCase):
         checker = LIVE_RENDERER_CHECKER.read_text(encoding="utf-8")
         self.assertIn('"stars_clip_from_sky.as_ptr(), stars_brightness, i32::from(frame_stars.is_some()),"', checker)
         self.assertIn('egl.find("i32::from(frame_stars.is_some()),", stars_prepare_at)', checker)
+        self.assertIn('stars_clear_at < prefix_at < stars_payload_at', checker)
         self.assertNotIn('egl.find("frame_stars,", stars_prepare_at)', checker)
         self.assertNotIn('"frame_stars,",', checker)
+
+    def test_cloud_fog_gate_matches_direct_native_prefix_handoff(self):
+        checker = LIVE_RENDERER_CHECKER.read_text(encoding="utf-8")
+        self.assertIn('cloud_fog_value = "let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);"', checker)
+        self.assertIn('cloud_fog_prefix = "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),"', checker)
+        self.assertNotIn('barrier_context_start = native_runtime.find("let mut barrier_context', checker)
 
     def test_native_cloud_fog_gate_matches_prefix_uniform_handoff(self):
         checker = OUTLINE_CHECKER.read_text(encoding="utf-8")

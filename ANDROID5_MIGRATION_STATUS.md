@@ -1,5 +1,12 @@
 # Android 5.1 GLES2 migration status
 
+## Gate correction after public APK validation attempt #2177 (2026-12-29)
+
+- GitHub run [#2177](https://github.com/ale5is/PavoHorizonAndroid/actions/runs/52650983018), commit `028de522879820d51a71a3e235479f4354aa483b`, passed host audit/contracts **29/29** and completed all **87** Android source-job steps without a step failure. The live-renderer readiness gate itself returned failure, so ARMv7 native compilation, Java/Gradle packaging, APK collection/upload and device smoke were skipped. Pinned official resource preparation and the 26.3 HUD-atlas measurement passed. No artifact was uploaded and no APK was produced.
+- The live gate reported three blockers. Two were checker defects: cloud fog is passed directly in the synchronous native Frame prefix ABI, not through the obsolete Rust opaque barrier context; and the field-53 star-presence argument is necessarily *inside* the prefix call, after the call's opening token. The live checker now verifies the direct cloud-fog ABI and the correct stars ordering (`decode < VBO prepare < clear < prefix call < presence argument`). Added regressions for both contracts.
+- The remaining title-panorama gate now reports all generated-source stage offsets (preflight, context restore, projection, clear, callback binding, event 4, native draw and terrain) so the next clean-source run identifies exactly which link is absent. The title pass must remain genuinely connected; no gate bypass or APK build without it is allowed.
+- Local validation after these corrections: title Frame-gate unit tests **7/7**, live-renderer workflow contract tests **27/27**, Python syntax and `git diff --check` passed. The only permitted emulator remains the isolated `PavoMinecraft_API22_ARMv7_02` on `emulator-5562`; it reports boot complete, API 22 and `armeabi-v7a`. No APK is installed. The next step is a fresh GitHub run to verify the corrected gate and close the remaining title integration issue.
+
 ## Native Frame v1 deferred outline, clouds and world-border validation (2026-12-29)
 
 - GitHub run [#2169](https://github.com/ale5is/PavoHorizonAndroid/actions/runs/52626042237), commit `4c6dc32bf9db31f6dcc92b6da061d160980e710e`, exposed stale weather ownership assertions in the Frame ABI, crumbling, field-58 and outline/debug checkers. Updated the checkers and weather mutation fixtures to require native event-7 drawing and a fail-closed legacy Rust callback.

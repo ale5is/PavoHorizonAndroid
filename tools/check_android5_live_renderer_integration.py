@@ -155,12 +155,10 @@ for marker in (
         blockers.append("Frame v1 cross-module Rust access is missing " + marker)
 if "crate::gles2_native::pavo_gles2_submit_frame_prefix_v1(" not in native_runtime:
     blockers.append("Frame v1 Runtime must call the sibling native module's exported submit function")
-barrier_context_start = native_runtime.find("let mut barrier_context = OpaqueTerrainBarrierContext {")
-barrier_context_end = native_runtime.find("\n        };", barrier_context_start)
-if barrier_context_start < 0 or barrier_context_end < 0:
-    blockers.append("Cannot isolate the generated opaque Frame barrier context initializer")
-elif native_runtime[barrier_context_start:barrier_context_end].count("cloud_fog_end") != 1:
-    blockers.append("Opaque Frame barrier context must initialize cloud_fog_end exactly once")
+cloud_fog_value = "let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);"
+cloud_fog_prefix = "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),"
+if native_runtime.count(cloud_fog_value) != 1 or native_runtime.count(cloud_fog_prefix) != 1:
+    blockers.append("Frame v1 must forward the exact decoded cloud_fog_end once through the synchronous native prefix ABI")
 if "pavo_gles2_frame_v1_read_fields(" not in native_build_lifecycle or "_handle," not in native_build_lifecycle:
     blockers.append("Clean-source GLES2 patcher must pass the owned renderer handle into the single-bind Frame v1 preflight/read call")
 lifecycle_audit = "EGL suspend, context-loss and native-handle lifetime audit"
@@ -3275,7 +3273,7 @@ else:
     # context member: event 2 draws from the VBO prepared above on the EGL thread.
     stars_payload_at = egl.find("i32::from(frame_stars.is_some()),", stars_prepare_at)
     prefix_at = egl.find("pavo_gles2_submit_frame_prefix_v1(", stars_clear_at)
-    if not (0 <= stars_decode_at < stars_prepare_at < stars_clear_at < stars_payload_at < prefix_at):
+    if not (0 <= stars_decode_at < stars_prepare_at < stars_clear_at < prefix_at < stars_payload_at):
         blockers.append("Field-53 stars must be decoded and their VBO prepared before clear, then passed into the synchronous Frame prefix")
     prefix_header = read_repo("tools/gles2-hud-prototype/app/src/main/cpp/gles2_frame_submit_prefix.h")
     for marker in (

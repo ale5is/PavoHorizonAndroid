@@ -40,7 +40,13 @@ def required_frame_gate_blockers(
         and terrain > draw
     )
     if title_rejected or not title_pass_wired:
+        positions = (
+            f"preflight={preflight}, recover={recover}, projection={projection}, "
+            f"clear={clear}, context_binding={context_binding}, "
+            f"event4={event_start}, event5={event_end}, draw={draw}, terrain={terrain}"
+        )
         return [
-            "GLES2 must render Frame.title through a native title-panorama pass before Loading can transfer the EGL Runtime to Game"
+            "GLES2 must render Frame.title through a native title-panorama pass before Loading can transfer the EGL Runtime to Game "
+            f"(title_rejected={title_rejected}; {positions})"
         ]
     return []

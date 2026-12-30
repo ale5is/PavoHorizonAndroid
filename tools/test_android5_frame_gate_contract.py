@@ -52,6 +52,12 @@ title_panorama_view_proj: title_view_proj.as_ref(),
         callback = "            4 => { Runtime::draw_sections_parts(); }\n            5 => {"
         self.assertTrue(required_frame_gate_blockers(runtime, callback))
 
+    def test_title_blocker_reports_the_missing_generated_source_stages(self):
+        blockers = required_frame_gate_blockers("", "")
+        self.assertEqual(len(blockers), 1)
+        self.assertIn("preflight=-1", blockers[0])
+        self.assertIn("draw=-1", blockers[0])
+
     def test_title_callback_must_precede_terrain(self):
         runtime = """let title_view_proj = if frame.title {
     self.ensure_title_panorama_current()?;
