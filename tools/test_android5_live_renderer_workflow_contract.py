@@ -216,6 +216,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('cloud_fog_prefix = "sky_sunrise_fan.as_ptr().cast(), sky_fog_end, cloud_fog_end, i32::from(draw_dark_disc),"', checker)
         self.assertNotIn('barrier_context_start = native_runtime.find("let mut barrier_context', checker)
 
+    def test_title_gate_delimits_event_four_before_fail_closed_expression_arm(self):
+        frame_gate = (ROOT / "tools/android5_frame_gate_contract.py").read_text(encoding="utf-8")
+        title_contract = (ROOT / "tools/android5_title_panorama_contract.py").read_text(encoding="utf-8")
+        self.assertIn('native_frame_callback.find("            5 =>", event_start)', frame_gate)
+        self.assertNotIn('native_frame_callback.find("            5 => {", event_start)', frame_gate)
+        self.assertIn('_method(callback, "4 => {", "5 =>")', title_contract)
+
     def test_native_cloud_fog_gate_matches_prefix_uniform_handoff(self):
         checker = OUTLINE_CHECKER.read_text(encoding="utf-8")
         self.assertIn('"let cloud_fog_end = frame_fog_data.as_ref().map_or(2048.0, |fog| fog.cloud_end);"', checker)

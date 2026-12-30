@@ -37,6 +37,24 @@ title_panorama_view_proj: title_view_proj.as_ref(),
 """
         self.assertEqual(required_frame_gate_blockers(runtime, callback), [])
 
+    def test_fail_closed_next_event_arm_can_use_expression_body(self):
+        runtime = """let title_view_proj = if frame.title {
+    self.ensure_title_panorama_current()?;
+    Some(title_panorama_view_proj(drawable_size[0], drawable_size[1], frame.yaw, frame.pitch)?)
+} else { None };
+self.begin_frame(generation, clear)?;
+title_panorama_view_proj: title_view_proj.as_ref(),
+"""
+        callback = """            4 => {
+                if let Some(view_proj) = context.title_panorama_view_proj {
+                    context.renderer.draw_title_panorama(view_proj)?;
+                }
+                Runtime::draw_sections_parts();
+            }
+            5 => Err(\"deferred outline must be native\".to_owned()),
+"""
+        self.assertEqual(required_frame_gate_blockers(runtime, callback), [])
+
     def test_title_pass_does_not_override_a_remaining_fail_closed_gate(self):
         runtime = 'let unsupported = if frame.title { Some("title panorama frames") } else { None };'
         self.assertTrue(required_frame_gate_blockers(runtime, ""))

@@ -137,7 +137,9 @@ def title_panorama_blockers(root: Path) -> list[str]:
     if "self.renderer.draw_title_panorama(" in game_frame:
         blockers.append("Game title panorama must draw inside the post-clear native callback, not after the Frame prefix")
     callback = _method(runtime, 'unsafe extern "C" fn frame_prefix_opaque_terrain_barrier(', "#[cfg(test)]")
-    event4 = _method(callback, "4 => {", "5 => {")
+    # Event 5 is a fail-closed `Err(...)` arm in the generated callback, so
+    # delimit at its match-arm token rather than requiring a braced body.
+    event4 = _method(callback, "4 => {", "5 =>")
     panorama = event4.find("context.renderer.draw_title_panorama(view_proj)?;")
     terrain = event4.find("Runtime::draw_sections_parts(")
     screen = prefix.find("if (!barrier(10u)) return fail(FrameSubmitPrefixStageV1::ScreenEffectsBarrier);")

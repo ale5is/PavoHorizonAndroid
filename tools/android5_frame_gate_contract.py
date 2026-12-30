@@ -25,7 +25,9 @@ def required_frame_gate_blockers(
     )
 
     event_start = native_frame_callback.find("            4 => {")
-    event_end = native_frame_callback.find("            5 => {", event_start)
+    # The following match arm is deliberately fail-closed and may be written
+    # as `5 => Err(...)`, not only as a braced block. Delimit at the arm token.
+    event_end = native_frame_callback.find("            5 =>", event_start)
     event = native_frame_callback[event_start:event_end] if event_start >= 0 and event_end > event_start else ""
     draw = event.find("context.renderer.draw_title_panorama(view_proj)?;")
     terrain = event.find("Runtime::draw_sections_parts(")
