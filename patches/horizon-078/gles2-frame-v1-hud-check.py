@@ -243,8 +243,19 @@ if "pub(crate) fn validate_frame_v1_hud_payload(" not in native_source:
     native_source = native_source.replace(native_anchor, consumer + "\n" + native_anchor, 1)
 
 runtime_anchor = "        let native_frame_fields = self.renderer.validate_frame_v1(packet.descriptor(), generation)?;\n"
-runtime_call = runtime_anchor + "        let hud_field = native_frame_fields.field(35)?;\n        let frame_hud_batch = super::gles2_native::decode_frame_v1_hud_batch(hud_field)?;\n        if frame_hud_batch.blur_at != 0 {\n            return Err(\"GLES2 partial frame cannot render HUD background blur boundary yet\".to_owned());\n        }\n        let mut frame_hud = horizon_client_render::gles2_hud::rebind_frame_v1(frame_hud_batch, frame_hud)?;\n        super::gles2_native::validate_frame_v1_hud_payload(hud_field, &frame_hud)?;\n"
-runtime_source = once(runtime_source, runtime_anchor, runtime_call, "Live Frame v1 HUD validation")
+runtime_call_legacy = runtime_anchor + "        let hud_field = native_frame_fields.field(35)?;\n        let frame_hud_batch = super::gles2_native::decode_frame_v1_hud_batch(hud_field)?;\n        if frame_hud_batch.blur_at != 0 {\n            return Err(\"GLES2 partial frame cannot render HUD background blur boundary yet\".to_owned());\n        }\n        let mut frame_hud = horizon_client_render::gles2_hud::rebind_frame_v1(frame_hud_batch, frame_hud)?;\n        super::gles2_native::validate_frame_v1_hud_payload(hud_field, &frame_hud)?;\n"
+# blur_at is only a split point for the optional WGPU blurred-backdrop path.
+# Android5 advertises supports_menu_blur=false and the capability patcher clears
+# menu_blur/cache requests. Preserve the boundary in the ABI, but do not reject
+# a normal HUD because the split point is nonzero. The decoder still validates
+# blur_at <= vertex_count, and fields 68/69 remain fail-closed for real blur.
+runtime_call = runtime_anchor + "        let hud_field = native_frame_fields.field(35)?;\n        let frame_hud_batch = super::gles2_native::decode_frame_v1_hud_batch(hud_field)?;\n        let mut frame_hud = horizon_client_render::gles2_hud::rebind_frame_v1(frame_hud_batch, frame_hud)?;\n        super::gles2_native::validate_frame_v1_hud_payload(hud_field, &frame_hud)?;\n"
+if runtime_source.count(runtime_call_legacy) == 1:
+    runtime_source = runtime_source.replace(runtime_call_legacy, runtime_call, 1)
+elif runtime_source.count(runtime_call) == 1:
+    pass
+else:
+    runtime_source = once(runtime_source, runtime_anchor, runtime_call, "Live Frame v1 HUD validation")
 
 blur_gate = "        } else if frame.hud.blur_at != 0 {\n            Some(\"HUD background blur boundary\")\n"
 if blur_gate in runtime_source:
@@ -268,6 +279,8 @@ if hud_patch_upload not in runtime_source:
     runtime_source = runtime_source.replace(found[0], hud_patch_upload, 1)
 if "self.draw_hud(generation, &frame_hud, framebuffer_size)?;" in runtime_source:
     raise SystemExit("Frame v1 HUD must be drawn inside the native ordered Frame body, not after its transaction")
+if "frame_hud_batch.blur_at != 0" in runtime_source or "frame.hud.blur_at != 0" in runtime_source:
+    raise SystemExit("HUD blur boundary is metadata when GLES2 menu blur is disabled; only the structural boundary check may remain")
 for marker in (
     "frame_hud: &'a horizon_client_render::gles2_hud::Gles2HudFrame<'a>",
     "frame_hud: &frame_hud",
