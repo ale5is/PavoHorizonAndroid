@@ -134,7 +134,11 @@ El coste GPU de la textura, copias temporales y coexistencia con atlas del mundo
 
 La cadena activa contiene `renderer-native-game-backend.py`, `renderer-loading-gles2.py`, `renderer-gles2-game-backend.py` y, más adelante, `renderer-loading-game-handoff.py` (workflow step 671). Este último reemplaza el guard intermedio insertado por `renderer-loading-gles2.py`: preflight de assets sobre el Runtime de Loading antes de consumir estado, retención del Runtime hasta que `start_game` devuelve Game, transferencia única a `Game.native_backend` y preservación del owner WGPU de escritorio. Los checks de handoff, guard, hilo de eventos y backend pasaron en CI. No confundir el mensaje intermedio `world handoff remains fail-closed` de `renderer-loading-gles2.py` con el estado final del árbol generado: el patcher posterior instala el traspaso.
 
-La integración de Frame v1 sigue parcial. El mapa de migración tiene 13 dependencias: 2 resueltas y 11 todavía parciales/bloqueadas/optativas. Los 11 estados no cerrados son:
+La integración de Frame v1 sigue parcial. El mapa de migración tiene 13 dependencias: 2 resueltas y 11 todavía parciales/bloqueadas/optativas. La parte conectada ya cubre terreno/LOD, cielo y panorama, End sky/flash, sol/luna/estrellas, clima/nubes/rayos, borde del mundo, outlines/debug, subconjuntos de entidades/bloques, algunas partículas/mano, quads de pantalla y HUD. Esto es una lista de pases existentes, no paridad completa.
+
+Hay una limitación estructural concreta: el mapa de fuentes no encuentra un consumidor transaccional completo `pavo_gles2_submit_frame_v1`; el bridge tiene validación y primitivas de dibujo separadas/prefix, no una única entrega completa de los 71 campos y todos sus pases. También marca como ausentes los owners completos `gles2_world_renderer`, `gles2_entity_renderer`, `gles2_effect_renderer` y `gles2_resource_cache`. El código mantiene rechazos antes del clear para no dibujar frames parcialmente incompatibles.
+
+Los 11 estados no cerrados son:
 
 1. Consumidor completo de los 71 campos Frame v1 y paridad del grafo de pases; las familias no implementadas se rechazan antes del clear.
 2. Materiales completos de entidades/mano, sombras de shader packs, OIT/HDR, reflexión opcional de agua, postprocesado y menu blur.
