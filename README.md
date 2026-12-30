@@ -6,7 +6,7 @@ Este es el proyecto Android de Minecraft Horizon. Es independiente de PavoHorizo
 
 ## Fuente y estado
 
-- Repositorio: `ale5is/pvz-port-c-unity`.
+- Repositorio: `ale5is/PavoHorizonAndroid`.
 - Rama: `port/android-5-low-end`.
 - Base Horizon: 0.7.8, según los pins y reglas del proyecto.
 - Trabajo pendiente: completar el consumidor nativo de Frame v1, el grafo de pases GLES2 y los adaptadores de renderizado.
