@@ -722,13 +722,17 @@ else:
     hud_patcher_markers = (
         "pub(crate) fn decode_frame_v1_hud_batch(",
         "decode_frame_v1_hud_batch(hud_field)?;",
-        "frame_hud_batch.blur_at != 0",
+        "runtime_call_legacy = runtime_anchor +",
+        "runtime_source.replace(runtime_call_legacy, runtime_call, 1)",
+        "blur_at is only a split point for the optional WGPU blurred-backdrop path.",
         "rebind_frame_v1(frame_hud_batch, frame_hud)?;",
         "validate_frame_v1_hud_payload(hud_field, &frame_hud)?;",
         "self.renderer.ensure_hud_initialized(&frame_hud)?;",
         "self.renderer.upload_hud_patches(&frame_hud)?;",
         "frame_hud.patches.clear();",
         "runtime_source.replace(blur_gate, \"\", 1)",
+        'if "frame_hud_batch.blur_at != 0" in runtime_source or "frame.hud.blur_at != 0" in runtime_source:',
+        "HUD blur boundary is metadata when GLES2 menu blur is disabled; only the structural boundary check may remain",
     )
     missing_hud_patcher = [marker for marker in hud_patcher_markers if marker not in hud_patcher]
     if missing_hud_patcher:
@@ -741,6 +745,7 @@ else:
         "_frame_v1_patches",
         "_animation_source",
         "animation_state_count: template.animation_state_count",
+        "if batch.blur_at > vertex_count",
     )
     missing_hud_adapter = [marker for marker in hud_adapter_markers if marker not in hud_adapter]
     if missing_hud_adapter:
@@ -766,7 +771,8 @@ else:
         "self.renderer.upload_hud_patches(&frame_hud)?;",
         "frame_hud.patches.clear();",
         'assert "frame.hud.blur_at" not in first_runtime',
-        'assert "frame_hud_batch.blur_at != 0" in first_runtime',
+        'assert "frame_hud_batch.blur_at != 0" not in first_runtime',
+        'assert "if batch.blur_at > vertex_count" in adapter',
     ):
         if marker not in hud_test:
             blockers.append("Frame v1 HUD regression test is missing " + marker)
@@ -940,8 +946,6 @@ else:
     # This tuple is checked against the render-transaction slice only; regression-test
     # function names are validated against native_build in the dedicated test-marker loop below.
     for marker in (
-        "else if frame.hud.blur_at != 0",
-        'Some("HUD background blur boundary")',
         "else if frame_hud.has_custom_text_shader",
         'Some("resource-pack core/text shader")',
         "else if shader_pack_inputs_unsupported(&frame.pack)",
