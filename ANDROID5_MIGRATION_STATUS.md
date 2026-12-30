@@ -1,5 +1,17 @@
 # Android 5.1 GLES2 migration status
 
+## Matriz semantica Frame v1 y siguiente prioridad (2026-12-30)
+
+- Informe campo por campo: `reports/ANDROID5-FRAME-V1-SEMANTIC-MATRIX-20261230.md`. Contiene una fila por cada uno de los 71 IDs y enlaza productor, wire type, validacion/preparacion Rust, consumidor GLES2, etapa, limite y rechazo/fallback.
+- Integridad local del documento: 71/71 IDs unicos, ordenados y coincidentes con el esquema; 71/71 nombres y tipos coinciden con `android5-frame-v1-wire-schema.json`. Clasificacion: 50 `Rust-prepared/native-drawn`, 8 `native-read`, 3 `Rust-prepared/state`, 3 `vanilla-inert`, 7 `unsupported`.
+- El remoto `port/android-5-low-end` se comparo con `d61aa8eba86c88941e8d7769d6a5b343a86850fe` y GitHub devolvio `identical` (0 commits ahead/behind). El shell CoS de esta sesion no expone `git.exe`, por lo que no se revalido el worktree local en este turno.
+- La matriz confirma que los eventos 1 y 4 ya realizan sus draws de terreno/lineas en C++ mediante callbacks Rust sincronicos. Rust conserva el commit LOD/recovery; mover esos callbacks no es el siguiente bloqueo de paridad.
+- Los bloqueos funcionales verificables siguen siendo las familias fail-closed: shader packs/sombras/spans (11, 12, 41, 51, 57), water reflection (18), blur/cached backdrop (68, 69), post chains (71) y materiales/overlays fuera de la allowlist. El campo 59 (`game_time`) esta en el ABI, pero no se encontro consumidor vanilla GLES2; mantenerlo hasta cubrirlo con una prueba.
+- Los campos 20 (title panorama), 28 (dark disc), 46 (emissive layers) y 56 (screen effects) deben evaluarse contra la composicion final de patchers, no solo contra el snapshot intermedio `upstream/horizon-078`.
+- Siguiente bloque recomendado: cerrar una familia acotada de materiales/overlays de entidades, con comparacion contra WGPU, limites de atributos/buffers, restauracion de estado GL, validacion pre-clear y fixtures negativos. No crear otra cola de meshes ni habilitar HDR/OIT/shader packs por defecto.
+- En este turno solo se modifico documentacion local y se audito codigo existente. No se compilo, no se genero APK y no se abrio ningun emulador.
+
+
 ## Informe forense de la primera APK ARMv7 pública #2179 (2026-12-30)
 
 - Run [#2179](https://github.com/ale5is/PavoHorizonAndroid/actions/runs/52657226351), commit `99b706a780ed50ca02e906a13ed14d2fc7656ff2`, terminó `success`: host audit **29/29**; Android source integration **94 pasos success, 13 skipped, 0 failure**; live GLES2 static gate PASS. El paso ARMv7 library-only se omitió porque el build de APK ejecutó `cargo build` dentro de `tools/android_build.py`; la APK sí contiene `libhorizon_android.so` ARMv7 y `libc++_shared.so`.
