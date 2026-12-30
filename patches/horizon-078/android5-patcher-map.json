@@ -4,6 +4,18 @@
   "separate_feature_workflow": ".github/workflows/svc-client-check.yml",
   "preparatory_tools": [
     {
+      "file": "tools/android_download_minecraft_cache.py",
+      "purpose": "Downloads only the repository-pinned Minecraft 26.3 client.jar, asset index and SHA-1-addressed asset objects from official Mojang endpoints, then creates a local-only ZIP accepted by the Android SAF cache importer. The resource ZIP is never uploaded or committed."
+    },
+    {
+      "file": "tools/test_android5_minecraft_cache_export.py",
+      "purpose": "Host tests the local resource-cache exporter layout, SHA-1 pin enforcement, missing-object rejection and ZIP integrity without contacting Mojang."
+    },
+    {
+      "file": "tools/test_android5_minecraft_cache_import_patcher.py",
+      "purpose": "Fixture-tests the Android SAF resource importer patcher, pinned metadata/object validation hooks, persistent private-cache wiring, launcher action, idempotence and fail-closed anchors."
+    },
+    {
       "file": "tools/android5_patch.py",
       "purpose": "API-22 source policy: API-26 DocumentsProvider removal, ARMv7 minSdk 22 override, GLES2-required manifest for the integrated native backend, no-default-feature ARMv7 profile, getifaddrs dependency split and explicit narrator-unavailable fallback without an incompatible TTS backend."
     },
@@ -130,7 +142,8 @@
     "renderer-game-android-split.py",
     "gles2-font-context-recovery.py",
     "android5-runtime-metrics-overlay.py",
-    "android5-packaging.py"
+    "android5-packaging.py",
+    "android5-minecraft-cache-import.py"
   ],
   "patchers": [
     {
@@ -882,6 +895,12 @@
       "status": "active-diagnostic-workflow",
       "depends_on": [],
       "reason": "Adapts the pinned Android package to API 22/GLES2 and packages the ABI-matched libc++ runtime for ARMv7/x86 legacy builds; fixture tests enforce idempotence and fail-closed metadata checks."
+    },
+    {
+      "file": "android5-minecraft-cache-import.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": ["android5-packaging.py"],
+      "reason": "Adds a SAF-based Android 5 importer for a separately transferred Minecraft 26.3 cache ZIP. It accepts only pinned version.json/asset-index/client/object entries, verifies every SHA-1 and size against the pinned manifest, rejects symlinks/extra paths/incomplete archives, activates the app-private cache transactionally, and lets the installer prepare fully offline without publishing Mojang resources."
     }
   ],
   "module_sources": [

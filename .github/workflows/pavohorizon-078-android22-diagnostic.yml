@@ -111,10 +111,17 @@ jobs:
         run: python3 tools/test_android5_frame_v1_abi_patcher.py
       - name: Test pinned Mojang Android resource manifest patcher
         run: python3 tools/test_android5_prepare_pinned_manifest_patcher.py
+      - name: Test Minecraft 26.3 cache import patcher
+        run: python3 tools/test_android5_minecraft_cache_import_patcher.py
+      - name: Test local Minecraft 26.3 resource cache exporter
+        run: python3 tools/test_android5_minecraft_cache_export.py
       - name: Check Android 5 patcher and audit Python syntax
         run: |
           python3 -m py_compile \
             patches/horizon-078/android5-prepare-pinned-manifest.py \
+            patches/horizon-078/android5-minecraft-cache-import.py \
+            tools/android_download_minecraft_cache.py \
+            tools/test_android5_minecraft_cache_export.py \
             patches/horizon-078/android5-runtime-metrics-overlay.py \
             patches/horizon-078/gles2-terrain-adapter.py \
             tools/test_gles2_terrain_adapter_patcher.py \
@@ -239,6 +246,7 @@ jobs:
             tools/test_android5_input_api22_patcher.py \
             tools/test_android5_opensl_audio_patcher.py \
             tools/test_android5_packaging_patcher.py \
+            tools/test_android5_minecraft_cache_import_patcher.py \
             tools/check_android5_local_emulator.py
           python3 tools/test_android5_packaging_patcher.py
           python3 tools/check_android5_local_emulator.py --self-test
@@ -968,6 +976,11 @@ jobs:
         run: |
           python3 tools/test_android5_packaging_patcher.py
           python3 patches/horizon-078/android5-packaging.py "$RUNNER_TEMP/horizon-078"
+      - name: Add the verified Minecraft 26.3 SAF cache importer
+        if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[android5-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_apk) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[x86-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_x86_apk)
+        run: |
+          python3 tools/test_android5_minecraft_cache_import_patcher.py
+          python3 patches/horizon-078/android5-minecraft-cache-import.py "$RUNNER_TEMP/horizon-078"
       - name: Install API-22 NDK and Rust ARMv7 target for the explicitly requested library build
         if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[armv7-validation]')) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[android5-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_library) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_apk)
         uses: android-actions/setup-android@v3
