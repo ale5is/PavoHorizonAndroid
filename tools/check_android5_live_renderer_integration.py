@@ -54,6 +54,10 @@ for marker, description in (
 ):
     if marker not in game:
         blockers.append(description)
+hud_blur_split = game.find("batch.blur_at = batch.vertices.len() as u32;")
+hud_screen_selection = game.find("let screen = if self.server_packs.prompt.is_some()", hud_blur_split)
+if hud_blur_split < 0 or hud_screen_selection < 0 or hud_screen_selection <= hud_blur_split:
+    blockers.append("Pinned Game::hud must preserve blur_at as the vertex split before screen widgets; it is metadata, not an Android GLES2 blur request")
 streaming_contract = read_repo("patches/horizon-078/ANDROID5-GAME-STREAMING-MIGRATION.md")
 backend_adapter_audit = read_repo("patches/horizon-078/ANDROID5-GAME-BACKEND-ADAPTER-AUDIT.md")
 
