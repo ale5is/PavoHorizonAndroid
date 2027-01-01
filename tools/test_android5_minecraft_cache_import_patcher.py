@@ -61,7 +61,7 @@ class MinecraftCacheImportPatcherTests(unittest.TestCase):
 
         documents = self.read(FILES[1])
         self.assertIn("pub fn begin_minecraft_cache(home: PathBuf)", documents)
-        self.assertIn("crate::official_install::import_cache_archive", documents)
+        self.assertIn("horizon_client::official_install::import_cache_archive", documents)
         self.assertEqual(documents.count("minecraft_cache: false"), 3)
         self.assertIn("minecraft_cache: true", documents)
         self.assertIn("if request.minecraft_cache", documents)
@@ -75,7 +75,7 @@ class MinecraftCacheImportPatcherTests(unittest.TestCase):
         self.assertIn("ImportMinecraftResources", pages)
         self.assertIn('"Import resources"', pages)
         self.assertIn('"Prepare offline"', pages)
-        self.assertIn("imported_cache_available(&self.home)", pages)
+        self.assertIn("horizon_client::official_install::imported_cache_available(&self.home)", pages)
         self.assertIn("begin_minecraft_cache(self.home.clone())", pages)
         self.assertIn("Action::Profile", pages)
         self.assertIn("Action::Play", pages)

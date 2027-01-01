@@ -443,7 +443,7 @@ pub fn begin_minecraft_cache(home: PathBuf) -> std::result::Result<(), String> {
         """fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()> {
     if request.minecraft_cache {
         let mut last_notice = std::time::Instant::now();
-        let objects = crate::official_install::import_cache_archive(
+        let objects = horizon_client::official_install::import_cache_archive(
             input,
             &request.home,
             |done, total| {
@@ -499,7 +499,7 @@ pub fn begin_minecraft_cache(home: PathBuf) -> std::result::Result<(), String> {
     replace_once(
         pages,
         "                        } else {\n                            \"Download Minecraft 26.3\"\n                        },\n",
-        "                        } else if crate::official_install::imported_cache_available(&self.home) {\n                            \"Prepare offline\"\n                        } else {\n                            \"Download Minecraft 26.3\"\n                        },\n",
+        "                        } else if horizon_client::official_install::imported_cache_available(&self.home) {\n                            \"Prepare offline\"\n                        } else {\n                            \"Download Minecraft 26.3\"\n                        },\n",
         "Show an offline preparation action after a verified cache import",
     )
     replace_once(
