@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Install contextual Android 5 Play/filesystem diagnostics in a patched Horizon tree."""
+"""Install contextual Android 5 Play/filesystem diagnostics in a patched Horizon tree.
+
+Earlier generated-source patchers are merged through Git three-way apply."""
 from __future__ import annotations
 
 import argparse
