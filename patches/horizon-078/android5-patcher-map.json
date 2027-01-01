@@ -914,8 +914,8 @@
     {
       "file": "android5-error-diagnostics.py",
       "status": "active-diagnostic-workflow",
-      "depends_on": ["android5-runtime-metrics-overlay.py", "launcher-gles2-runtime-handoff.py"],
-      "reason": "Captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report; the export ZIP includes that report."
+      "depends_on": ["launcher-gles2-runtime-handoff.py"],
+      "reason": "Runs after Launcher/Game lifecycle generation and before the runtime metrics overlay; captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report. The later metrics overlay layers its device/FPS heartbeat onto the initialized diagnostics state."
     }
   ],
   "module_sources": [
