@@ -657,7 +657,7 @@ diff --git a/crates/horizon-client/src/android_main.rs b/crates/horizon-client/s
 index cc0552d9a..1a345942b 100644
 --- a/crates/horizon-client/src/android_main.rs
 +++ b/crates/horizon-client/src/android_main.rs
-@@ -275,7 +275,9 @@ fn android_main(app: AndroidApp) {
+@@ -276,6 +276,8 @@ fn android_main(app: AndroidApp) {
      if let Err(error) = result {
          log::error!("Horizon: {error}");
 -        diagnostics::record_error(&error.to_string());
