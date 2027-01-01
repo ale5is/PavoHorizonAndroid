@@ -228,7 +228,6 @@ const char* kVertexShader =
     "v_proj=vec4(clip.xy*0.5+0.5,clip.zw); v_glint_uv=a_glint_uv; }";
 
 const char* kFragmentShader =
-    "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
     "uniform sampler2D u_atlas; uniform sampler2D u_glint;"
     "uniform vec4 u_portal[3]; uniform vec4 u_screen;"
     "varying vec2 v_uv; varying vec4 v_color; varying vec4 v_proj; varying vec2 v_glint_uv;"
@@ -252,7 +251,6 @@ const char* kCrosshairShader =
     "if(c.a==0.0) discard; gl_FragColor=c; }";
 
 const char* kPortalShader =
-    "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
     "uniform sampler2D u_atlas; uniform vec4 u_portal[3];"
     "varying vec4 v_proj;"
     "vec3 sample_rect(vec4 r,vec4 p){return texture2D(u_atlas,r.xy+fract(p.xy/p.w)*r.zw).rgb;}"
@@ -382,9 +380,24 @@ bool Gles2HudRenderer::check_owner_thread(const char* operation) {
 }
 
 bool Gles2HudRenderer::create_program() {
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, kVertexShader, &error_);
+    GLint highp_range[2] = {0, 0};
+    GLint highp_precision = 0;
+    glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, highp_range, &highp_precision);
+    screen_fragment_highp_ = highp_precision > 0;
+    const std::string hud_precision = screen_fragment_highp_
+        ? "precision highp float;\n" : "precision mediump float;\n";
+    // GLES2 requires matching precision for uniforms and varyings across a
+    // linked program. Vertex shaders default to highp, while fragment shaders
+    // may only support mediump (common on Mali-450). Select one qualifier from
+    // the actual fragment capability and prepend it to both shader stages.
+    const std::string hud_vertex_source = hud_precision + kVertexShader;
+    const std::string hud_fragment_source = hud_precision + kFragmentShader;
+    const std::string crosshair_vertex_source = "precision mediump float;\n" + std::string(kVertexShader);
+    const std::string portal_vertex_source = hud_precision + kVertexShader;
+    const std::string portal_fragment_source = hud_precision + kPortalShader;
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, hud_vertex_source.c_str(), &error_);
     if (!vs) return false;
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, kFragmentShader, &error_);
+    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, hud_fragment_source.c_str(), &error_);
     if (!fs) { glDeleteShader(vs); return false; }
     clear_gl_errors();
     program_ = glCreateProgram();
@@ -421,7 +434,7 @@ bool Gles2HudRenderer::create_program() {
         screen_ < 0 || atlas_sampler_ < 0 || glint_sampler_ < 0) {
         error_ = "HUD shader attributes or uniforms are unavailable"; return false;
     }
-    GLuint cvs = compile_shader(GL_VERTEX_SHADER, kVertexShader, &error_);
+    GLuint cvs = compile_shader(GL_VERTEX_SHADER, crosshair_vertex_source.c_str(), &error_);
     GLuint cfs = compile_shader(GL_FRAGMENT_SHADER, kCrosshairShader, &error_);
     if (!cvs || !cfs) { if (cvs) glDeleteShader(cvs); if (cfs) glDeleteShader(cfs); return false; }
     clear_gl_errors();
@@ -451,8 +464,8 @@ bool Gles2HudRenderer::create_program() {
     if (crosshair_screen_ < 0 || crosshair_atlas_sampler_ < 0) {
         error_ = "HUD crosshair shader uniforms are unavailable"; return false;
     }
-    GLuint pvs = compile_shader(GL_VERTEX_SHADER, kVertexShader, &error_);
-    GLuint pfs = compile_shader(GL_FRAGMENT_SHADER, kPortalShader, &error_);
+    GLuint pvs = compile_shader(GL_VERTEX_SHADER, portal_vertex_source.c_str(), &error_);
+    GLuint pfs = compile_shader(GL_FRAGMENT_SHADER, portal_fragment_source.c_str(), &error_);
     if (!pvs || !pfs) { if (pvs) glDeleteShader(pvs); if (pfs) glDeleteShader(pfs); return false; }
     clear_gl_errors();
     portal_program_ = glCreateProgram();
@@ -482,10 +495,6 @@ bool Gles2HudRenderer::create_program() {
     if (portal_screen_ < 0 || portal_atlas_sampler_ < 0 || portal_uniform_ < 0) {
         error_ = "End portal shader uniforms are unavailable"; return false;
     }
-    GLint highp_range[2] = {0, 0};
-    GLint highp_precision = 0;
-    glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, highp_range, &highp_precision);
-    screen_fragment_highp_ = highp_precision > 0;
     const std::string precision_define = screen_fragment_highp_
         ? "#define SCREEN_HIGHP 1\n" : "#define SCREEN_HIGHP 0\n";
     const std::string screen_vertex_source = precision_define + kScreenVertexShader;

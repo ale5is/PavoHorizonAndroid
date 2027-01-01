@@ -82,6 +82,30 @@ if "if (run.blend == 1)" not in renderer or "glUseProgram(crosshair_program_)" n
     raise SystemExit("Blend::Invert must dispatch through the dedicated fs_crosshair GLES2 program")
 if "compile_shader(GL_FRAGMENT_SHADER, kCrosshairShader" not in renderer:
     raise SystemExit("The dedicated WGPU-equivalent crosshair fragment shader is not compiled")
+
+precision_contracts = (
+    "glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, highp_range, &highp_precision)",
+    "const std::string hud_precision = screen_fragment_highp_",
+    "const std::string hud_vertex_source = hud_precision + kVertexShader",
+    "const std::string hud_fragment_source = hud_precision + kFragmentShader",
+    'const std::string crosshair_vertex_source = "precision mediump float;\\n" + std::string(kVertexShader)',
+    "const std::string portal_vertex_source = hud_precision + kVertexShader",
+    "const std::string portal_fragment_source = hud_precision + kPortalShader",
+    "compile_shader(GL_VERTEX_SHADER, hud_vertex_source.c_str(), &error_)",
+    "compile_shader(GL_FRAGMENT_SHADER, hud_fragment_source.c_str(), &error_)",
+    "compile_shader(GL_VERTEX_SHADER, crosshair_vertex_source.c_str(), &error_)",
+    "compile_shader(GL_VERTEX_SHADER, portal_vertex_source.c_str(), &error_)",
+    "compile_shader(GL_FRAGMENT_SHADER, portal_fragment_source.c_str(), &error_)",
+)
+for marker in precision_contracts:
+    if marker not in renderer:
+        raise SystemExit(f"GLES2 HUD shader precision pairing is incomplete: {marker}")
+if renderer.index("glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT") > renderer.index("GLuint vs = compile_shader"):
+    raise SystemExit("Fragment precision must be detected before compiling the HUD vertex/fragment pair")
+if "precision highp float;" in fragment or "precision mediump float;" in fragment:
+    raise SystemExit("HUD main fragment precision must come from the runtime-selected shared qualifier")
+if "precision highp float;" in portal or "precision mediump float;" in portal:
+    raise SystemExit("HUD portal fragment precision must come from the runtime-selected shared qualifier")
 if ("glDeleteProgram(crosshair_program_)" not in renderer
         or "program_ = crosshair_program_ = portal_program_ = screen_program_ = 0" not in renderer):
     raise SystemExit("The crosshair program must be released and abandoned with the EGL context")
@@ -114,24 +138,26 @@ for name, gl_marker, wgpu_marker in blend_contracts:
         raise SystemExit(f"GLES2/WGPU HUD blend contract differs or is missing for {name}")
 
 if validator:
-    shaders = {
-        "hud.vert": vertex,
-        "hud-main.frag": fragment,
-        "hud-crosshair.frag": crosshair,
-        "hud-end-portal.frag": portal,
-    }
     with tempfile.TemporaryDirectory(prefix="pavo-gles2-hud-shaders-") as directory:
         root = Path(directory)
-        for filename, source in shaders.items():
-            path = root / filename
-            if not source.lstrip().startswith("#version"):
-                source = "#version 100\n" + source
-            path.write_text(source, encoding="utf-8")
-            stage = "vert" if filename.endswith(".vert") else "frag"
-            subprocess.run([validator, "-S", stage, str(path)], check=True)
-            print(f"PASS: embedded {filename} compiles as GLSL ES 1.00")
+        for precision in ("highp", "mediump"):
+            prefix = f"#version 100\nprecision {precision} float;\n"
+            shader_pairs = {
+                "hud": (prefix + vertex, prefix + fragment),
+                "crosshair": ("#version 100\nprecision mediump float;\n" + vertex,
+                              "#version 100\n" + crosshair),
+                "end-portal": (prefix + vertex, prefix + portal),
+            }
+            for name, (vertex_source, fragment_source) in shader_pairs.items():
+                vertex_path = root / f"{name}-{precision}.vert"
+                fragment_path = root / f"{name}-{precision}.frag"
+                vertex_path.write_text(vertex_source, encoding="utf-8")
+                fragment_path.write_text(fragment_source, encoding="utf-8")
+                subprocess.run([validator, "-l", str(vertex_path), str(fragment_path)], check=True)
+                print(f"PASS: {name} vertex/fragment pair links as GLSL ES 1.00 ({precision})")
 else:
-    print("SKIP: GLSL compilation requires the glslangValidator argument")
+    print("SKIP: GLSL compile/link validation requires the glslangValidator argument")
 
 print("PASS: HUD vertex transform, main alpha/glint, crosshair cutoff and portal layers match pinned WGPU shader behavior")
 print("PASS: all six GLES2 HUD blend/depth modes match the pinned WGPU pipeline definitions")
+print("PASS: HUD, crosshair and portal shader stages use matching GLES2 precision qualifiers")

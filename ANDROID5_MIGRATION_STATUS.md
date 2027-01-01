@@ -1,5 +1,14 @@
 # Android 5.1 GLES2 migration status
 
+## HUD shader precision link failure on Philips QM152E (2027-01-01)
+
+- After installing APK `0.7.8-dev.pavo-2187.e7eb35bbd1b6` on the Philips QM152E (Android 5.1/API 22, ARMv7), the process remained alive in `GameActivity`, but device logcat repeatedly reported `HUD program link failed: L0010 Uniform 'u_screen' differ on precision`.
+- Root cause: the shared HUD vertex shader relied on GLSL ES's default vertex `highp`, while the main/portal fragment shaders selected `mediump` when fragment `highp` is unavailable. `u_screen` and interpolated varyings therefore had different cross-stage precision qualifiers on such GLES2 implementations. The previous shader checker compiled each stage separately and did not link the pairs, so it could not catch this class of error.
+- Corrected the native HUD source of truth in `tools/gles2-hud-prototype/app/src/main/cpp/gles2_hud_renderer.cpp`: query actual fragment `highp` support before shader compilation, prepend the same selected precision qualifier to both stages of the HUD and End-portal programs, and explicitly keep both crosshair stages at `mediump`. The screen-effects shader reuses the same capability result.
+- Extended `tools/check_gles2_hud_shader_parity.py` to enforce the runtime precision-pairing contract and, when `glslangValidator` is supplied, link HUD, crosshair and portal shader pairs under both `highp` and `mediump` configurations.
+- Local verification: Python checker PASS for shader/blend parity and the new precision contract; `py_compile` PASS; `git diff --check` PASS. GLSL compiler/link validation was **not run** because `glslangValidator` is not installed locally. No C++ compiler was found locally. No APK was rebuilt or reinstalled; the installed APK and app data were left untouched. C: had 16.64 GiB free, below the workspace's 30 GiB reserve threshold, so no local native/APK build was started.
+- Remaining validation: run the Linux GLES2 native-check workflow to compile/link the actual shader pairs and ARMv7/API-22 C++ renderer, then produce a new APK only when authorized and retest on the same TV installation. The ADB connection reset during an attempted screenshot; it was reconnected and the TV still reported GLES 2.0, model `QM152E`. No screenshot or in-world rendering is claimed.
+
 ## Matriz semantica Frame v1 y siguiente prioridad (2026-12-30)
 
 - Informe campo por campo: `reports/ANDROID5-FRAME-V1-SEMANTIC-MATRIX-20261230.md`. Contiene una fila por cada uno de los 71 IDs y enlaza productor, wire type, validacion/preparacion Rust, consumidor GLES2, etapa, limite y rechazo/fallback.
