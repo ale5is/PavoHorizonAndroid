@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Install contextual Android 5 Play/filesystem diagnostics after the full generated-source chain.
+"""Install contextual Android 5 Play/filesystem diagnostics before the runtime metrics overlay.
 
-The checked-in patch is based on the final Launcher/Game lifecycle and metrics-overlay
-state; it must be applied once after those patchers and before packaging."""
+The checked-in patch is based on the generated Launcher/Game lifecycle. The metrics
+overlay runs afterward and layers its heartbeat/device/FPS additions onto these changes;
+both patchers touch diagnostics.rs and android_main.rs, so their order is intentional."""
 from __future__ import annotations
 
 import argparse
@@ -63,9 +64,9 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
-    # Apply only after the workflow's complete generated-source chain. The
-    # patch preimages include Launcher/Game lifecycle and runtime-metrics edits;
-    # moving this step earlier causes deterministic hunk failures.
+    # Apply after the generated Launcher/Game lifecycle but before the runtime
+    # metrics overlay. Both modify diagnostics.rs and android_main.rs; applying
+    # the overlay afterward preserves the structured error-report changes.
     subprocess.run(
         ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
