@@ -141,6 +141,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
 }
 /// Called by the logger; never waits for disk, the state lock or a full queue.
 pub fn log_line(level: log::Level, target: &str, message: &str) {
+    // Keep ERROR and WARN: these are the most useful records when startup fails.
+    // The global logger already applies the configured verbosity; this local
+    // bounded copy must not silently discard higher-severity records.
     if level > log::Level::Info {
         return;
     }
@@ -170,6 +173,130 @@ pub fn log_line(level: log::Level, target: &str, message: &str) {
     }
     early.push_back(line);
 }
+/// Persist a launch milestone before starting an operation that may fail.
+/// Context must contain only diagnostic-safe values (paths should be redacted).
+pub fn set_phase(phase: &str, context: Value) {
+    let mut guard = match STATE.lock() {
+        Ok(guard) => guard,
+        Err(error) => error.into_inner(),
+    };
+    if let Some(state) = guard.as_mut() {
+        state.session["phase"] = phase.into();
+        state.session["context"] = context;
+        state.session["updated_ms"] = timestamp().into();
+        let _ = state.sender.send(Event::Session(state.session.clone()));
+    }
+}
+/// Human-readable local error report, including the structured operation data
+/// captured immediately before propagation. All paths and messages are redacted.
+pub fn error_report(error: &str) -> String {
+    let guard = match STATE.lock() {
+        Ok(guard) => guard,
+        Err(error) => error.into_inner(),
+    };
+    let Some(state) = guard.as_ref() else {
+        return redact(error);
+    };
+    let session = &state.session;
+    let mut report = format!("{}\nPhase: {}", redact(error), session["phase"]);
+    if !session["context"].is_null() {
+        if let Ok(context) = serde_json::to_string(&session["context"]) {
+            report.push_str(&format!("\nContext: {context}"));
+        }
+    }
+    for (label, key) in [
+        ("Operation", "last_error_operation"),
+        ("Path", "last_error_path"),
+        ("Error kind", "last_error_kind"),
+        ("OS error", "last_error_raw_os_error"),
+    ] {
+        if let Some(value) = session[key].as_str().filter(|value| !value.is_empty()) {
+            report.push_str(&format!("\n{label}: {value}"));
+        } else if let Some(value) = session[key].as_i64() {
+            report.push_str(&format!("\n{label}: {value}"));
+        }
+    }
+    if let Some(chain) = session["last_error_chain"].as_array() {
+        for (index, value) in chain.iter().enumerate() {
+            if let Some(value) = value.as_str() {
+                report.push_str(&format!("\nCause {}: {}", index + 1, redact(value)));
+            }
+        }
+    }
+    report
+}
+/// Record the exact operation and path associated with a propagated error.
+/// Walks the source chain so wrapped `std::io::Error` values retain errno data.
+pub fn record_operation_error(
+    phase: &str,
+    operation: &str,
+    path: Option<&Path>,
+    error: &(dyn std::error::Error + 'static),
+) {
+    let safe_path = path.map(|path| redact(&path.to_string_lossy()));
+    let mut io_details = None;
+    let mut source = Some(error);
+    let mut chain = Vec::new();
+    while let Some(current) = source {
+        if chain.len() == 8 {
+            break;
+        }
+        chain.push(redact(&current.to_string()));
+        if let Some(io_error) = current.downcast_ref::<io::Error>() {
+            io_details = Some((format!("{:?}", io_error.kind()), io_error.raw_os_error()));
+        }
+        source = current.source();
+    }
+    record_operation_details(phase, operation, safe_path, chain, io_details);
+}
+/// Record an operation that returned a non-I/O error (for example a serialized
+/// configuration or wardrobe error) without inventing an errno value.
+pub fn record_operation_message(phase: &str, operation: &str, path: Option<&Path>, message: &str) {
+    record_operation_details(
+        phase,
+        operation,
+        path.map(|path| redact(&path.to_string_lossy())),
+        vec![redact(message)],
+        None,
+    );
+}
+fn record_operation_details(
+    phase: &str,
+    operation: &str,
+    safe_path: Option<String>,
+    chain: Vec<String>,
+    io_details: Option<(String, Option<i32>)>,
+) {
+    let mut guard = match STATE.lock() {
+        Ok(guard) => guard,
+        Err(error) => error.into_inner(),
+    };
+    if let Some(state) = guard.as_mut() {
+        state.session["phase"] = phase.into();
+        let mut context = state.session["context"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        context.insert("operation".into(), operation.into());
+        if let Some(path) = safe_path.clone() {
+            context.insert("path".into(), path.into());
+        }
+        state.session["context"] = Value::Object(context);
+        state.session["last_error_operation"] = operation.into();
+        state.session["last_error_path"] = safe_path.map(Value::from).unwrap_or(Value::Null);
+        if let Some((kind, raw_os_error)) = io_details {
+            state.session["last_error_kind"] = kind.into();
+            state.session["last_error_raw_os_error"] =
+                raw_os_error.map(Value::from).unwrap_or(Value::Null);
+        } else {
+            state.session["last_error_kind"] = Value::Null;
+            state.session["last_error_raw_os_error"] = Value::Null;
+        }
+        state.session["last_error_chain"] = json!(chain);
+        state.session["error_ms"] = timestamp().into();
+        let _ = state.sender.send(Event::Session(state.session.clone()));
+    }
+}
 fn memory() -> Value {
     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
     let mut values = serde_json::Map::new();
@@ -191,6 +318,22 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
         Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
     };
     if let Some(state) = guard.as_mut() {
+        if phase == "play_requested" {
+            for key in [
+                "last_handled_error",
+                "last_error_operation",
+                "last_error_path",
+                "last_error_kind",
+                "last_error_raw_os_error",
+                "last_error_chain",
+                "error_ms",
+            ] {
+                state
+                    .session
+                    .as_object_mut()
+                    .map(|object| object.remove(key));
+            }
+        }
         if state.session["phase"] == phase && state.heartbeat.elapsed() < Duration::from_secs(5) {
             return;
         }
@@ -207,7 +350,7 @@ pub fn record_error(error: &str) {
         state.session["last_handled_error"] =
             redact(&error.chars().take(4096).collect::<String>()).into();
         state.session["error_ms"] = timestamp().into();
-        let _ = state.sender.try_send(Event::Session(state.session.clone()));
+        let _ = state.sender.send(Event::Session(state.session.clone()));
     }
 }
 pub fn finish() {
@@ -309,7 +452,8 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
     let stage = path.with_extension("partial");
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let mut files = Vec::new();
-        for folder in [&dir, &home.join("crash-reports")] {
+        let crash_dir = home.join("crash-reports");
+        for folder in [dir.as_path(), crash_dir.as_path(), home] {
             if let Ok(entries) = fs::read_dir(folder) {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
@@ -323,6 +467,7 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
                             || matches!(
                                 name.as_str(),
                                 "android-exits.json"
+                                    | "android-error.txt"
                                     | "current-session.json"
                                     | "previous-session.json"
                                     | "last-rust-panic.txt"
@@ -461,6 +606,11 @@ mod tests {
             r#"{"phase":"game_loading","clean_exit":false}"#,
         )
         .unwrap();
+        fs::write(
+            home.join("android-error.txt"),
+            "Permission denied (os error 13)",
+        )
+        .unwrap();
         assert!(previous_unclean(&home));
         assert!(summary(&home).contains("game_loading"));
         let file = export(&home).unwrap();
@@ -480,6 +630,12 @@ mod tests {
             .unwrap();
         assert!(log.contains("Vulkan initialized"));
         assert!(!log.contains("secret"));
+        let mut error = String::new();
+        zip.by_name("android-error.txt")
+            .unwrap()
+            .read_to_string(&mut error)
+            .unwrap();
+        assert!(error.contains("Permission denied (os error 13)"));
         drop(zip);
         fs::remove_dir_all(home).unwrap();
     }
@@ -505,7 +661,17 @@ mod tests {
             request_flush();
         }
         record_error("VK_ERROR_DEVICE_LOST");
+        log_line(log::Level::Warn, "probe", "filesystem preflight warning");
         log_line(log::Level::Error, "probe", "VK_ERROR_DEVICE_LOST");
+        let denied = io::Error::from_raw_os_error(13);
+        record_operation_error(
+            "play_prepare_profile",
+            "create_dir_all",
+            Some(Path::new(
+                "/data/user/0/dev.horizon.android/files/profiles/profile-1",
+            )),
+            &denied,
+        );
         finish();
         let current: Value = serde_json::from_slice(
             &fs::read(home.join("performance/current-session.json")).unwrap(),
@@ -513,9 +679,25 @@ mod tests {
         .unwrap();
         assert_eq!(current["clean_exit"], true);
         assert_eq!(current["last_handled_error"], "VK_ERROR_DEVICE_LOST");
+        assert_eq!(current["phase"], "play_prepare_profile");
+        assert_eq!(current["last_error_operation"], "create_dir_all");
+        assert_eq!(current["last_error_kind"], "PermissionDenied");
+        assert_eq!(current["last_error_raw_os_error"], 13);
+        assert!(
+            current["last_error_path"]
+                .as_str()
+                .unwrap()
+                .contains("[redacted]")
+        );
         assert_eq!(current["context"]["backend"], "Vulkan");
+        assert_eq!(current["context"]["operation"], "create_dir_all");
+        let report = error_report("Permission denied (os error 13)");
+        assert!(report.contains("Operation: create_dir_all"));
+        assert!(report.contains("OS error: 13"));
         let text = fs::read_to_string(home.join("performance/diagnostic.log")).unwrap();
         assert!(text.contains("before initialization"));
+        assert!(text.contains("[WARN] probe: filesystem preflight warning"));
+        assert!(text.contains("[ERROR] probe: VK_ERROR_DEVICE_LOST"));
         assert!(text.contains("VK_ERROR_DEVICE_LOST"));
         assert!(summary(&home).contains("prior_world"));
         STATE.lock().unwrap().take();

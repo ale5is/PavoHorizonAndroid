@@ -21835,9 +21835,11 @@ impl ApplicationHandler for App {
                 if let Some(error) = error {
                     log::error!("Horizon: {error}");
                     let home = crate::backend::game_home();
-                    crate::diagnostics::record_error(&error.to_string());
+                    let message = error.to_string();
+                    crate::diagnostics::record_error(&message);
                     horizon_client::crash::report_error(&home, "client", error);
-                    let _ = std::fs::write(home.join("android-error.txt"), error.to_string());
+                    let report = crate::diagnostics::error_report(&message);
+                    let _ = std::fs::write(home.join("android-error.txt"), report);
                 }
             };
             match self {
@@ -21949,19 +21951,61 @@ pub(crate) fn android_game_with_gles2(
 ) -> Result<Box<dyn ApplicationHandler>> {
     horizon_client::auth::clear_current();
     ensure_factory_touch_layout();
-    let mut options = Options::read_arguments(arguments)?.ok_or("missing Android options")?;
+    crate::diagnostics::set_phase(
+        "play_read_game_arguments",
+        serde_json::json!({"operation":"read_game_arguments"}),
+    );
+    let mut options = Options::read_arguments(arguments)
+        .map_err(|error| {
+            crate::diagnostics::record_operation_error(
+                "play_read_game_arguments",
+                "read_game_arguments",
+                None,
+                &error,
+            );
+            error
+        })?
+        .ok_or("missing Android options")?;
     if crate::performance::active() {
         options.spikes = Some(50.0);
     }
     horizon_client::spans::enable(options.spikes.is_some());
-    let settings = Settings::load(&std::env::current_dir()?.join("options.txt"));
+    crate::diagnostics::set_phase(
+        "play_resolve_game_directory",
+        serde_json::json!({"operation":"current_dir"}),
+    );
+    let current_dir = std::env::current_dir().map_err(|error| {
+        crate::diagnostics::record_operation_error(
+            "play_resolve_game_directory",
+            "current_dir",
+            None,
+            &error,
+        );
+        error
+    })?;
+    let settings = Settings::load(&current_dir.join("options.txt"));
     let root = options.resources.clone();
     horizon_threads::put_helpers_behind();
-    Behaviours::set_cache_dir(std::env::current_dir()?.join(".horizon-cache"));
+    Behaviours::set_cache_dir(current_dir.join(".horizon-cache"));
     // Finish every fallible Loading construction step before taking Runtime.
     // On error the caller still owns the suspended EGL context and can resume
     // the launcher surface without creating a second owner.
-    let mut app = loading_app(options, settings, root, None, Instant::now())?;
+    crate::diagnostics::set_phase(
+        "play_load_resources",
+        serde_json::json!({
+            "operation":"loading_app",
+            "resources":crate::diagnostics::redact(&root.to_string_lossy()),
+        }),
+    );
+    let mut app = loading_app(options, settings, root, None, Instant::now()).map_err(|error| {
+        crate::diagnostics::record_operation_error(
+            "play_load_resources",
+            "loading_app",
+            None,
+            &error,
+        );
+        error
+    })?;
     let App::Loading(loading) = &mut app else {
         return Err("Android game startup did not produce a Loading owner".into());
     };

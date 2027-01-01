@@ -1,0 +1,942 @@
+diff --git a/crates/horizon-client/src/android/catalog.rs b/crates/horizon-client/src/android/catalog.rs
+index 51ae64076..0a00f8181 100644
+--- a/crates/horizon-client/src/android/catalog.rs
++++ b/crates/horizon-client/src/android/catalog.rs
+@@ -189,12 +189,34 @@ impl Config {
+     }
+     pub fn save(&self, home: &Path) -> Result<(), String> {
+         let part = home.join("android-launcher.partial");
+-        std::fs::write(
+-            &part,
+-            serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?,
+-        )
+-        .map_err(|e| e.to_string())?;
+-        std::fs::rename(part, home.join("android-launcher.json")).map_err(|e| e.to_string())
++        let bytes = serde_json::to_vec_pretty(self).map_err(|error| {
++            crate::diagnostics::record_operation_message(
++                "play_save_config",
++                "serialize_launcher_config",
++                Some(&part),
++                &error.to_string(),
++            );
++            error.to_string()
++        })?;
++        std::fs::write(&part, bytes).map_err(|error| {
++            crate::diagnostics::record_operation_error(
++                "play_save_config",
++                "write_launcher_config_temp",
++                Some(&part),
++                &error,
++            );
++            error.to_string()
++        })?;
++        let target = home.join("android-launcher.json");
++        std::fs::rename(&part, &target).map_err(|error| {
++            crate::diagnostics::record_operation_error(
++                "play_save_config",
++                "publish_launcher_config",
++                Some(&target),
++                &error,
++            );
++            error.to_string()
++        })
+     }
+     pub fn profile_home(&self, home: &Path) -> PathBuf {
+         if self.profile == 0 {
+diff --git a/crates/horizon-client/src/android/diagnostics.rs b/crates/horizon-client/src/android/diagnostics.rs
+index 2eb28402f..512d0c61c 100644
+--- a/crates/horizon-client/src/android/diagnostics.rs
++++ b/crates/horizon-client/src/android/diagnostics.rs
+@@ -141,6 +141,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
+ }
+ /// Called by the logger; never waits for disk, the state lock or a full queue.
+ pub fn log_line(level: log::Level, target: &str, message: &str) {
++    // Keep ERROR and WARN: these are the most useful records when startup fails.
++    // The global logger already applies the configured verbosity; this local
++    // bounded copy must not silently discard higher-severity records.
+     if level > log::Level::Info {
+         return;
+     }
+@@ -170,6 +173,130 @@ pub fn log_line(level: log::Level, target: &str, message: &str) {
+     }
+     early.push_back(line);
+ }
++/// Persist a launch milestone before starting an operation that may fail.
++/// Context must contain only diagnostic-safe values (paths should be redacted).
++pub fn set_phase(phase: &str, context: Value) {
++    let mut guard = match STATE.lock() {
++        Ok(guard) => guard,
++        Err(error) => error.into_inner(),
++    };
++    if let Some(state) = guard.as_mut() {
++        state.session["phase"] = phase.into();
++        state.session["context"] = context;
++        state.session["updated_ms"] = timestamp().into();
++        let _ = state.sender.send(Event::Session(state.session.clone()));
++    }
++}
++/// Human-readable local error report, including the structured operation data
++/// captured immediately before propagation. All paths and messages are redacted.
++pub fn error_report(error: &str) -> String {
++    let guard = match STATE.lock() {
++        Ok(guard) => guard,
++        Err(error) => error.into_inner(),
++    };
++    let Some(state) = guard.as_ref() else {
++        return redact(error);
++    };
++    let session = &state.session;
++    let mut report = format!("{}\nPhase: {}", redact(error), session["phase"]);
++    if !session["context"].is_null() {
++        if let Ok(context) = serde_json::to_string(&session["context"]) {
++            report.push_str(&format!("\nContext: {context}"));
++        }
++    }
++    for (label, key) in [
++        ("Operation", "last_error_operation"),
++        ("Path", "last_error_path"),
++        ("Error kind", "last_error_kind"),
++        ("OS error", "last_error_raw_os_error"),
++    ] {
++        if let Some(value) = session[key].as_str().filter(|value| !value.is_empty()) {
++            report.push_str(&format!("\n{label}: {value}"));
++        } else if let Some(value) = session[key].as_i64() {
++            report.push_str(&format!("\n{label}: {value}"));
++        }
++    }
++    if let Some(chain) = session["last_error_chain"].as_array() {
++        for (index, value) in chain.iter().enumerate() {
++            if let Some(value) = value.as_str() {
++                report.push_str(&format!("\nCause {}: {}", index + 1, redact(value)));
++            }
++        }
++    }
++    report
++}
++/// Record the exact operation and path associated with a propagated error.
++/// Walks the source chain so wrapped `std::io::Error` values retain errno data.
++pub fn record_operation_error(
++    phase: &str,
++    operation: &str,
++    path: Option<&Path>,
++    error: &(dyn std::error::Error + 'static),
++) {
++    let safe_path = path.map(|path| redact(&path.to_string_lossy()));
++    let mut io_details = None;
++    let mut source = Some(error);
++    let mut chain = Vec::new();
++    while let Some(current) = source {
++        if chain.len() == 8 {
++            break;
++        }
++        chain.push(redact(&current.to_string()));
++        if let Some(io_error) = current.downcast_ref::<io::Error>() {
++            io_details = Some((format!("{:?}", io_error.kind()), io_error.raw_os_error()));
++        }
++        source = current.source();
++    }
++    record_operation_details(phase, operation, safe_path, chain, io_details);
++}
++/// Record an operation that returned a non-I/O error (for example a serialized
++/// configuration or wardrobe error) without inventing an errno value.
++pub fn record_operation_message(phase: &str, operation: &str, path: Option<&Path>, message: &str) {
++    record_operation_details(
++        phase,
++        operation,
++        path.map(|path| redact(&path.to_string_lossy())),
++        vec![redact(message)],
++        None,
++    );
++}
++fn record_operation_details(
++    phase: &str,
++    operation: &str,
++    safe_path: Option<String>,
++    chain: Vec<String>,
++    io_details: Option<(String, Option<i32>)>,
++) {
++    let mut guard = match STATE.lock() {
++        Ok(guard) => guard,
++        Err(error) => error.into_inner(),
++    };
++    if let Some(state) = guard.as_mut() {
++        state.session["phase"] = phase.into();
++        let mut context = state.session["context"]
++            .as_object()
++            .cloned()
++            .unwrap_or_default();
++        context.insert("operation".into(), operation.into());
++        if let Some(path) = safe_path.clone() {
++            context.insert("path".into(), path.into());
++        }
++        state.session["context"] = Value::Object(context);
++        state.session["last_error_operation"] = operation.into();
++        state.session["last_error_path"] = safe_path.map(Value::from).unwrap_or(Value::Null);
++        if let Some((kind, raw_os_error)) = io_details {
++            state.session["last_error_kind"] = kind.into();
++            state.session["last_error_raw_os_error"] =
++                raw_os_error.map(Value::from).unwrap_or(Value::Null);
++        } else {
++            state.session["last_error_kind"] = Value::Null;
++            state.session["last_error_raw_os_error"] = Value::Null;
++        }
++        state.session["last_error_chain"] = json!(chain);
++        state.session["error_ms"] = timestamp().into();
++        let _ = state.sender.send(Event::Session(state.session.clone()));
++    }
++}
+ fn memory() -> Value {
+     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+     let mut values = serde_json::Map::new();
+@@ -191,6 +318,22 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+         Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+     };
+     if let Some(state) = guard.as_mut() {
++        if phase == "play_requested" {
++            for key in [
++                "last_handled_error",
++                "last_error_operation",
++                "last_error_path",
++                "last_error_kind",
++                "last_error_raw_os_error",
++                "last_error_chain",
++                "error_ms",
++            ] {
++                state
++                    .session
++                    .as_object_mut()
++                    .map(|object| object.remove(key));
++            }
++        }
+         if state.session["phase"] == phase && state.heartbeat.elapsed() < Duration::from_secs(5) {
+             return;
+         }
+@@ -207,7 +350,7 @@ pub fn record_error(error: &str) {
+         state.session["last_handled_error"] =
+             redact(&error.chars().take(4096).collect::<String>()).into();
+         state.session["error_ms"] = timestamp().into();
+-        let _ = state.sender.try_send(Event::Session(state.session.clone()));
++        let _ = state.sender.send(Event::Session(state.session.clone()));
+     }
+ }
+ pub fn finish() {
+@@ -309,7 +452,8 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
+     let stage = path.with_extension("partial");
+     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+         let mut files = Vec::new();
+-        for folder in [&dir, &home.join("crash-reports")] {
++        let crash_dir = home.join("crash-reports");
++        for folder in [dir.as_path(), crash_dir.as_path(), home] {
+             if let Ok(entries) = fs::read_dir(folder) {
+                 for entry in entries.flatten() {
+                     let name = entry.file_name().to_string_lossy().into_owned();
+@@ -323,6 +467,7 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
+                             || matches!(
+                                 name.as_str(),
+                                 "android-exits.json"
++                                    | "android-error.txt"
+                                     | "current-session.json"
+                                     | "previous-session.json"
+                                     | "last-rust-panic.txt"
+@@ -461,6 +606,11 @@ mod tests {
+             r#"{"phase":"game_loading","clean_exit":false}"#,
+         )
+         .unwrap();
++        fs::write(
++            home.join("android-error.txt"),
++            "Permission denied (os error 13)",
++        )
++        .unwrap();
+         assert!(previous_unclean(&home));
+         assert!(summary(&home).contains("game_loading"));
+         let file = export(&home).unwrap();
+@@ -480,6 +630,12 @@ mod tests {
+             .unwrap();
+         assert!(log.contains("Vulkan initialized"));
+         assert!(!log.contains("secret"));
++        let mut error = String::new();
++        zip.by_name("android-error.txt")
++            .unwrap()
++            .read_to_string(&mut error)
++            .unwrap();
++        assert!(error.contains("Permission denied (os error 13)"));
+         drop(zip);
+         fs::remove_dir_all(home).unwrap();
+     }
+@@ -505,7 +661,17 @@ mod tests {
+             request_flush();
+         }
+         record_error("VK_ERROR_DEVICE_LOST");
++        log_line(log::Level::Warn, "probe", "filesystem preflight warning");
+         log_line(log::Level::Error, "probe", "VK_ERROR_DEVICE_LOST");
++        let denied = io::Error::from_raw_os_error(13);
++        record_operation_error(
++            "play_prepare_profile",
++            "create_dir_all",
++            Some(Path::new(
++                "/data/user/0/dev.horizon.android/files/profiles/profile-1",
++            )),
++            &denied,
++        );
+         finish();
+         let current: Value = serde_json::from_slice(
+             &fs::read(home.join("performance/current-session.json")).unwrap(),
+@@ -513,9 +679,25 @@ mod tests {
+         .unwrap();
+         assert_eq!(current["clean_exit"], true);
+         assert_eq!(current["last_handled_error"], "VK_ERROR_DEVICE_LOST");
++        assert_eq!(current["phase"], "play_prepare_profile");
++        assert_eq!(current["last_error_operation"], "create_dir_all");
++        assert_eq!(current["last_error_kind"], "PermissionDenied");
++        assert_eq!(current["last_error_raw_os_error"], 13);
++        assert!(
++            current["last_error_path"]
++                .as_str()
++                .unwrap()
++                .contains("[redacted]")
++        );
+         assert_eq!(current["context"]["backend"], "Vulkan");
++        assert_eq!(current["context"]["operation"], "create_dir_all");
++        let report = error_report("Permission denied (os error 13)");
++        assert!(report.contains("Operation: create_dir_all"));
++        assert!(report.contains("OS error: 13"));
+         let text = fs::read_to_string(home.join("performance/diagnostic.log")).unwrap();
+         assert!(text.contains("before initialization"));
++        assert!(text.contains("[WARN] probe: filesystem preflight warning"));
++        assert!(text.contains("[ERROR] probe: VK_ERROR_DEVICE_LOST"));
+         assert!(text.contains("VK_ERROR_DEVICE_LOST"));
+         assert!(summary(&home).contains("prior_world"));
+         STATE.lock().unwrap().take();
+diff --git a/crates/horizon-client/src/android/game_launch.rs b/crates/horizon-client/src/android/game_launch.rs
+index e706e8001..e898ece70 100644
+--- a/crates/horizon-client/src/android/game_launch.rs
++++ b/crates/horizon-client/src/android/game_launch.rs
+@@ -51,14 +51,52 @@ pub(crate) fn start(
+     if !request.game_home.is_absolute() || !request.resources.is_absolute() {
+         return Err("Game and resource directories must be absolute".into());
+     }
+-    let previous = std::env::current_dir()?;
+-    std::env::set_current_dir(&request.game_home)?;
++    crate::diagnostics::set_phase(
++        "play_capture_previous_working_directory",
++        serde_json::json!({"operation":"current_dir"}),
++    );
++    let previous = std::env::current_dir().map_err(|error| {
++        crate::diagnostics::record_operation_error(
++            "play_capture_previous_working_directory",
++            "current_dir",
++            None,
++            &error,
++        );
++        error
++    })?;
++    crate::diagnostics::set_phase(
++        "play_set_game_working_directory",
++        serde_json::json!({
++            "operation":"set_current_dir",
++            "path":crate::diagnostics::redact(&request.game_home.to_string_lossy()),
++        }),
++    );
++    std::env::set_current_dir(&request.game_home).map_err(|error| {
++        crate::diagnostics::record_operation_error(
++            "play_set_game_working_directory",
++            "set_current_dir",
++            Some(&request.game_home),
++            &error,
++        );
++        error
++    })?;
+     horizon_client::android_runtime::configure_graphics(request.open_gl);
+     horizon_client::android_runtime::configure_gpu(request.gpu_batching);
+     crate::game::android_reset_bundled_mods();
++    crate::diagnostics::set_phase(
++        "play_construct_loading",
++        serde_json::json!({
++            "operation":"android_game_with_gles2",
++            "resources":crate::diagnostics::redact(&request.resources.to_string_lossy()),
++        }),
++    );
+     let result = crate::game::android_game_with_gles2(request.arguments(), gles2);
+     if result.is_err() {
+-        let _ = std::env::set_current_dir(previous);
++        if let Err(error) = std::env::set_current_dir(&previous) {
++            log::warn!(
++                "Could not restore the launcher working directory after launch failure: {error}"
++            );
++        }
+     }
+     result
+ }
+diff --git a/crates/horizon-client/src/android/launcher.rs b/crates/horizon-client/src/android/launcher.rs
+index ce84ac8ae..856f868c4 100644
+--- a/crates/horizon-client/src/android/launcher.rs
++++ b/crates/horizon-client/src/android/launcher.rs
+@@ -126,12 +126,14 @@ impl Launcher {
+                 log::warn!("Could not clean completed Minecraft downloads: {error}");
+             }
+             if horizon_client::official_install::ready(&cleanup_home) {
+-                let _ = horizon_client::android_resources::repair_structure_transforms(
++                if let Err(error) = horizon_client::android_resources::repair_structure_transforms(
+                     &cleanup_home.join("engine-data.zip"),
+                     &cleanup_home
+                         .join(".local/horizon-client")
+                         .join(horizon_core::VANILLA_VERSION),
+-                );
++                ) {
++                    log::warn!("Startup structure-transform repair will retry on Play: {error}");
++                }
+             }
+         });
+         let mut catalog = Catalog::new(&home);
+@@ -314,9 +316,11 @@ impl Launcher {
+         log::error!("{error}");
+         self.launching = false;
+         self.launch_pending_tick = false;
+-        crate::diagnostics::record_error(&error.to_string());
+-        self.error = Some(error.to_string());
+-        let _ = std::fs::write(self.home.join("android-error.txt"), error.to_string());
++        let message = error.to_string();
++        crate::diagnostics::record_error(&message);
++        self.error = Some(message.clone());
++        let report = crate::diagnostics::error_report(&message);
++        let _ = std::fs::write(self.home.join("android-error.txt"), report);
+     }
+ 
+     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
+@@ -507,14 +511,38 @@ impl Launcher {
+                 }
+                 return Ok(());
+             }
++            let engine_archive = self.home.join("engine-data.zip");
++            let transforms_home = self
++                .home
++                .join(".local/horizon-client")
++                .join(horizon_core::VANILLA_VERSION);
++            crate::diagnostics::set_phase(
++                "play_repair_transforms",
++                serde_json::json!({
++                    "operation":"repair_structure_transforms",
++                    "archive":crate::diagnostics::redact(&engine_archive.to_string_lossy()),
++                    "destination":crate::diagnostics::redact(&transforms_home.to_string_lossy()),
++                }),
++            );
+             horizon_client::android_resources::repair_structure_transforms(
+-                &self.home.join("engine-data.zip"),
+-                &self
+-                    .home
+-                    .join(".local/horizon-client")
+-                    .join(horizon_core::VANILLA_VERSION),
+-            )?;
++                &engine_archive,
++                &transforms_home,
++            )
++            .map_err(|error| {
++                crate::diagnostics::record_operation_error(
++                    "play_repair_transforms",
++                    error.operation(),
++                    Some(error.path()),
++                    &error,
++                );
++                error
++            })?;
+             crate::platform::hide();
++            let config_path = self.home.join("android-launcher.json");
++            crate::diagnostics::set_phase(
++                "play_save_config",
++                serde_json::json!({"operation":"save_launcher_config","path":crate::diagnostics::redact(&config_path.to_string_lossy())}),
++            );
+             self.catalog.config.save(&self.home)?;
+             self.catalog.config.apply_experimental_to_game(&self.home);
+             // Migrate the earlier launcher preset once; subsequent edits belong to Key Binds.
+@@ -525,13 +553,38 @@ impl Launcher {
+                 .join("horizon-keypad.json");
+             if self.catalog.config.keypad_controls && !keypad_path.exists() {
+                 if let Some(dir) = keypad_path.parent() {
+-                    std::fs::create_dir_all(dir)?;
++                    crate::diagnostics::set_phase(
++                        "play_create_keypad_directory",
++                        serde_json::json!({"operation":"create_dir_all","path":crate::diagnostics::redact(&dir.to_string_lossy())}),
++                    );
++                    std::fs::create_dir_all(dir).map_err(|error| {
++                        crate::diagnostics::record_operation_error(
++                            "play_create_keypad_directory",
++                            "create_dir_all",
++                            Some(dir),
++                            &error,
++                        );
++                        error
++                    })?;
+                 }
++                crate::diagnostics::set_phase(
++                    "play_save_keypad_settings",
++                    serde_json::json!({"operation":"save_keypad_settings","path":crate::diagnostics::redact(&keypad_path.to_string_lossy())}),
++                );
+                 horizon_client::keypad::Settings {
+                     enabled: true,
+                     ..Default::default()
+                 }
+-                .save(&keypad_path)?;
++                .save(&keypad_path)
++                .map_err(|error| {
++                    crate::diagnostics::record_operation_error(
++                        "play_save_keypad_settings",
++                        "save_keypad_settings",
++                        Some(&keypad_path),
++                        &error,
++                    );
++                    error
++                })?;
+             }
+             self.catalog.config.keypad_controls = false;
+             let game_home = self.catalog.config.game_home(&self.home);
+@@ -548,11 +601,22 @@ impl Launcher {
+                         let appearance =
+                             crate::skins::cloud::fetch(&account, &secrets, &wardrobe_home)
+                                 .unwrap_or_default();
+-                        let file = crate::account::write_session_file(
+-                            &game_home.join("sessions"),
+-                            &account,
+-                            &secrets,
+-                        )?;
++                        let sessions_home = game_home.join("sessions");
++                        crate::diagnostics::set_phase(
++                            "play_prepare_account_session",
++                            serde_json::json!({"operation":"write_account_session","path":crate::diagnostics::redact(&sessions_home.to_string_lossy())}),
++                        );
++                        let file =
++                            crate::account::write_session_file(&sessions_home, &account, &secrets)
++                                .map_err(|error| {
++                                    crate::diagnostics::record_operation_error(
++                                        "play_prepare_account_session",
++                                        "write_account_session",
++                                        Some(&sessions_home),
++                                        &error,
++                                    );
++                                    error
++                                })?;
+                         Ok(PreparedAccount {
+                             key: account.key(),
+                             file,
+@@ -568,18 +632,66 @@ impl Launcher {
+                 return Ok(());
+             }
+             self.session_ready = false;
+-            std::fs::create_dir_all(&game_home)?;
++            crate::diagnostics::set_phase(
++                "play_create_profile",
++                serde_json::json!({"operation":"create_profile_directory","path":crate::diagnostics::redact(&game_home.to_string_lossy())}),
++            );
++            std::fs::create_dir_all(&game_home).map_err(|error| {
++                crate::diagnostics::record_operation_error(
++                    "play_create_profile",
++                    "create_profile_directory",
++                    Some(&game_home),
++                    &error,
++                );
++                error
++            })?;
+             if crate::account::Accounts::load().selected().is_none() {
++                crate::diagnostics::set_phase(
++                    "play_prepare_wardrobe",
++                    serde_json::json!({"operation":"prepare_offline_wardrobe","path":crate::diagnostics::redact(&game_home.to_string_lossy())}),
++                );
+                 self.wardrobe
+-                    .prepare_game(&self.catalog.config.name, &game_home)?;
++                    .prepare_game(&self.catalog.config.name, &game_home)
++                    .map_err(|error| {
++                        crate::diagnostics::record_operation_message(
++                            "play_prepare_wardrobe",
++                            "prepare_offline_wardrobe",
++                            Some(&game_home),
++                            &error,
++                        );
++                        error
++                    })?;
+             }
+             let extra_arguments = if crate::PUBLIC_BUILD {
+                 Vec::new()
+             } else {
+-                match std::fs::read(self.home.join("android-launch.json")) {
+-                    Ok(bytes) => serde_json::from_slice::<Vec<String>>(&bytes)?,
++                let launch_arguments = self.home.join("android-launch.json");
++                crate::diagnostics::set_phase(
++                    "play_read_launch_arguments",
++                    serde_json::json!({"operation":"read_launch_arguments","path":crate::diagnostics::redact(&launch_arguments.to_string_lossy())}),
++                );
++                match std::fs::read(&launch_arguments) {
++                    Ok(bytes) => {
++                        serde_json::from_slice::<Vec<String>>(&bytes).map_err(|error| {
++                            crate::diagnostics::record_operation_error(
++                                "play_parse_launch_arguments",
++                                "parse_launch_arguments_json",
++                                Some(&launch_arguments),
++                                &error,
++                            );
++                            error
++                        })?
++                    }
+                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+-                    Err(e) => return Err(e.into()),
++                    Err(e) => {
++                        crate::diagnostics::record_operation_error(
++                            "play_read_launch_arguments",
++                            "read_launch_arguments",
++                            Some(&launch_arguments),
++                            &e,
++                        );
++                        return Err(e.into());
++                    }
+                 }
+             };
+ 
+@@ -587,6 +699,10 @@ impl Launcher {
+             self.error = None;
+             let _ = std::fs::remove_file(self.home.join("android-error.txt"));
+             if self.catalog.config.record_performance || self.catalog.config.device.gpu_profile {
++                crate::diagnostics::set_phase(
++                    "play_start_performance_recording",
++                    serde_json::json!({"operation":"start_performance_recording","path":crate::diagnostics::redact(&self.home.join("performance").to_string_lossy())}),
++                );
+                 crate::performance::start(
+                     &self.home,
+                     serde_json::json!({
+@@ -597,7 +713,16 @@ impl Launcher {
+                         "performance_recording": self.catalog.config.record_performance,
+                         "gpu_profiling": self.catalog.config.device.gpu_profile,
+                     }),
+-                )?;
++                )
++                .map_err(|error| {
++                    crate::diagnostics::record_operation_error(
++                        "play_start_performance_recording",
++                        "start_performance_recording",
++                        Some(&self.home.join("performance")),
++                        &error,
++                    );
++                    error
++                })?;
+             }
+             // The A press that launches the game must not accept its first menu too.
+             horizon_client::android_runtime::clear_gamepads();
+@@ -623,7 +748,20 @@ impl Launcher {
+             // Runtime to the resumed winit window on the same event thread.
+             if let Some(renderer) = &mut self.gles2 {
+                 let generation = renderer.window_generation();
+-                renderer.suspend(generation).map_err(std::io::Error::other)?;
++                crate::diagnostics::set_phase(
++                    "play_suspend_egl",
++                    serde_json::json!({"operation":"suspend_gles2_runtime","generation":generation}),
++                );
++                renderer.suspend(generation).map_err(|error| {
++                    let error = std::io::Error::other(error);
++                    crate::diagnostics::record_operation_error(
++                        "play_suspend_egl",
++                        "suspend_gles2_runtime",
++                        None,
++                        &error,
++                    );
++                    error
++                })?;
+             }
+             let mut gles2 = self.gles2.take();
+             let game = match crate::game_launch::start(request, &mut gles2) {
+@@ -974,6 +1112,12 @@ impl ApplicationHandler for Launcher {
+                                 }
+                             }
+                             Err(error) => {
++                                crate::diagnostics::record_operation_message(
++                                    "play_prepare_account_wardrobe",
++                                    "prepare_account_appearance",
++                                    Some(&root),
++                                    &error,
++                                );
+                                 let _ = std::fs::remove_file(prepared.file);
+                                 self.fail(error);
+                             }
+diff --git a/crates/horizon-client/src/android_main.rs b/crates/horizon-client/src/android_main.rs
+index cc0552d9a..1a345942b 100644
+--- a/crates/horizon-client/src/android_main.rs
++++ b/crates/horizon-client/src/android_main.rs
+@@ -275,9 +275,11 @@ fn android_main(app: AndroidApp) {
+         .and_then(|events| events.run_app(&mut probe).map_err(Into::into));
+     if let Err(error) = result {
+         log::error!("Horizon: {error}");
+-        diagnostics::record_error(&error.to_string());
++        let message = error.to_string();
++        diagnostics::record_error(&message);
+         horizon_client::crash::report_error(&home, "client", &*error);
+-        let _ = std::fs::write(home.join("android-error.txt"), error.to_string());
++        let report = diagnostics::error_report(&message);
++        let _ = std::fs::write(home.join("android-error.txt"), report);
+     }
+     // Winit permits one EventLoop per process. NativeActivity otherwise keeps
+     // this process cached after Quit, making the next launch fail. run_app's
+diff --git a/crates/horizon-client/src/android_resources.rs b/crates/horizon-client/src/android_resources.rs
+index ba8b00616..d6b383ca1 100644
+--- a/crates/horizon-client/src/android_resources.rs
++++ b/crates/horizon-client/src/android_resources.rs
+@@ -1,6 +1,10 @@
+ //! Reconstruct copied vanilla resources from the user's verified official download.
+ use crate::Result;
+-use std::{fs, path::Path};
++use std::{
++    error::Error,
++    fmt, fs,
++    path::{Path, PathBuf},
++};
+ 
+ pub const WORLDGEN: &[(&str, &str)] = &[
+     ("noises", "worldgen/noise"),
+@@ -94,35 +98,144 @@ pub fn rebuild(root: &Path) -> Result<()> {
+ /// Repair the generated table omitted from earlier public APKs. Vanilla template
+ /// NBT and JSON still come from the official download; only state transforms are
+ /// read from this APK. Existing worlds and resource selections are untouched.
+-pub fn repair_structure_transforms(engine: &Path, root: &Path) -> Result<()> {
++#[derive(Debug)]
++pub struct StructureTransformRepairError {
++    operation: &'static str,
++    path: PathBuf,
++    source: Box<dyn Error + Send + Sync>,
++}
++
++impl StructureTransformRepairError {
++    fn new<E>(operation: &'static str, path: &Path, source: E) -> Self
++    where
++        E: Error + Send + Sync + 'static,
++    {
++        Self {
++            operation,
++            path: path.to_path_buf(),
++            source: Box::new(source),
++        }
++    }
++
++    pub fn operation(&self) -> &'static str {
++        self.operation
++    }
++
++    pub fn path(&self) -> &Path {
++        &self.path
++    }
++}
++
++impl fmt::Display for StructureTransformRepairError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(
++            f,
++            "{} at {}: {}",
++            self.operation,
++            self.path.display(),
++            self.source
++        )
++    }
++}
++
++impl Error for StructureTransformRepairError {
++    fn source(&self) -> Option<&(dyn Error + 'static)> {
++        Some(self.source.as_ref())
++    }
++}
++
++pub fn repair_structure_transforms(
++    engine: &Path,
++    root: &Path,
++) -> std::result::Result<(), StructureTransformRepairError> {
+     let target = root.join("worldgen/blocks/structure-blocks.json");
+-    if target.metadata().is_ok_and(|m| m.len() > 2) {
+-        return Ok(());
++    match target.metadata() {
++        Ok(metadata) if metadata.len() > 2 => return Ok(()),
++        Ok(_) => {}
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
++        Err(error) => {
++            return Err(StructureTransformRepairError::new(
++                "stat_transform_target",
++                &target,
++                error,
++            ));
++        }
+     }
+-    let mut archive = zip::ZipArchive::new(fs::File::open(engine)?)?;
+-    let mut entry = archive.by_name("worldgen/blocks/structure-blocks.json")?;
++    let archive_file = fs::File::open(engine).map_err(|error| {
++        StructureTransformRepairError::new("open_engine_archive", engine, error)
++    })?;
++    let mut archive = zip::ZipArchive::new(archive_file).map_err(|error| {
++        StructureTransformRepairError::new("open_engine_zip_archive", engine, error)
++    })?;
++    let mut entry = archive
++        .by_name("worldgen/blocks/structure-blocks.json")
++        .map_err(|error| {
++            StructureTransformRepairError::new("find_transform_entry_in_archive", engine, error)
++        })?;
+     if entry.size() > 16 * 1024 * 1024 || entry.is_symlink() {
+-        return Err("Invalid generated structure transform table".into());
++        return Err(StructureTransformRepairError::new(
++            "validate_transform_archive_entry",
++            engine,
++            std::io::Error::new(
++                std::io::ErrorKind::InvalidData,
++                "Invalid generated structure transform table",
++            ),
++        ));
+     }
+     use std::io::Read;
+     let mut bytes = Vec::new();
+     entry
+         .by_ref()
+         .take(16 * 1024 * 1024 + 1)
+-        .read_to_end(&mut bytes)?;
++        .read_to_end(&mut bytes)
++        .map_err(|error| {
++            StructureTransformRepairError::new("read_transform_entry", engine, error)
++        })?;
+     if bytes.len() > 16 * 1024 * 1024 {
+-        return Err("Generated structure transform table is too large".into());
++        return Err(StructureTransformRepairError::new(
++            "validate_transform_size",
++            engine,
++            std::io::Error::new(
++                std::io::ErrorKind::InvalidData,
++                "Generated structure transform table is too large",
++            ),
++        ));
+     }
+-    let data: serde_json::Value = serde_json::from_slice(&bytes)?;
++    let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
++        StructureTransformRepairError::new("parse_transform_json", engine, error)
++    })?;
+     if data["rotate"].as_array().is_none_or(|v| v.is_empty())
+         || data["mirror"].as_array().is_none_or(|v| v.is_empty())
+     {
+-        return Err("Generated structure transforms are missing".into());
++        return Err(StructureTransformRepairError::new(
++            "validate_transform_json",
++            engine,
++            std::io::Error::new(
++                std::io::ErrorKind::InvalidData,
++                "Generated structure transforms are missing",
++            ),
++        ));
+     }
+-    fs::create_dir_all(target.parent().ok_or("Missing structure table directory")?)?;
++    let parent = target.parent().ok_or_else(|| {
++        StructureTransformRepairError::new(
++            "resolve_transform_directory",
++            &target,
++            std::io::Error::new(
++                std::io::ErrorKind::InvalidInput,
++                "Missing structure table directory",
++            ),
++        )
++    })?;
++    fs::create_dir_all(parent).map_err(|error| {
++        StructureTransformRepairError::new("create_transform_directory", parent, error)
++    })?;
+     let part = target.with_extension("partial");
+-    fs::write(&part, bytes)?;
+-    fs::rename(part, target)?;
++    fs::write(&part, bytes).map_err(|error| {
++        StructureTransformRepairError::new("write_transform_temp", &part, error)
++    })?;
++    fs::rename(&part, &target).map_err(|error| {
++        StructureTransformRepairError::new("publish_transform_file", &target, error)
++    })?;
+     Ok(())
+ }
+ 
+@@ -236,7 +349,9 @@ mod tests {
+         repair_structure_transforms(&archive, &installed).unwrap();
+         assert_eq!(fs::read(&target).unwrap(), data);
+         fs::remove_file(target).unwrap();
+-        assert!(repair_structure_transforms(&archive, &installed).is_err());
++        let error = repair_structure_transforms(&archive, &installed).unwrap_err();
++        assert_eq!(error.operation(), "open_engine_archive");
++        assert_eq!(error.path(), archive.as_path());
+         fs::remove_dir_all(root).unwrap();
+     }
+     #[test]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 53fabf33b..a3e7d5edb 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -21835,9 +21835,11 @@ impl ApplicationHandler for App {
+                 if let Some(error) = error {
+                     log::error!("Horizon: {error}");
+                     let home = crate::backend::game_home();
+-                    crate::diagnostics::record_error(&error.to_string());
++                    let message = error.to_string();
++                    crate::diagnostics::record_error(&message);
+                     horizon_client::crash::report_error(&home, "client", error);
+-                    let _ = std::fs::write(home.join("android-error.txt"), error.to_string());
++                    let report = crate::diagnostics::error_report(&message);
++                    let _ = std::fs::write(home.join("android-error.txt"), report);
+                 }
+             };
+             match self {
+@@ -21949,19 +21951,61 @@ pub(crate) fn android_game_with_gles2(
+ ) -> Result<Box<dyn ApplicationHandler>> {
+     horizon_client::auth::clear_current();
+     ensure_factory_touch_layout();
+-    let mut options = Options::read_arguments(arguments)?.ok_or("missing Android options")?;
++    crate::diagnostics::set_phase(
++        "play_read_game_arguments",
++        serde_json::json!({"operation":"read_game_arguments"}),
++    );
++    let mut options = Options::read_arguments(arguments)
++        .map_err(|error| {
++            crate::diagnostics::record_operation_error(
++                "play_read_game_arguments",
++                "read_game_arguments",
++                None,
++                &error,
++            );
++            error
++        })?
++        .ok_or("missing Android options")?;
+     if crate::performance::active() {
+         options.spikes = Some(50.0);
+     }
+     horizon_client::spans::enable(options.spikes.is_some());
+-    let settings = Settings::load(&std::env::current_dir()?.join("options.txt"));
++    crate::diagnostics::set_phase(
++        "play_resolve_game_directory",
++        serde_json::json!({"operation":"current_dir"}),
++    );
++    let current_dir = std::env::current_dir().map_err(|error| {
++        crate::diagnostics::record_operation_error(
++            "play_resolve_game_directory",
++            "current_dir",
++            None,
++            &error,
++        );
++        error
++    })?;
++    let settings = Settings::load(&current_dir.join("options.txt"));
+     let root = options.resources.clone();
+     horizon_threads::put_helpers_behind();
+-    Behaviours::set_cache_dir(std::env::current_dir()?.join(".horizon-cache"));
++    Behaviours::set_cache_dir(current_dir.join(".horizon-cache"));
+     // Finish every fallible Loading construction step before taking Runtime.
+     // On error the caller still owns the suspended EGL context and can resume
+     // the launcher surface without creating a second owner.
+-    let mut app = loading_app(options, settings, root, None, Instant::now())?;
++    crate::diagnostics::set_phase(
++        "play_load_resources",
++        serde_json::json!({
++            "operation":"loading_app",
++            "resources":crate::diagnostics::redact(&root.to_string_lossy()),
++        }),
++    );
++    let mut app = loading_app(options, settings, root, None, Instant::now()).map_err(|error| {
++        crate::diagnostics::record_operation_error(
++            "play_load_resources",
++            "loading_app",
++            None,
++            &error,
++        );
++        error
++    })?;
+     let App::Loading(loading) = &mut app else {
+         return Err("Android game startup did not produce a Loading owner".into());
+     };

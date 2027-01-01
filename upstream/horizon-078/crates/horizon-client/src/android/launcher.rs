@@ -126,12 +126,14 @@ impl Launcher {
                 log::warn!("Could not clean completed Minecraft downloads: {error}");
             }
             if horizon_client::official_install::ready(&cleanup_home) {
-                let _ = horizon_client::android_resources::repair_structure_transforms(
+                if let Err(error) = horizon_client::android_resources::repair_structure_transforms(
                     &cleanup_home.join("engine-data.zip"),
                     &cleanup_home
                         .join(".local/horizon-client")
                         .join(horizon_core::VANILLA_VERSION),
-                );
+                ) {
+                    log::warn!("Startup structure-transform repair will retry on Play: {error}");
+                }
             }
         });
         let mut catalog = Catalog::new(&home);
@@ -314,9 +316,11 @@ impl Launcher {
         log::error!("{error}");
         self.launching = false;
         self.launch_pending_tick = false;
-        crate::diagnostics::record_error(&error.to_string());
-        self.error = Some(error.to_string());
-        let _ = std::fs::write(self.home.join("android-error.txt"), error.to_string());
+        let message = error.to_string();
+        crate::diagnostics::record_error(&message);
+        self.error = Some(message.clone());
+        let report = crate::diagnostics::error_report(&message);
+        let _ = std::fs::write(self.home.join("android-error.txt"), report);
     }
 
     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
@@ -507,14 +511,38 @@ impl Launcher {
                 }
                 return Ok(());
             }
+            let engine_archive = self.home.join("engine-data.zip");
+            let transforms_home = self
+                .home
+                .join(".local/horizon-client")
+                .join(horizon_core::VANILLA_VERSION);
+            crate::diagnostics::set_phase(
+                "play_repair_transforms",
+                serde_json::json!({
+                    "operation":"repair_structure_transforms",
+                    "archive":crate::diagnostics::redact(&engine_archive.to_string_lossy()),
+                    "destination":crate::diagnostics::redact(&transforms_home.to_string_lossy()),
+                }),
+            );
             horizon_client::android_resources::repair_structure_transforms(
-                &self.home.join("engine-data.zip"),
-                &self
-                    .home
-                    .join(".local/horizon-client")
-                    .join(horizon_core::VANILLA_VERSION),
-            )?;
+                &engine_archive,
+                &transforms_home,
+            )
+            .map_err(|error| {
+                crate::diagnostics::record_operation_error(
+                    "play_repair_transforms",
+                    error.operation(),
+                    Some(error.path()),
+                    &error,
+                );
+                error
+            })?;
             crate::platform::hide();
+            let config_path = self.home.join("android-launcher.json");
+            crate::diagnostics::set_phase(
+                "play_save_config",
+                serde_json::json!({"operation":"save_launcher_config","path":crate::diagnostics::redact(&config_path.to_string_lossy())}),
+            );
             self.catalog.config.save(&self.home)?;
             self.catalog.config.apply_experimental_to_game(&self.home);
             // Migrate the earlier launcher preset once; subsequent edits belong to Key Binds.
@@ -525,13 +553,38 @@ impl Launcher {
                 .join("horizon-keypad.json");
             if self.catalog.config.keypad_controls && !keypad_path.exists() {
                 if let Some(dir) = keypad_path.parent() {
-                    std::fs::create_dir_all(dir)?;
+                    crate::diagnostics::set_phase(
+                        "play_create_keypad_directory",
+                        serde_json::json!({"operation":"create_dir_all","path":crate::diagnostics::redact(&dir.to_string_lossy())}),
+                    );
+                    std::fs::create_dir_all(dir).map_err(|error| {
+                        crate::diagnostics::record_operation_error(
+                            "play_create_keypad_directory",
+                            "create_dir_all",
+                            Some(dir),
+                            &error,
+                        );
+                        error
+                    })?;
                 }
+                crate::diagnostics::set_phase(
+                    "play_save_keypad_settings",
+                    serde_json::json!({"operation":"save_keypad_settings","path":crate::diagnostics::redact(&keypad_path.to_string_lossy())}),
+                );
                 horizon_client::keypad::Settings {
                     enabled: true,
                     ..Default::default()
                 }
-                .save(&keypad_path)?;
+                .save(&keypad_path)
+                .map_err(|error| {
+                    crate::diagnostics::record_operation_error(
+                        "play_save_keypad_settings",
+                        "save_keypad_settings",
+                        Some(&keypad_path),
+                        &error,
+                    );
+                    error
+                })?;
             }
             self.catalog.config.keypad_controls = false;
             let game_home = self.catalog.config.game_home(&self.home);
@@ -548,11 +601,22 @@ impl Launcher {
                         let appearance =
                             crate::skins::cloud::fetch(&account, &secrets, &wardrobe_home)
                                 .unwrap_or_default();
-                        let file = crate::account::write_session_file(
-                            &game_home.join("sessions"),
-                            &account,
-                            &secrets,
-                        )?;
+                        let sessions_home = game_home.join("sessions");
+                        crate::diagnostics::set_phase(
+                            "play_prepare_account_session",
+                            serde_json::json!({"operation":"write_account_session","path":crate::diagnostics::redact(&sessions_home.to_string_lossy())}),
+                        );
+                        let file =
+                            crate::account::write_session_file(&sessions_home, &account, &secrets)
+                                .map_err(|error| {
+                                    crate::diagnostics::record_operation_error(
+                                        "play_prepare_account_session",
+                                        "write_account_session",
+                                        Some(&sessions_home),
+                                        &error,
+                                    );
+                                    error
+                                })?;
                         Ok(PreparedAccount {
                             key: account.key(),
                             file,
@@ -568,18 +632,66 @@ impl Launcher {
                 return Ok(());
             }
             self.session_ready = false;
-            std::fs::create_dir_all(&game_home)?;
+            crate::diagnostics::set_phase(
+                "play_create_profile",
+                serde_json::json!({"operation":"create_profile_directory","path":crate::diagnostics::redact(&game_home.to_string_lossy())}),
+            );
+            std::fs::create_dir_all(&game_home).map_err(|error| {
+                crate::diagnostics::record_operation_error(
+                    "play_create_profile",
+                    "create_profile_directory",
+                    Some(&game_home),
+                    &error,
+                );
+                error
+            })?;
             if crate::account::Accounts::load().selected().is_none() {
+                crate::diagnostics::set_phase(
+                    "play_prepare_wardrobe",
+                    serde_json::json!({"operation":"prepare_offline_wardrobe","path":crate::diagnostics::redact(&game_home.to_string_lossy())}),
+                );
                 self.wardrobe
-                    .prepare_game(&self.catalog.config.name, &game_home)?;
+                    .prepare_game(&self.catalog.config.name, &game_home)
+                    .map_err(|error| {
+                        crate::diagnostics::record_operation_message(
+                            "play_prepare_wardrobe",
+                            "prepare_offline_wardrobe",
+                            Some(&game_home),
+                            &error,
+                        );
+                        error
+                    })?;
             }
             let extra_arguments = if crate::PUBLIC_BUILD {
                 Vec::new()
             } else {
-                match std::fs::read(self.home.join("android-launch.json")) {
-                    Ok(bytes) => serde_json::from_slice::<Vec<String>>(&bytes)?,
+                let launch_arguments = self.home.join("android-launch.json");
+                crate::diagnostics::set_phase(
+                    "play_read_launch_arguments",
+                    serde_json::json!({"operation":"read_launch_arguments","path":crate::diagnostics::redact(&launch_arguments.to_string_lossy())}),
+                );
+                match std::fs::read(&launch_arguments) {
+                    Ok(bytes) => {
+                        serde_json::from_slice::<Vec<String>>(&bytes).map_err(|error| {
+                            crate::diagnostics::record_operation_error(
+                                "play_parse_launch_arguments",
+                                "parse_launch_arguments_json",
+                                Some(&launch_arguments),
+                                &error,
+                            );
+                            error
+                        })?
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                    Err(e) => return Err(e.into()),
+                    Err(e) => {
+                        crate::diagnostics::record_operation_error(
+                            "play_read_launch_arguments",
+                            "read_launch_arguments",
+                            Some(&launch_arguments),
+                            &e,
+                        );
+                        return Err(e.into());
+                    }
                 }
             };
 
@@ -587,6 +699,10 @@ impl Launcher {
             self.error = None;
             let _ = std::fs::remove_file(self.home.join("android-error.txt"));
             if self.catalog.config.record_performance || self.catalog.config.device.gpu_profile {
+                crate::diagnostics::set_phase(
+                    "play_start_performance_recording",
+                    serde_json::json!({"operation":"start_performance_recording","path":crate::diagnostics::redact(&self.home.join("performance").to_string_lossy())}),
+                );
                 crate::performance::start(
                     &self.home,
                     serde_json::json!({
@@ -597,7 +713,16 @@ impl Launcher {
                         "performance_recording": self.catalog.config.record_performance,
                         "gpu_profiling": self.catalog.config.device.gpu_profile,
                     }),
-                )?;
+                )
+                .map_err(|error| {
+                    crate::diagnostics::record_operation_error(
+                        "play_start_performance_recording",
+                        "start_performance_recording",
+                        Some(&self.home.join("performance")),
+                        &error,
+                    );
+                    error
+                })?;
             }
             // The A press that launches the game must not accept its first menu too.
             horizon_client::android_runtime::clear_gamepads();
@@ -623,7 +748,20 @@ impl Launcher {
             // Runtime to the resumed winit window on the same event thread.
             if let Some(renderer) = &mut self.gles2 {
                 let generation = renderer.window_generation();
-                renderer.suspend(generation).map_err(std::io::Error::other)?;
+                crate::diagnostics::set_phase(
+                    "play_suspend_egl",
+                    serde_json::json!({"operation":"suspend_gles2_runtime","generation":generation}),
+                );
+                renderer.suspend(generation).map_err(|error| {
+                    let error = std::io::Error::other(error);
+                    crate::diagnostics::record_operation_error(
+                        "play_suspend_egl",
+                        "suspend_gles2_runtime",
+                        None,
+                        &error,
+                    );
+                    error
+                })?;
             }
             let mut gles2 = self.gles2.take();
             let game = match crate::game_launch::start(request, &mut gles2) {
@@ -974,6 +1112,12 @@ impl ApplicationHandler for Launcher {
                                 }
                             }
                             Err(error) => {
+                                crate::diagnostics::record_operation_message(
+                                    "play_prepare_account_wardrobe",
+                                    "prepare_account_appearance",
+                                    Some(&root),
+                                    &error,
+                                );
                                 let _ = std::fs::remove_file(prepared.file);
                                 self.fail(error);
                             }

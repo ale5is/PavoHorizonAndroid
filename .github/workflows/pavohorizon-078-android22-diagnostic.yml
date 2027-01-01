@@ -123,6 +123,7 @@ jobs:
             tools/android_download_minecraft_cache.py \
             tools/test_android5_minecraft_cache_export.py \
             patches/horizon-078/android5-runtime-metrics-overlay.py \
+            patches/horizon-078/android5-error-diagnostics.py \
             patches/horizon-078/gles2-terrain-adapter.py \
             tools/test_gles2_terrain_adapter_patcher.py \
             patches/horizon-078/renderer-frame-v1-abi.py \
@@ -164,6 +165,8 @@ jobs:
             patches/horizon-078/gles2-frame-v1-hud-check.py \
             patches/horizon-078/gles2-hud-adapter.py \
             tools/check_android5_live_renderer_integration.py \
+            tools/test_android5_error_diagnostics_patcher.py \
+            tools/check_android5_error_diagnostics.py \
             tools/check_android5_loading_android_gles2_only.py \
             tools/test_android5_loading_android_gles2_only_patcher.py \
             tools/check_android5_entity_overlay.py \
@@ -844,6 +847,19 @@ jobs:
           python3 tools/check_android5_runtime_metrics_overlay.py "$RUNNER_TEMP/horizon-078"
           cd "$RUNNER_TEMP/horizon-078"
           cargo test -p horizon-client --lib perf_overlay::android5_runtime_metrics_tests::average_fps_uses_completed_frames_and_handles_empty_history
+
+      - name: Capture exact Android 5 Play and filesystem failure context
+        run: |
+          python3 patches/horizon-078/android5-error-diagnostics.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_error_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/check_android5_error_diagnostics.py "$RUNNER_TEMP/horizon-078"
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/diagnostics.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/launcher.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/game_launch.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/catalog.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_resources.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_main.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/game.rs" >/dev/null
 
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate

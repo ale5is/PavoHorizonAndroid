@@ -189,12 +189,34 @@ impl Config {
     }
     pub fn save(&self, home: &Path) -> Result<(), String> {
         let part = home.join("android-launcher.partial");
-        std::fs::write(
-            &part,
-            serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        std::fs::rename(part, home.join("android-launcher.json")).map_err(|e| e.to_string())
+        let bytes = serde_json::to_vec_pretty(self).map_err(|error| {
+            crate::diagnostics::record_operation_message(
+                "play_save_config",
+                "serialize_launcher_config",
+                Some(&part),
+                &error.to_string(),
+            );
+            error.to_string()
+        })?;
+        std::fs::write(&part, bytes).map_err(|error| {
+            crate::diagnostics::record_operation_error(
+                "play_save_config",
+                "write_launcher_config_temp",
+                Some(&part),
+                &error,
+            );
+            error.to_string()
+        })?;
+        let target = home.join("android-launcher.json");
+        std::fs::rename(&part, &target).map_err(|error| {
+            crate::diagnostics::record_operation_error(
+                "play_save_config",
+                "publish_launcher_config",
+                Some(&target),
+                &error,
+            );
+            error.to_string()
+        })
     }
     pub fn profile_home(&self, home: &Path) -> PathBuf {
         if self.profile == 0 {

@@ -62,6 +62,14 @@
     {
       "file": "tools/test_android5_game_detailed_gpu_timing_patcher.py",
       "purpose": "TDD red/green, WGPU parity, GLES2 no-op and idempotence fixture for Game::idle backend dispatch."
+    },
+    {
+      "file": "tools/test_android5_error_diagnostics_patcher.py",
+      "purpose": "Re-runs the contextual Android 5 Play/filesystem diagnostics patcher against the workflow-generated source and verifies the second application is byte-for-byte inert."
+    },
+    {
+      "file": "tools/check_android5_error_diagnostics.py",
+      "purpose": "Checks structured Play phases, operation/path/errno/source-chain capture, redacted local error reports, WARN/ERROR log assertions and android-error.txt export coverage in the generated Horizon source."
     }
   ],
   "diagnostic_workflow_order": [
@@ -142,6 +150,7 @@
     "renderer-game-android-split.py",
     "gles2-font-context-recovery.py",
     "android5-runtime-metrics-overlay.py",
+    "android5-error-diagnostics.py",
     "android5-packaging.py",
     "android5-minecraft-cache-import.py"
   ],
@@ -901,6 +910,12 @@
       "status": "active-diagnostic-workflow",
       "depends_on": ["android5-packaging.py"],
       "reason": "Adds a SAF-based Android 5 importer for a separately transferred Minecraft 26.3 cache ZIP. It accepts only pinned version.json/asset-index/client/object entries, verifies every SHA-1 and size against the pinned manifest, rejects symlinks/extra paths/incomplete archives, activates the app-private cache transactionally, and lets the installer prepare fully offline without publishing Mojang resources."
+    },
+    {
+      "file": "android5-error-diagnostics.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": ["android5-runtime-metrics-overlay.py", "launcher-gles2-runtime-handoff.py"],
+      "reason": "Captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report; the export ZIP includes that report."
     }
   ],
   "module_sources": [
@@ -1348,6 +1363,16 @@
       "file": "check_android5_renderer_frustum.py",
       "runs_after": "renderer-frustum-followup.py",
       "purpose": "Checks the GPU-free Frustum value, fixed-size GameRendererBackend matrix contract shared by WGPU/GLES2, all renderer/resident/LOD/Game AABB conversions, and rejects accidentally attaching frustum generation to the WGPU-only RenderBackend trait."
+    },
+    {
+      "file": "test_android5_error_diagnostics_patcher.py",
+      "runs_after": "android5-error-diagnostics.py",
+      "purpose": "Verifies a second application of the Android 5 contextual error-diagnostics patcher leaves the generated source byte-identical."
+    },
+    {
+      "file": "check_android5_error_diagnostics.py",
+      "runs_after": "android5-error-diagnostics.py",
+      "purpose": "Checks exact Play-stage markers, filesystem operation capture, errno 13 reporting, redacted paths, WARN/ERROR log coverage and export of android-error.txt."
     }
   ]
 }

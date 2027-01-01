@@ -51,14 +51,52 @@ pub(crate) fn start(
     if !request.game_home.is_absolute() || !request.resources.is_absolute() {
         return Err("Game and resource directories must be absolute".into());
     }
-    let previous = std::env::current_dir()?;
-    std::env::set_current_dir(&request.game_home)?;
+    crate::diagnostics::set_phase(
+        "play_capture_previous_working_directory",
+        serde_json::json!({"operation":"current_dir"}),
+    );
+    let previous = std::env::current_dir().map_err(|error| {
+        crate::diagnostics::record_operation_error(
+            "play_capture_previous_working_directory",
+            "current_dir",
+            None,
+            &error,
+        );
+        error
+    })?;
+    crate::diagnostics::set_phase(
+        "play_set_game_working_directory",
+        serde_json::json!({
+            "operation":"set_current_dir",
+            "path":crate::diagnostics::redact(&request.game_home.to_string_lossy()),
+        }),
+    );
+    std::env::set_current_dir(&request.game_home).map_err(|error| {
+        crate::diagnostics::record_operation_error(
+            "play_set_game_working_directory",
+            "set_current_dir",
+            Some(&request.game_home),
+            &error,
+        );
+        error
+    })?;
     horizon_client::android_runtime::configure_graphics(request.open_gl);
     horizon_client::android_runtime::configure_gpu(request.gpu_batching);
     crate::game::android_reset_bundled_mods();
+    crate::diagnostics::set_phase(
+        "play_construct_loading",
+        serde_json::json!({
+            "operation":"android_game_with_gles2",
+            "resources":crate::diagnostics::redact(&request.resources.to_string_lossy()),
+        }),
+    );
     let result = crate::game::android_game_with_gles2(request.arguments(), gles2);
     if result.is_err() {
-        let _ = std::env::set_current_dir(previous);
+        if let Err(error) = std::env::set_current_dir(&previous) {
+            log::warn!(
+                "Could not restore the launcher working directory after launch failure: {error}"
+            );
+        }
     }
     result
 }
