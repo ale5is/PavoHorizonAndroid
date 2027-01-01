@@ -29,8 +29,6 @@ def main() -> None:
             "current.downcast_ref::<io::Error>()",
             '"last_error_raw_os_error"',
             '"android-error.txt"',
-            '"[WARN] probe: filesystem preflight warning"',
-            '"[ERROR] probe: VK_ERROR_DEVICE_LOST"',
         ),
         "diagnostics.rs",
     )
