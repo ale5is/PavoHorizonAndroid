@@ -275,11 +275,9 @@ fn android_main(app: AndroidApp) {
         .and_then(|events| events.run_app(&mut probe).map_err(Into::into));
     if let Err(error) = result {
         log::error!("Horizon: {error}");
-        let message = error.to_string();
-        diagnostics::record_error(&message);
+        diagnostics::record_error(&error.to_string());
         horizon_client::crash::report_error(&home, "client", &*error);
-        let report = diagnostics::error_report(&message);
-        let _ = std::fs::write(home.join("android-error.txt"), report);
+        let _ = std::fs::write(home.join("android-error.txt"), error.to_string());
     }
     // Winit permits one EventLoop per process. NativeActivity otherwise keeps
     // this process cached after Quit, making the next launch fail. run_app's

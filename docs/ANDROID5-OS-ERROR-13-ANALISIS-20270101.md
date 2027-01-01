@@ -100,4 +100,4 @@ Las pruebas unitarias ahora cubren errno 13, fase/operación/ruta redactada, y l
 
 ## 9. Estado y siguiente acción
 
-Repositorio inspeccionado en `43483e528fb4d217844d69f5b02180e7a6ee5f26`; se modificó el código de diagnóstico en esta tarea. No se compiló, no se instaló APK y no se tocó la TV ni el emulador. La causa raíz permanece abierta hasta recuperar el ZIP o reproducir una vez el fallo con esta instrumentación.
+Repositorio inspeccionado en `43483e528fb4d217844d69f5b02180e7a6ee5f26`. La implementación se conserva como parche idempotente y se aplica al checkout upstream generado por GitHub Actions; el árbol vendorizado fijado permanece intacto para que la comprobación de identidad upstream siga siendo válida. No se compiló APK, no se instaló nada y no se tocó la TV ni el emulador. La causa raíz permanece abierta hasta que el workflow valide el parche y podamos recuperar el ZIP o reproducir una vez el fallo con esta instrumentación.

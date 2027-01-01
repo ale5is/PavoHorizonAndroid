@@ -1,10 +1,6 @@
 //! Reconstruct copied vanilla resources from the user's verified official download.
 use crate::Result;
-use std::{
-    error::Error,
-    fmt, fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 pub const WORLDGEN: &[(&str, &str)] = &[
     ("noises", "worldgen/noise"),
@@ -98,144 +94,35 @@ pub fn rebuild(root: &Path) -> Result<()> {
 /// Repair the generated table omitted from earlier public APKs. Vanilla template
 /// NBT and JSON still come from the official download; only state transforms are
 /// read from this APK. Existing worlds and resource selections are untouched.
-#[derive(Debug)]
-pub struct StructureTransformRepairError {
-    operation: &'static str,
-    path: PathBuf,
-    source: Box<dyn Error + Send + Sync>,
-}
-
-impl StructureTransformRepairError {
-    fn new<E>(operation: &'static str, path: &Path, source: E) -> Self
-    where
-        E: Error + Send + Sync + 'static,
-    {
-        Self {
-            operation,
-            path: path.to_path_buf(),
-            source: Box::new(source),
-        }
-    }
-
-    pub fn operation(&self) -> &'static str {
-        self.operation
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl fmt::Display for StructureTransformRepairError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} at {}: {}",
-            self.operation,
-            self.path.display(),
-            self.source
-        )
-    }
-}
-
-impl Error for StructureTransformRepairError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(self.source.as_ref())
-    }
-}
-
-pub fn repair_structure_transforms(
-    engine: &Path,
-    root: &Path,
-) -> std::result::Result<(), StructureTransformRepairError> {
+pub fn repair_structure_transforms(engine: &Path, root: &Path) -> Result<()> {
     let target = root.join("worldgen/blocks/structure-blocks.json");
-    match target.metadata() {
-        Ok(metadata) if metadata.len() > 2 => return Ok(()),
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(StructureTransformRepairError::new(
-                "stat_transform_target",
-                &target,
-                error,
-            ));
-        }
+    if target.metadata().is_ok_and(|m| m.len() > 2) {
+        return Ok(());
     }
-    let archive_file = fs::File::open(engine).map_err(|error| {
-        StructureTransformRepairError::new("open_engine_archive", engine, error)
-    })?;
-    let mut archive = zip::ZipArchive::new(archive_file).map_err(|error| {
-        StructureTransformRepairError::new("open_engine_zip_archive", engine, error)
-    })?;
-    let mut entry = archive
-        .by_name("worldgen/blocks/structure-blocks.json")
-        .map_err(|error| {
-            StructureTransformRepairError::new("find_transform_entry_in_archive", engine, error)
-        })?;
+    let mut archive = zip::ZipArchive::new(fs::File::open(engine)?)?;
+    let mut entry = archive.by_name("worldgen/blocks/structure-blocks.json")?;
     if entry.size() > 16 * 1024 * 1024 || entry.is_symlink() {
-        return Err(StructureTransformRepairError::new(
-            "validate_transform_archive_entry",
-            engine,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Invalid generated structure transform table",
-            ),
-        ));
+        return Err("Invalid generated structure transform table".into());
     }
     use std::io::Read;
     let mut bytes = Vec::new();
     entry
         .by_ref()
         .take(16 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            StructureTransformRepairError::new("read_transform_entry", engine, error)
-        })?;
+        .read_to_end(&mut bytes)?;
     if bytes.len() > 16 * 1024 * 1024 {
-        return Err(StructureTransformRepairError::new(
-            "validate_transform_size",
-            engine,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Generated structure transform table is too large",
-            ),
-        ));
+        return Err("Generated structure transform table is too large".into());
     }
-    let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
-        StructureTransformRepairError::new("parse_transform_json", engine, error)
-    })?;
+    let data: serde_json::Value = serde_json::from_slice(&bytes)?;
     if data["rotate"].as_array().is_none_or(|v| v.is_empty())
         || data["mirror"].as_array().is_none_or(|v| v.is_empty())
     {
-        return Err(StructureTransformRepairError::new(
-            "validate_transform_json",
-            engine,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Generated structure transforms are missing",
-            ),
-        ));
+        return Err("Generated structure transforms are missing".into());
     }
-    let parent = target.parent().ok_or_else(|| {
-        StructureTransformRepairError::new(
-            "resolve_transform_directory",
-            &target,
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Missing structure table directory",
-            ),
-        )
-    })?;
-    fs::create_dir_all(parent).map_err(|error| {
-        StructureTransformRepairError::new("create_transform_directory", parent, error)
-    })?;
+    fs::create_dir_all(target.parent().ok_or("Missing structure table directory")?)?;
     let part = target.with_extension("partial");
-    fs::write(&part, bytes).map_err(|error| {
-        StructureTransformRepairError::new("write_transform_temp", &part, error)
-    })?;
-    fs::rename(&part, &target).map_err(|error| {
-        StructureTransformRepairError::new("publish_transform_file", &target, error)
-    })?;
+    fs::write(&part, bytes)?;
+    fs::rename(part, target)?;
     Ok(())
 }
 
@@ -349,9 +236,7 @@ mod tests {
         repair_structure_transforms(&archive, &installed).unwrap();
         assert_eq!(fs::read(&target).unwrap(), data);
         fs::remove_file(target).unwrap();
-        let error = repair_structure_transforms(&archive, &installed).unwrap_err();
-        assert_eq!(error.operation(), "open_engine_archive");
-        assert_eq!(error.path(), archive.as_path());
+        assert!(repair_structure_transforms(&archive, &installed).is_err());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
