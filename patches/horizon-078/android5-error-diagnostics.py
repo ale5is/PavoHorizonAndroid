@@ -60,13 +60,14 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
+    # Earlier CI patchers legitimately edit diagnostics.rs and android_main.rs.
+    # Stage the generated checkout state in this disposable CI clone so Git can
+    # perform a blob-aware three-way merge against the pinned upstream blobs.
+    # This avoids relying on stale line context while preserving fail-closed
+    # behavior if a real overlapping edit cannot be merged.
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(
-        ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
-        cwd=root,
-        check=True,
-    )
-    subprocess.run(
-        ["git", "apply", "--whitespace=error", str(PATCH)],
+        ["git", "apply", "--3way", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )
