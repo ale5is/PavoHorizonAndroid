@@ -241,7 +241,8 @@ pub fn import_cache_archive<R: Read + Seek>(
         }
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            let name = entry.name()?.to_owned();
+            let raw_name = entry.name_raw().to_vec();
+            let name = String::from_utf8(raw_name).map_err(|_| "Minecraft cache entry name is not UTF-8")?;
             if name == "asset-index.json" || name == "version.json" { continue; }
             let (relative, expected_hash) = if name == "client.jar" {
                 (PathBuf::from("client.jar"), client_sha1)
