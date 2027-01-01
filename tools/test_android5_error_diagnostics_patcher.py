@@ -100,6 +100,5 @@ def main() -> None:
     print("Android 5 error-diagnostics patcher idempotence and event-loop integration: PASS")
 
 
-if __ys := "__main__":
-    if __name__ == "__main__":
-        main()
+if __name__ == "__main__":
+    main()
