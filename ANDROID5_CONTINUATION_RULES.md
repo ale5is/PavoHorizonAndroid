@@ -39,3 +39,7 @@ Este archivo contiene las reglas específicas de esta rama. **Además, todo trab
 6. Pruebas de contratos, ABI, recursos, orden de pases, fallos y compatibilidad ARMv7/API 22.
 
 **Definición de terminado:** no queda ningún pase o campo requerido sin consumir, ningún adaptador desconectado, ningún recurso sin ciclo de vida, ninguna dependencia WGPU en el camino GLES2 que se declare nativo, ninguna transferencia insegura ni verificación obligatoria fallida. La prueba física del dispositivo debe constar por separado.
+
+## Validación obligatoria del importador de recursos Minecraft
+
+Los cambios en el importador/exportador del caché Minecraft 26.3, SAF o empaquetado de recursos deben validarse con un APK ARMv7/API 22 real. Una ejecución estática que omita los pasos de APK no cierra esa validación. Para disparar el empaquetado en GitHub Actions, usar el marcador `[android5-apk-validation]` en el mensaje del commit; mantener x86 desactivado salvo que se solicite por separado. Verificar que el artefacto corresponda al SHA exacto del commit y probarlo en el AVD Android 5 de Minecraft antes de reemplazar la compilación vigente.
