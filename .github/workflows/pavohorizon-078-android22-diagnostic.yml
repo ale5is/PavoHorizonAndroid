@@ -369,6 +369,7 @@ jobs:
       - name: Apply limited Android 5 diagnostic patch
         run: python3 tools/android5_patch.py "$RUNNER_TEMP/horizon-078"
 
+      # Apply against the exact post-compatibility source before later generated patchers mutate these files.
       - name: Capture exact Android 5 Play and filesystem failure context
         run: |
           python3 patches/horizon-078/android5-error-diagnostics.py "$RUNNER_TEMP/horizon-078"
