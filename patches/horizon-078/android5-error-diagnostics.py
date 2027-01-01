@@ -5,7 +5,6 @@ Earlier generated-source patchers are merged through Git three-way apply."""
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 from pathlib import Path
 
@@ -63,25 +62,17 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
-    # Earlier CI patchers legitimately edit diagnostics.rs and android_main.rs.
-    # The Horizon checkout is a partial clone, so its original file blobs may
-    # not be present even though the working tree was checked out. Fetch the
-    # exact pinned commit without a blob filter before asking Git for a
-    # three-way merge; otherwise git apply falls back to fragile textual
-    # application and reports misleading context failures.
-    upstream_revision = os.environ.get(
-        "HORIZON_REV", "68a2c4dd1b9a9e511ad3758a79ab772b6f9e5b29"
-    )
+    # This patch is intentionally applied immediately after the limited
+    # Android 5 compatibility patch, before later generated-source patchers
+    # touch diagnostics.rs or android_main.rs. Its index blobs therefore match
+    # the exact pinned source state and must apply without a fuzzy/3-way merge.
     subprocess.run(
-        ["git", "fetch", "--no-filter", "origin", upstream_revision],
+        ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )
-    # Stage the generated checkout state in this disposable CI clone so Git
-    # can merge against the exact upstream blobs while preserving prior edits.
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(
-        ["git", "apply", "--3way", "--whitespace=error", str(PATCH)],
+        ["git", "apply", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )
