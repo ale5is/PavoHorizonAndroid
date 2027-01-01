@@ -149,8 +149,8 @@
     "renderer-display-backend.py",
     "renderer-game-android-split.py",
     "gles2-font-context-recovery.py",
-    "android5-runtime-metrics-overlay.py",
     "android5-error-diagnostics.py",
+    "android5-runtime-metrics-overlay.py",
     "android5-packaging.py",
     "android5-minecraft-cache-import.py"
   ],
