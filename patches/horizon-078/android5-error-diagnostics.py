@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Install contextual Android 5 Play/filesystem diagnostics in a patched Horizon tree.
+"""Install contextual Android 5 Play/filesystem diagnostics after the full generated-source chain.
 
-Earlier generated-source patchers are merged through Git three-way apply."""
+The checked-in patch is based on the final Launcher/Game lifecycle and metrics-overlay
+state; it must be applied once after those patchers and before packaging."""
 from __future__ import annotations
 
 import argparse
@@ -62,10 +63,9 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
-    # This patch is intentionally applied immediately after the limited
-    # Android 5 compatibility patch, before later generated-source patchers
-    # touch diagnostics.rs or android_main.rs. Its index blobs therefore match
-    # the exact pinned source state and must apply without a fuzzy/3-way merge.
+    # Apply only after the workflow's complete generated-source chain. The
+    # patch preimages include Launcher/Game lifecycle and runtime-metrics edits;
+    # moving this step earlier causes deterministic hunk failures.
     subprocess.run(
         ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
