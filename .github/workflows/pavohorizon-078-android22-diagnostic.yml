@@ -840,15 +840,8 @@ jobs:
           cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry
           cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again
 
-      - name: Show Android FPS CPU RAM uptime and renderer diagnostics in Game
-        run: |
-          python3 patches/horizon-078/android5-runtime-metrics-overlay.py "$RUNNER_TEMP/horizon-078"
-          python3 tools/test_android5_runtime_metrics_overlay_patcher.py
-          python3 tools/check_android5_runtime_metrics_overlay.py "$RUNNER_TEMP/horizon-078"
-          cd "$RUNNER_TEMP/horizon-078"
-          cargo test -p horizon-client --lib perf_overlay::android5_runtime_metrics_tests::average_fps_uses_completed_frames_and_handles_empty_history
-
-      # Apply after the complete generated-source chain: this patch's exact preimages include the final Launcher/Game lifecycle and metrics overlays.
+      # Install contextual diagnostics before the metrics overlay. Both patchers touch
+      # diagnostics.rs and android_main.rs; the overlay is designed to layer on this state.
       - name: Capture exact Android 5 Play and filesystem failure context
         run: |
           python3 patches/horizon-078/android5-error-diagnostics.py "$RUNNER_TEMP/horizon-078"
@@ -862,6 +855,13 @@ jobs:
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_main.rs" >/dev/null
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/game.rs" >/dev/null
 
+      - name: Show Android FPS CPU RAM uptime and renderer diagnostics in Game
+        run: |
+          python3 patches/horizon-078/android5-runtime-metrics-overlay.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_runtime_metrics_overlay_patcher.py
+          python3 tools/check_android5_runtime_metrics_overlay.py "$RUNNER_TEMP/horizon-078"
+          cd "$RUNNER_TEMP/horizon-078"
+          cargo test -p horizon-client --lib perf_overlay::android5_runtime_metrics_tests::average_fps_uses_completed_frames_and_handles_empty_history
 
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate
