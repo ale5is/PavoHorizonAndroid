@@ -369,6 +369,20 @@ jobs:
       - name: Apply limited Android 5 diagnostic patch
         run: python3 tools/android5_patch.py "$RUNNER_TEMP/horizon-078"
 
+      - name: Capture exact Android 5 Play and filesystem failure context
+        run: |
+          python3 patches/horizon-078/android5-error-diagnostics.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_error_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/check_android5_error_diagnostics.py "$RUNNER_TEMP/horizon-078"
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/diagnostics.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/launcher.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/game_launch.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/catalog.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_resources.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_main.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/game.rs" >/dev/null
+
+
       - name: Pin Mojang manifest used for Android resource preparation
         run: python3 patches/horizon-078/android5-prepare-pinned-manifest.py "$RUNNER_TEMP/horizon-078"
 
@@ -847,19 +861,6 @@ jobs:
           python3 tools/check_android5_runtime_metrics_overlay.py "$RUNNER_TEMP/horizon-078"
           cd "$RUNNER_TEMP/horizon-078"
           cargo test -p horizon-client --lib perf_overlay::android5_runtime_metrics_tests::average_fps_uses_completed_frames_and_handles_empty_history
-
-      - name: Capture exact Android 5 Play and filesystem failure context
-        run: |
-          python3 patches/horizon-078/android5-error-diagnostics.py "$RUNNER_TEMP/horizon-078"
-          python3 tools/test_android5_error_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
-          python3 tools/check_android5_error_diagnostics.py "$RUNNER_TEMP/horizon-078"
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/diagnostics.rs" >/dev/null
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/launcher.rs" >/dev/null
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/game_launch.rs" >/dev/null
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/catalog.rs" >/dev/null
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_resources.rs" >/dev/null
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_main.rs" >/dev/null
-          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/game.rs" >/dev/null
 
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate
