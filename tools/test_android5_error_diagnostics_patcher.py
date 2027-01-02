@@ -93,6 +93,33 @@ def test_android_main_hunk_accepts_generated_event_loop_shapes() -> None:
 
 
 
+
+def test_patch_hunks_are_ordered_and_non_overlapping() -> None:
+    import re
+
+    current_file = None
+    previous = None
+    for line_number, line in enumerate(PATCH.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith("diff --git "):
+            current_file = line
+            previous = None
+            continue
+        match = re.match(r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@", line)
+        if not match:
+            continue
+        old_start, old_count, new_start, new_count = match.groups()
+        old_start, new_start = int(old_start), int(new_start)
+        old_count = int(old_count) if old_count is not None else 1
+        new_count = int(new_count) if new_count is not None else 1
+        if previous is not None:
+            if old_start < previous[0] + previous[1] or new_start < previous[2] + previous[3]:
+                raise AssertionError(
+                    f"overlapping/out-of-order hunk at patch line {line_number} in {current_file}: "
+                    f"previous={previous}, current={(old_start, old_count, new_start, new_count)}"
+                )
+        previous = (old_start, old_count, new_start, new_count)
+
+
 def test_session_queue_is_nonblocking() -> None:
     patch_text = PATCH.read_text(encoding="utf-8")
     start = patch_text.index("diff --git a/crates/horizon-client/src/android/diagnostics.rs")
@@ -117,6 +144,7 @@ def main() -> None:
     after = {path: path.read_bytes() for path in paths}
     assert before == after, "second patcher run changed source bytes"
     test_android_main_hunk_accepts_generated_event_loop_shapes()
+    test_patch_hunks_are_ordered_and_non_overlapping()
     test_session_queue_is_nonblocking()
     print("Android 5 error-diagnostics patcher idempotence and event-loop integration: PASS")
 
