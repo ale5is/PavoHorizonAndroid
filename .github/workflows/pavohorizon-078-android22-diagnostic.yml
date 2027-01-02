@@ -124,6 +124,8 @@ jobs:
             tools/test_android5_minecraft_cache_export.py \
             patches/horizon-078/android5-runtime-metrics-overlay.py \
             patches/horizon-078/android5-error-diagnostics.py \
+            patches/horizon-078/android5-installer-diagnostics.py \
+            tools/android5_build_profile.py \
             patches/horizon-078/android5-download-logs.py \
             patches/horizon-078/gles2-terrain-adapter.py \
             tools/test_gles2_terrain_adapter_patcher.py \
@@ -167,6 +169,7 @@ jobs:
             patches/horizon-078/gles2-hud-adapter.py \
             tools/check_android5_live_renderer_integration.py \
             tools/test_android5_error_diagnostics_patcher.py \
+            tools/test_android5_installer_diagnostics_patcher.py \
             tools/test_android5_download_logs_patcher.py \
             tools/check_android5_error_diagnostics.py \
             tools/check_android5_loading_android_gles2_only.py \
@@ -874,6 +877,13 @@ jobs:
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android/gallery.rs" >/dev/null
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/android_main.rs" >/dev/null
 
+      - name: Add per-file Minecraft installer diagnostics and preserve OS errors
+        run: |
+          python3 patches/horizon-078/android5-installer-diagnostics.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_installer_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/official_install.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/official_install_cache.rs" >/dev/null
+
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate
         continue-on-error: true
@@ -1148,11 +1158,20 @@ jobs:
         env:
           CARGO_BUILD_JOBS: 2
         run: |
-          python3 tools/android_build.py --abi armeabi-v7a --public --profile release \
-            --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME" --gradle "$(command -v gradle)" \
-            --ndk-version 27.2.12479018 --build-tools-version 35.0.0 \
-            --dev-build "pavo-${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}" \
-            --dev-version-code "$((1000 + GITHUB_RUN_NUMBER))"
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          BUILD_STARTED="$(date +%s.%N)"
+          /usr/bin/time -v -o "$GITHUB_WORKSPACE/dist/android-build-time.txt" \
+            python3 tools/android_build.py --abi armeabi-v7a --public --profile release \
+              --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME" --gradle "$(command -v gradle)" \
+              --ndk-version 27.2.12479018 --build-tools-version 35.0.0 \
+              --dev-build "pavo-${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}" \
+              --dev-version-code "$((1000 + GITHUB_RUN_NUMBER))"
+          python3 "$GITHUB_WORKSPACE/tools/android5_build_profile.py" \
+            --apk "$RUNNER_TEMP/horizon-078/.local/android/apk/armeabi-v7a/horizon-android-public.apk" \
+            --time-file "$GITHUB_WORKSPACE/dist/android-build-time.txt" \
+            --output "$GITHUB_WORKSPACE/dist/build-profile.json" \
+            --started "$BUILD_STARTED"
 
       - name: Install x86 Rust target and build API-22 emulator APK
         if: steps.live_renderer_gate.outcome == 'success' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[x86-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_x86_apk))
