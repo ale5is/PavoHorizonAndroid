@@ -15,6 +15,15 @@ def replace_exact(source: str, old: str, new: str, label: str) -> str:
     return source.replace(old, new)
 
 
+def remove_exact(source: str, old: str, absent_markers: tuple[str, ...], label: str) -> str:
+    old_count = source.count(old)
+    if old_count == 1:
+        return source.replace(old, "")
+    if old_count == 0 and all(marker not in source for marker in absent_markers):
+        return source
+    raise SystemExit(f"Expected one known old or already-removed {label}; found old={old_count}")
+
+
 def insert_before_exact(source: str, anchor: str, insertion: str, label: str) -> str:
     installed = insertion + anchor
     if source.count(installed) == 1:
@@ -59,7 +68,12 @@ def apply(root: Path) -> None:
         } catch (JSONException error) { throw new FileNotFoundException("Invalid document path"); }
     }
 """
-    p2 = replace_exact(p, api26_path_method, "", "API-26-only DocumentsContract.Path override")
+    p2 = remove_exact(
+        p,
+        api26_path_method,
+        ("DocumentsContract.Path", "findDocumentPath("),
+        "API-26-only DocumentsContract.Path override",
+    )
     if "DocumentsContract.Path" in p2 or "findDocumentPath(" in p2:
         raise SystemExit("Android 5 SAF provider still references API-26-only DocumentsContract.Path")
 
