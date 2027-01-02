@@ -996,7 +996,7 @@ jobs:
       # The marker is intentionally required on push: ordinary source/docs updates
       # stay static-only; explicit ARMv7 or x86 markers opt into a native library build.
       # Neither artifact is an APK or proof of device gameplay.
-      # Static packaging/provider compatibility only; this step does not build an APK or touch a device.
+      # Static API-22 packaging/SAF class-load compatibility only; no APK is built and no device is touched.
       - name: Adapt and test Android 5 API-22 GLES2 packaging and SAF provider
         run: |
           python3 tools/test_android5_packaging_patcher.py
