@@ -125,6 +125,7 @@ jobs:
             patches/horizon-078/android5-runtime-metrics-overlay.py \
             patches/horizon-078/android5-error-diagnostics.py \
             patches/horizon-078/android5-installer-diagnostics.py \
+            patches/horizon-078/android5-game-arguments-diagnostics.py \
             tools/android5_build_profile.py \
             patches/horizon-078/android5-download-logs.py \
             patches/horizon-078/gles2-terrain-adapter.py \
@@ -170,6 +171,7 @@ jobs:
             tools/check_android5_live_renderer_integration.py \
             tools/test_android5_error_diagnostics_patcher.py \
             tools/test_android5_installer_diagnostics_patcher.py \
+            tools/test_android5_game_arguments_diagnostics_patcher.py \
             tools/test_android5_download_logs_patcher.py \
             tools/check_android5_error_diagnostics.py \
             tools/check_android5_loading_android_gles2_only.py \
@@ -884,6 +886,10 @@ jobs:
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/official_install.rs" >/dev/null
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/official_install_cache.rs" >/dev/null
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/diagnostics.rs" >/dev/null
+          python3 patches/horizon-078/android5-game-arguments-diagnostics.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_game_arguments_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/game.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client-render/src/skins/appearance.rs" >/dev/null
 
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate
