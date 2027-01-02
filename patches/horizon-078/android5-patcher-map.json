@@ -1382,7 +1382,8 @@
     },
     {
       "file": "test_android5_packaging_patcher.py",
-      "purpose": "Tests API-22/GLES2 packaging adaptation, removal of the optional API-26 DocumentsContract.Path override, idempotence and fail-closed behavior; runs without building an APK."
+      "purpose": "Tests API-22/GLES2 packaging adaptation, removal of the optional API-26 DocumentsContract.Path override, idempotence and fail-closed behavior; runs without building an APK.",
+      "runs_after": "android5-packaging.py"
     }
   ]
 }
