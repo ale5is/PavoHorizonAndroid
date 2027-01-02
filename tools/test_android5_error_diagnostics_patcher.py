@@ -131,24 +131,24 @@ def test_three_way_merge_uses_the_generated_worktree_as_ours() -> None:
         subprocess.run(["git", "config", "user.name", "Pavo test"], cwd=root, check=True)
         lines = [f"line {index}" for index in range(100)]
         target = root / "sample.rs"
-        target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
         subprocess.run(["git", "add", "sample.rs"], cwd=root, check=True)
         base = subprocess.check_output(["git", "hash-object", "sample.rs"], cwd=root, text=True).strip()
         subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
         lines[90] = "generated overlay change"
-        target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
         patched = [f"line {index}" for index in range(100)]
         patched[49] = "patched diagnostics change"
         temporary_target = root / "patched.rs"
-        temporary_target.write_text("\\n".join(patched) + "\\n", encoding="utf-8")
+        temporary_target.write_text("\n".join(patched) + "\n", encoding="utf-8")
         result = subprocess.check_output(["git", "hash-object", "patched.rs"], cwd=root, text=True).strip()
         patch = root / "change.patch"
         patch.write_text(
-            f"diff --git a/sample.rs b/sample.rs\\nindex {base}..{result} 100644\\n"
-            "--- a/sample.rs\\n+++ b/sample.rs\\n"
-            "@@ -47,7 +47,7 @@\\n"
-            " line 46\\n line 47\\n line 48\\n-line 49\\n"
-            "+patched diagnostics change\\n line 50\\n line 51\\n line 52\\n",
+            f"diff --git a/sample.rs b/sample.rs\nindex {base}..{result} 100644\n"
+            "--- a/sample.rs\n+++ b/sample.rs\n"
+            "@@ -47,7 +47,7 @@\n"
+            " line 46\n line 47\n line 48\n-line 49\n"
+            "+patched diagnostics change\n line 50\n line 51\n line 52\n",
             encoding="utf-8",
         )
         stale = subprocess.run(
@@ -197,6 +197,7 @@ def main() -> None:
     assert before == after, "second patcher run changed source bytes"
     test_android_main_hunk_accepts_generated_event_loop_shapes()
     test_patch_hunks_are_ordered_and_non_overlapping()
+    test_three_way_merge_uses_the_generated_worktree_as_ours()
     test_session_queue_is_nonblocking()
     print("Android 5 error-diagnostics patcher idempotence and event-loop integration: PASS")
 
