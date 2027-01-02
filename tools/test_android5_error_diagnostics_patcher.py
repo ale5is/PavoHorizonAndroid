@@ -89,6 +89,22 @@ def test_android_main_hunk_accepts_generated_event_loop_shapes() -> None:
                 raise AssertionError(f"diagnostics hunk did not apply to event-loop variant {index}")
 
 
+
+
+def test_session_queue_is_nonblocking() -> None:
+    patch_text = PATCH.read_text(encoding="utf-8")
+    start = patch_text.index("diff --git a/crates/horizon-client/src/android/diagnostics.rs")
+    end = patch_text.find("\ndiff --git ", start + 1)
+    section = patch_text[start:] if end < 0 else patch_text[start:end]
+    if "state.sender.send(Event::Session" in section:
+        raise AssertionError("diagnostic session events must never use blocking send")
+    if "sender.try_send(Event::Session(session.clone()))" not in section:
+        raise AssertionError("diagnostic session queue must use try_send")
+    if "DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed)" not in section:
+        raise AssertionError("dropped diagnostic session updates must be counted")
+    if "full_sender" not in section:
+        raise AssertionError("diagnostics patch must include a saturated-queue regression test")
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: test_android5_error_diagnostics_patcher.py SOURCE_ROOT")
@@ -99,6 +115,7 @@ def main() -> None:
     after = {path: path.read_bytes() for path in paths}
     assert before == after, "second patcher run changed source bytes"
     test_android_main_hunk_accepts_generated_event_loop_shapes()
+    test_session_queue_is_nonblocking()
     print("Android 5 error-diagnostics patcher idempotence and event-loop integration: PASS")
 
 
