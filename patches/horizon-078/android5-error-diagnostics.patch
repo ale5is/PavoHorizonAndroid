@@ -544,7 +544,7 @@ index ce84ac8ae..856f868c4 100644
 +                        let file =
 +                            crate::account::write_session_file(&sessions_home, &account, &secrets)
 +                                .map_err(|error| {
-+                                    crate::diagnostics::record_operation_error(
++                                    crate::diagnostics::record_operation_message(
 +                                        "play_prepare_account_session",
 +                                        "write_account_session",
 +                                        Some(&sessions_home),
@@ -649,7 +649,7 @@ index ce84ac8ae..856f868c4 100644
 +                        "play_start_performance_recording",
 +                        "start_performance_recording",
 +                        Some(&self.home.join("performance")),
-+                        &error,
++                        error.as_ref(),
 +                    );
 +                    error
 +                })?;
@@ -663,7 +663,7 @@ index ce84ac8ae..856f868c4 100644
 -                renderer.suspend(generation).map_err(std::io::Error::other)?;
 +                crate::diagnostics::set_phase(
 +                    "play_suspend_egl",
-+                    serde_json::json!({"operation":"suspend_gles2_runtime","generation":generation}),
++                    serde_json::json!({"operation":"suspend_gles2_runtime","generation":generation.get()}),
 +                );
 +                renderer.suspend(generation).map_err(|error| {
 +                    let error = std::io::Error::other(error);
@@ -926,7 +926,7 @@ index 53fabf33b..a3e7d5edb 100644
 +                "play_read_game_arguments",
 +                "read_game_arguments",
 +                None,
-+                &error,
++                error.as_ref(),
 +            );
 +            error
 +        })?
@@ -970,7 +970,7 @@ index 53fabf33b..a3e7d5edb 100644
 +            "play_load_resources",
 +            "loading_app",
 +            None,
-+            &error,
++            error.as_ref(),
 +        );
 +        error
 +    })?;

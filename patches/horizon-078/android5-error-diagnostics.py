@@ -25,6 +25,8 @@ MARKERS = {
         '"play_repair_transforms"',
         '"play_prepare_wardrobe"',
         "diagnostics::error_report(&message)",
+        "record_operation_message(",
+        '"generation":generation.get()',
     ),
     "crates/horizon-client/src/android/game_launch.rs": (
         '"play_set_game_working_directory"',
@@ -40,6 +42,7 @@ MARKERS = {
     "crates/horizon-client/src/game.rs": (
         '"play_load_resources"',
         "diagnostics::error_report(&message)",
+        "error.as_ref(),",
     ),
     "crates/horizon-client/src/android_main.rs": (
         "diagnostics::error_report(&message)",

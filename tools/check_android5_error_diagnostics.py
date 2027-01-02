@@ -60,6 +60,10 @@ def main() -> None:
         ),
         "launcher Play path",
     )
+    if '"write_account_session"' not in launcher or "record_operation_message(" not in launcher:
+        raise SystemExit("account session errors are String values and must use record_operation_message")
+    if '"generation":generation.get()' not in launcher:
+        raise SystemExit("EGL diagnostics must serialize the WindowGeneration numeric value, not the domain type")
     require(
         read("crates/horizon-client/src/android_resources.rs"),
         (
@@ -103,6 +107,9 @@ def main() -> None:
         ),
         "Loading construction and exit report",
     )
+    game = read("crates/horizon-client/src/game.rs")
+    if game.count("error.as_ref(),") < 2:
+        raise SystemExit("boxed game-construction errors must be passed as their inner dyn Error")
     require(
         read("crates/horizon-client/src/android_main.rs"),
         ("diagnostics::error_report(&message)",),

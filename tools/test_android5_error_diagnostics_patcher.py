@@ -169,6 +169,22 @@ def test_diagnostics_patch_matches_pinned_upstream_mutex_anchor() -> None:
         raise AssertionError("diagnostics patch base context must match pinned Horizon 0.7.8")
 
 
+def test_diagnostics_patch_respects_real_error_and_generation_types(source_root: Path) -> None:
+    patch_text = PATCH.read_text(encoding="utf-8")
+    account = (source_root / "launcher/src/account.rs").read_text(encoding="utf-8")
+    render_api = (source_root / "crates/horizon-render-api/src/lib.rs").read_text(encoding="utf-8")
+    if ") -> Result<PathBuf, String>" not in account:
+        raise AssertionError("pinned account session writer signature changed; re-audit diagnostics error handling")
+    if "pub const fn get(self) -> u64" not in render_api:
+        raise AssertionError("pinned WindowGeneration numeric accessor changed; re-audit JSON diagnostics")
+    if '"write_account_session"' not in patch_text or "record_operation_message(" not in patch_text:
+        raise AssertionError("String account-session errors must use record_operation_message")
+    if '"generation":generation.get()' not in patch_text:
+        raise AssertionError("WindowGeneration must be serialized through its u64 accessor")
+    if patch_text.count("error.as_ref(),") < 3:
+        raise AssertionError("boxed dyn Error values in Launcher/Game must be passed through as_ref()")
+
+
 def test_session_queue_is_nonblocking() -> None:
     patch_text = PATCH.read_text(encoding="utf-8")
     start = patch_text.index("diff --git a/crates/horizon-client/src/android/diagnostics.rs")
@@ -196,6 +212,7 @@ def main() -> None:
     test_patch_hunks_are_ordered_and_non_overlapping()
     test_direct_patch_round_trips_generated_worktree(root)
     test_session_queue_is_nonblocking()
+    test_diagnostics_patch_respects_real_error_and_generation_types(root)
     print("Android 5 error-diagnostics patcher idempotence and event-loop integration: PASS")
 
 
