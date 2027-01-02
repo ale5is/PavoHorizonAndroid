@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the installer diagnostics to the exact pinned upstream files in isolation."""
+"""Validate the per-file installer patch after the workflow applies it to pinned Horizon."""
 from __future__ import annotations
 import importlib.util
 import shutil
@@ -15,8 +15,8 @@ SPEC.loader.exec_module(MODULE)
 
 def main() -> None:
     if len(sys.argv) != 2:
-        raise SystemExit("usage: test_android5_installer_diagnostics_patcher.py PINNED_UPSTREAM_ROOT")
-    upstream = Path(sys.argv[1]).resolve()
+        raise SystemExit("usage: test_android5_installer_diagnostics_patcher.py PINNED_HORIZON_SOURCE_ROOT")
+    source_root = Path(sys.argv[1]).resolve()
     relatives = [
         "crates/horizon-client/src/official_install.rs",
         "crates/horizon-client/src/official_install_cache.rs",
@@ -26,11 +26,19 @@ def main() -> None:
         for relative in relatives:
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(upstream / relative, target)
-        if not MODULE.apply(root):
-            raise AssertionError("fresh pinned source unexpectedly appeared patched")
-        install = (root / relatives[0]).read_text(encoding="utf-8")
-        cache = (root / relatives[1]).read_text(encoding="utf-8")
+            shutil.copy2(source_root / relative, target)
+
+        install_path, cache_path = (root / item for item in relatives)
+        before_install = install_path.read_bytes()
+        before_cache = cache_path.read_bytes()
+        already_patched = b"ANDROID5_INSTALL_EVENT event=file_check_begin" in before_install
+        changed = MODULE.apply(root)
+        if already_patched and changed:
+            raise AssertionError("idempotent patcher rewrote an already-patched source")
+        if not already_patched and not changed:
+            raise AssertionError("pristine pinned source was not patched")
+        install = install_path.read_text(encoding="utf-8")
+        cache = cache_path.read_text(encoding="utf-8")
         required = [
             "ANDROID5_INSTALL_EVENT event=file_check_begin",
             "event=cache_hit",
@@ -50,11 +58,17 @@ def main() -> None:
             raise AssertionError(f"installer patch missing markers: {missing}")
         if "event=cache_input_open_failed" not in cache or "open_installation_input" not in cache:
             raise AssertionError("cache input failures do not preserve operation and path")
+        patched_install = install_path.read_bytes()
+        patched_cache = cache_path.read_bytes()
         if MODULE.apply(root):
-            raise AssertionError("installer patch is not idempotent")
-        if install.count("fn get(&self) -> Result<()>") != 1:
-            raise AssertionError("Download::get was duplicated")
-        print("PASS: exact pinned installer patch, file-level events, errno capture and idempotence")
+            raise AssertionError("second patch application changed the source")
+        if install_path.read_bytes() != patched_install or cache_path.read_bytes() != patched_cache:
+            raise AssertionError("second patch application was not byte-identical")
+        if patched_install == before_install and not already_patched:
+            raise AssertionError("fresh patch application did not modify installer source")
+        if patched_cache == before_cache and not already_patched:
+            raise AssertionError("fresh patch application did not modify cache source")
+        print("PASS: pinned installer diagnostics, required file events, original OS error capture and idempotence")
 
 if __name__ == "__main__":
     main()

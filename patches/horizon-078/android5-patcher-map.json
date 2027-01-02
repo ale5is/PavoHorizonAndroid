@@ -70,6 +70,10 @@
     {
       "file": "tools/check_android5_error_diagnostics.py",
       "purpose": "Checks structured Play phases, operation/path/errno/source-chain capture, redacted local error reports, WARN/ERROR log assertions and android-error.txt export coverage in the generated Horizon source."
+    },
+    {
+      "file": "tools/android5_build_profile.py",
+      "purpose": "Turns the ARMv7 Android 5 release build timing/resource measurements and exact APK SHA-256 into build-profile.json for comparison across future CI builds."
     }
   ],
   "diagnostic_workflow_order": [
@@ -152,6 +156,7 @@
     "android5-error-diagnostics.py",
     "android5-runtime-metrics-overlay.py",
     "android5-download-logs.py",
+    "android5-installer-diagnostics.py",
     "android5-packaging.py",
     "android5-minecraft-cache-import.py"
   ],
@@ -972,6 +977,15 @@
         "renderer-game-lifecycle.py"
       ],
       "reason": "Runs after every active patcher that mutates shared android_main.rs, launcher.rs, game_launch.rs or game.rs state, including the native build/probe bootstrap, renderer contract/backend/Game lifecycle, Android input/audio/sprite/streaming, and Launcher handoff stages; runs before the runtime metrics overlay. Captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and portable android-error.txt. Critical session updates use a nonblocking bounded queue and count drops."
+    },
+    {
+      "file": "android5-installer-diagnostics.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": [
+        "android5-error-diagnostics.py",
+        "android5-download-logs.py"
+      ],
+      "reason": "Adds per-file cache/download instrumentation to the exact pinned Minecraft 26.3 installer after the shared diagnostic API and Downloads mirror exist. Records cache hits/misses, retry/HTTP/write/flush/sync/SHA-1/rename timings and preserves the original I/O error, errno and path; worker and file indices prevent concurrent failures from collapsing into an untraceable string."
     }
   ],
   "module_sources": [
@@ -1439,6 +1453,11 @@
       "file": "test_android5_packaging_patcher.py",
       "purpose": "Tests API-22/GLES2 packaging adaptation, removal of the optional API-26 DocumentsContract.Path override, idempotence and fail-closed behavior; runs without building an APK.",
       "runs_after": "android5-packaging.py"
+    },
+    {
+      "file": "test_android5_installer_diagnostics_patcher.py",
+      "runs_after": "android5-installer-diagnostics.py",
+      "purpose": "Applies the per-file installer patch to isolated copies of the exact pinned upstream installer files, verifies event and errno-capture anchors, and checks idempotence."
     }
   ]
 }
