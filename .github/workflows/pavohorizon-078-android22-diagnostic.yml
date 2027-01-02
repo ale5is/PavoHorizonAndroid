@@ -999,8 +999,8 @@ jobs:
       # Static API-22 packaging/SAF class-load compatibility only; no APK is built and no device is touched.
       - name: Adapt and test Android 5 API-22 GLES2 packaging and SAF provider
         run: |
-          python3 tools/test_android5_packaging_patcher.py
           python3 patches/horizon-078/android5-packaging.py "$RUNNER_TEMP/horizon-078"
+          python3 tools/test_android5_packaging_patcher.py
       - name: Add the verified Minecraft 26.3 SAF cache importer
         if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[android5-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_apk) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[x86-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_x86_apk)
         run: |
