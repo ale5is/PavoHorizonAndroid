@@ -54,6 +54,8 @@ def test_android_main_hunk_accepts_generated_event_loop_shapes() -> None:
         horizon_client::crash::report_error(&home, "client", &*error);
         let _ = std::fs::write(home.join("android-error.txt"), error.to_string());
     }
+    // Winit permits one EventLoop per process. NativeActivity otherwise keeps
+    // this process cached after Quit, making the next launch fail. run_app's
 """,
     )
     with tempfile.TemporaryDirectory(prefix="pavo-diagnostics-hunk-") as temporary:
