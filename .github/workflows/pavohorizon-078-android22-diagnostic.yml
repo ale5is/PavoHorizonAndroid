@@ -995,7 +995,7 @@ jobs:
       # stay static-only; explicit ARMv7 or x86 markers opt into a native library build.
       # Neither artifact is an APK or proof of device gameplay.
       # Static packaging/provider compatibility only; this step does not build an APK or touch a device.
-      - name: Adapt and test upstream Android 5 API-22 GLES2 packaging
+      - name: Adapt and test Android 5 API-22 GLES2 packaging and SAF provider
         run: |
           python3 tools/test_android5_packaging_patcher.py
           python3 patches/horizon-078/android5-packaging.py "$RUNNER_TEMP/horizon-078"
