@@ -122,6 +122,9 @@ Repositorio inspeccionado en `43483e528fb4d217844d69f5b02180e7a6ee5f26`. La impl
 - El índice del parche para `diagnostics.rs` declara como base `2eb28402f`. La API Git del commit upstream fijado confirma que el blob completo de `crates/horizon-client/src/android/diagnostics.rs` es `2eb28402fc823bf4fa79ca171eeaca033310aa25`: la base declarada por ese hunk coincide con el blob upstream fijado.
 - Esto delimita un fallo de integración del parche. No demuestra que la compilación que funcionó en #2189 haya dejado de funcionar, y tampoco aporta evidencia nueva sobre el errno 13 de la TV. Aún no está demostrado por qué el contenido de trabajo de `diagnostics.rs` no acepta el hunk directo ni qué objeto concreto falta en cada uno de los otros hunks; no atribuirlo sin reproducir la secuencia exacta.
 
+
+- Comparación adicional de texto: el bloque antiguo del primer hunk de `diagnostics.rs` coincide byte por byte con el contenido del archivo upstream obtenido desde el commit fijado. Por tanto, el fallo de línea 19 no se explica por un contexto mal escrito en el parche ni por una diferencia del archivo upstream publicado; el archivo presente en el checkout generado al ejecutar el paso no es idéntico a ese upstream en esa zona. Falta identificar qué paso previo lo modifica o qué estado real recibe el instalador.
+
 ### 10.3. Qué hace y qué no hace el parche de diagnóstico
 
 - El parche no concede permisos, no cambia el sandbox y no intenta corregir EACCES por ensayo y error.
