@@ -68,9 +68,18 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
-    # Apply after the GLES2 probe bootstrap and generated Launcher/Game lifecycle,
-    # but before the runtime metrics overlay. The probe reshapes android_main.rs;
-    # the metrics overlay then layers onto the initialized diagnostics state.
+    # Every preceding overlay edits this temporary checkout through scripts that
+    # write files directly, leaving Git's index at the pinned upstream revision.
+    # git apply --3way requires the index to represent the current side of the
+    # merge. Synchronize only files touched by this patch before asking Git to
+    # merge the pinned patch base with the generated Android 5 source.
+    subprocess.run(
+        ["git", "add", "--", *MARKERS.keys()],
+        cwd=root,
+        check=True,
+    )
+    # Keep the preflight and apply identical: no direct-apply fallback and no
+    # partial success if any file cannot be merged.
     subprocess.run(
         ["git", "apply", "--3way", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
