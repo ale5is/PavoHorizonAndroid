@@ -157,6 +157,7 @@
     "android5-runtime-metrics-overlay.py",
     "android5-download-logs.py",
     "android5-installer-diagnostics.py",
+    "android5-game-arguments-diagnostics.py",
     "android5-packaging.py",
     "android5-minecraft-cache-import.py"
   ],
@@ -986,6 +987,15 @@
         "android5-download-logs.py"
       ],
       "reason": "Adds per-file cache/download instrumentation to the exact pinned Minecraft 26.3 installer after the shared diagnostic API and Downloads mirror exist. Records cache hits/misses, retry/HTTP/write/flush/sync/SHA-1/rename timings and preserves the original I/O error, errno and path; worker and file indices prevent concurrent failures from collapsing into an untraceable string. Adds a cross-platform horizon-client library diagnostics module because the installer is compiled in the library and cannot call the Android NativeActivity binary's private diagnostics module; it logs the operation, redacted path, ErrorKind, errno and cause chain through the global logger on Android and host."
+    },
+    {
+      "file": "android5-game-arguments-diagnostics.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": [
+        "android5-error-diagnostics.py",
+        "android5-installer-diagnostics.py"
+      ],
+      "reason": "Splits Android Options::read_arguments into operation-specific diagnostics so EACCES can be attributed to executable resolution, argument parsing, session stdin, absolute paths, game-directory creation/chdir, skin configuration and quick-play cwd. The appearance reader logs original ErrorKind/raw errno before converting I/O errors to strings."
     }
   ],
   "module_sources": [
@@ -1458,6 +1468,11 @@
       "file": "test_android5_installer_diagnostics_patcher.py",
       "runs_after": "android5-installer-diagnostics.py",
       "purpose": "Applies the per-file installer patch to isolated copies of the exact pinned upstream installer files, verifies event and errno-capture anchors, and checks idempotence."
+    },
+    {
+      "file": "test_android5_game_arguments_diagnostics_patcher.py",
+      "runs_after": "android5-game-arguments-diagnostics.py",
+      "purpose": "Checks granular filesystem operation markers and raw OS error capture in the pinned Android game-arguments and appearance readers, plus patcher idempotence."
     }
   ]
 }
