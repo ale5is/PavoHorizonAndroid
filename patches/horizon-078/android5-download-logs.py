@@ -35,7 +35,7 @@ def apply(root: Path) -> None:
 /// Resolve the public Downloads folder on the Android 5.1/API-22 target.
 /// API 22 grants WRITE_EXTERNAL_STORAGE at install time; newer storage models
 /// retain the private diagnostic log instead of attempting a legacy path.
-pub fn downloads_log_directory() -> Result<PathBuf, String> {
+pub fn downloads_log_directory() -> std::result::Result<PathBuf, String> {
     let result = crate::platform::with_context(|env, _activity| {
         let sdk = env
             .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?

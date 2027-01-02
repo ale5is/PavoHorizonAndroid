@@ -2,6 +2,8 @@
 """TDD, idempotence and conflict checks for automatic Android Downloads logs."""
 import importlib.util
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 
 SCRIPT = Path(__file__).resolve().parents[1] / "patches/horizon-078/android5-download-logs.py"
@@ -105,9 +107,18 @@ def verify(root: Path) -> None:
     assert "sync_data()" in diagnostics
     assert "current-session.json" in diagnostics
     assert "pub fn downloads_log_directory()" in gallery
+    assert "std::result::Result<PathBuf, String>" in gallery
     assert "if sdk != 22" in gallery
     assert "diagnostics::set_downloads_dir(directory)" in main
     assert "WRITE_EXTERNAL_STORAGE" in (root / "packaging/android/AndroidManifest.xml").read_text(encoding="utf-8")
+    rustfmt = shutil.which("rustfmt")
+    if rustfmt:
+        for path in paths:
+            subprocess.run(
+                [rustfmt, "--emit", "stdout", "--edition", "2024", "--config", "skip_children=true", str(path)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
 
 
 def run() -> None:

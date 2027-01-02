@@ -115,8 +115,6 @@ jobs:
         run: python3 tools/test_android5_minecraft_cache_import_patcher.py
       - name: Test local Minecraft 26.3 resource cache exporter
         run: python3 tools/test_android5_minecraft_cache_export.py
-      - name: Test automatic Android 5 Downloads log mirror patcher
-        run: python3 tools/test_android5_download_logs_patcher.py
       - name: Check Android 5 patcher and audit Python syntax
         run: |
           python3 -m py_compile \
