@@ -251,7 +251,6 @@ jobs:
             tools/test_android5_packaging_patcher.py \
             tools/test_android5_minecraft_cache_import_patcher.py \
             tools/check_android5_local_emulator.py
-          python3 tools/test_android5_packaging_patcher.py
           python3 tools/check_android5_local_emulator.py --self-test
       - name: Check and test vanilla GLES2 breaking-crack overlays 11/12
         run: |
