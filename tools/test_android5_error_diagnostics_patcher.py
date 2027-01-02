@@ -120,6 +120,50 @@ def test_patch_hunks_are_ordered_and_non_overlapping() -> None:
         previous = (old_start, old_count, new_start, new_count)
 
 
+def test_three_way_merge_uses_the_generated_worktree_as_ours() -> None:
+    # Overlay scripts write the temporary checkout without updating its index.
+    # A three-way apply must reject that stale index, then merge cleanly once
+    # the generated source is staged as the current side.
+    with tempfile.TemporaryDirectory(prefix="pavo-three-way-index-") as temporary:
+        root = Path(temporary)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.email", "pavo@example.invalid"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.name", "Pavo test"], cwd=root, check=True)
+        lines = [f"line {index}" for index in range(100)]
+        target = root / "sample.rs"
+        target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "sample.rs"], cwd=root, check=True)
+        base = subprocess.check_output(["git", "hash-object", "sample.rs"], cwd=root, text=True).strip()
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+        lines[90] = "generated overlay change"
+        target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+        patched = list(lines)
+        patched[49] = "patched diagnostics change"
+        temporary_target = root / "patched.rs"
+        temporary_target.write_text("\\n".join(patched) + "\\n", encoding="utf-8")
+        result = subprocess.check_output(["git", "hash-object", "patched.rs"], cwd=root, text=True).strip()
+        patch = root / "change.patch"
+        patch.write_text(
+            f"diff --git a/sample.rs b/sample.rs\\nindex {base}..{result} 100644\\n"
+            "--- a/sample.rs\\n+++ b/sample.rs\\n"
+            "@@ -47,7 +47,7 @@\\n"
+            " line 46\\n line 47\\n line 48\\n-line 49\\n"
+            "+patched diagnostics change\\n line 50\\n line 51\\n line 52\\n",
+            encoding="utf-8",
+        )
+        stale = subprocess.run(
+            ["git", "apply", "--3way", "--check", str(patch)],
+            cwd=root, capture_output=True, text=True,
+        )
+        if stale.returncode == 0 or "does not match index" not in stale.stderr:
+            raise AssertionError("three-way preflight must expose the stale generated-source index")
+        subprocess.run(["git", "add", "sample.rs"], cwd=root, check=True)
+        subprocess.run(["git", "apply", "--3way", str(patch)], cwd=root, check=True)
+        merged = target.read_text(encoding="utf-8")
+        if "patched diagnostics change" not in merged or "generated overlay change" not in merged:
+            raise AssertionError("three-way merge lost either the diagnostics patch or generated overlay")
+
+
 def test_diagnostics_patch_matches_pinned_upstream_mutex_anchor() -> None:
     patch_text = PATCH.read_text(encoding="utf-8")
     expected = " static EARLY: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());"
