@@ -104,7 +104,7 @@ def test_patch_hunks_are_ordered_and_non_overlapping() -> None:
             current_file = line
             previous = None
             continue
-        match = re.match(r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@", line)
+        match = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
         if not match:
             continue
         old_start, old_count, new_start, new_count = match.groups()
@@ -118,6 +118,14 @@ def test_patch_hunks_are_ordered_and_non_overlapping() -> None:
                     f"previous={previous}, current={(old_start, old_count, new_start, new_count)}"
                 )
         previous = (old_start, old_count, new_start, new_count)
+
+
+def test_diagnostics_patch_matches_pinned_upstream_mutex_anchor() -> None:
+    patch_text = PATCH.read_text(encoding="utf-8")
+    expected = " static EARLY: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());"
+    stale = " static EARLY: Mutex<VecDeque<String>> = VecDeque::new();"
+    if expected not in patch_text or stale in patch_text:
+        raise AssertionError("diagnostics patch base context must match pinned Horizon 0.7.8")
 
 
 def test_session_queue_is_nonblocking() -> None:
