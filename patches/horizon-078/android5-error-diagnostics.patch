@@ -71,7 +71,7 @@ index 2eb28402f..512d0c61c 100644
 +        DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed);
 +    }
 +}
-@@ -141,6 +147,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
+@@ -141,6 +148,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
  }
  /// Called by the logger; never waits for disk, the state lock or a full queue.
  pub fn log_line(level: log::Level, target: &str, message: &str) {
@@ -81,7 +81,7 @@ index 2eb28402f..512d0c61c 100644
      if level > log::Level::Info {
          return;
      }
-@@ -170,6 +173,131 @@ pub fn log_line(level: log::Level, target: &str, message: &str) {
+@@ -170,6 +180,131 @@ pub fn log_line(level: log::Level, target: &str, message: &str) {
      }
      early.push_back(line);
  }
@@ -213,8 +213,8 @@ index 2eb28402f..512d0c61c 100644
  fn memory() -> Value {
      let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
      let mut values = serde_json::Map::new();
-@@ -191,0 +318,0 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
-@@ -207,10 +340,27 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+@@ -191,0 +326,0 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+@@ -207,10 +342,27 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
          state.session["updated_ms"] = timestamp().into();
          state.session["dropped_log_lines"] = DROPPED_LOGS.load(Ordering::Relaxed).into();
 +        state.session["dropped_session_updates"] = DROPPED_SESSION_UPDATES.load(Ordering::Relaxed).into();
@@ -242,7 +242,7 @@ index 2eb28402f..512d0c61c 100644
          if state.session["phase"] == phase && state.heartbeat.elapsed() < Duration::from_secs(5) {
              return;
          }
-@@ -207,7 +350,7 @@ pub fn record_error(error: &str) {
+@@ -207,7 +359,7 @@ pub fn record_error(error: &str) {
          state.session["last_handled_error"] =
              redact(&error.chars().take(4096).collect::<String>()).into();
          state.session["error_ms"] = timestamp().into();
@@ -251,7 +251,7 @@ index 2eb28402f..512d0c61c 100644
      }
  }
  pub fn finish() {
-@@ -309,7 +452,8 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
+@@ -309,7 +461,8 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
      let stage = path.with_extension("partial");
      let result = (|| -> Result<(), Box<dyn std::error::Error>> {
          let mut files = Vec::new();
@@ -261,7 +261,7 @@ index 2eb28402f..512d0c61c 100644
              if let Ok(entries) = fs::read_dir(folder) {
                  for entry in entries.flatten() {
                      let name = entry.file_name().to_string_lossy().into_owned();
-@@ -323,6 +467,7 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
+@@ -323,6 +476,7 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
                              || matches!(
                                  name.as_str(),
                                  "android-exits.json"
@@ -269,7 +269,7 @@ index 2eb28402f..512d0c61c 100644
                                      | "current-session.json"
                                      | "previous-session.json"
                                      | "last-rust-panic.txt"
-@@ -461,6 +606,11 @@ mod tests {
+@@ -461,6 +615,11 @@ mod tests {
              r#"{"phase":"game_loading","clean_exit":false}"#,
          )
          .unwrap();
@@ -281,7 +281,7 @@ index 2eb28402f..512d0c61c 100644
          assert!(previous_unclean(&home));
          assert!(summary(&home).contains("game_loading"));
          let file = export(&home).unwrap();
-@@ -480,6 +630,12 @@ mod tests {
+@@ -480,6 +639,12 @@ mod tests {
              .unwrap();
          assert!(log.contains("Vulkan initialized"));
          assert!(!log.contains("secret"));
@@ -294,7 +294,7 @@ index 2eb28402f..512d0c61c 100644
          drop(zip);
          fs::remove_dir_all(home).unwrap();
      }
-@@ -505,7 +661,22 @@ mod tests {
+@@ -505,7 +670,22 @@ mod tests {
              request_flush();
          }
          record_error("VK_ERROR_DEVICE_LOST");
@@ -317,7 +317,7 @@ index 2eb28402f..512d0c61c 100644
          finish();
          let current: Value = serde_json::from_slice(
              &fs::read(home.join("performance/current-session.json")).unwrap(),
-@@ -513,9 +679,25 @@ mod tests {
+@@ -513,9 +693,25 @@ mod tests {
          .unwrap();
          assert_eq!(current["clean_exit"], true);
          assert_eq!(current["last_handled_error"], "VK_ERROR_DEVICE_LOST");
