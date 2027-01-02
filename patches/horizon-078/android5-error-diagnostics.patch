@@ -47,7 +47,31 @@ diff --git a/crates/horizon-client/src/android/diagnostics.rs b/crates/horizon-c
 index 2eb28402f..512d0c61c 100644
 --- a/crates/horizon-client/src/android/diagnostics.rs
 +++ b/crates/horizon-client/src/android/diagnostics.rs
-@@ -141,6 +141,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
+@@ -19,16 +19,23 @@
+ const LOG_LIMIT: u64 = 512 * 1024;
+ const FILE_LIMIT: u64 = 256 * 1024;
+ const BUNDLE_LIMIT: usize = 4 * 1024 * 1024;
+ static DROPPED_LOGS: AtomicU64 = AtomicU64::new(0);
++static DROPPED_SESSION_UPDATES: AtomicU64 = AtomicU64::new(0);
+ static STATE: Mutex<Option<State>> = Mutex::new(None);
+ static EARLY: Mutex<VecDeque<String>> = VecDeque::new();
+ struct State {
+     sender: mpsc::SyncSender<Event>,
+     session: Value,
+     heartbeat: Instant,
+ }
+ enum Event {
+     Log(String),
+     Session(Value),
+     Flush(mpsc::SyncSender<()>),
+ }
++fn queue_session(sender: &mpsc::SyncSender<Event>, session: &mut Value) {
++    session["dropped_session_updates"] = DROPPED_SESSION_UPDATES.load(Ordering::Relaxed).into();
++    if sender.try_send(Event::Session(session.clone())).is_err() {
++        DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed);
++    }
++}
+@@ -141,6 +147,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
  }
  /// Called by the logger; never waits for disk, the state lock or a full queue.
  pub fn log_line(level: log::Level, target: &str, message: &str) {
@@ -57,7 +81,7 @@ index 2eb28402f..512d0c61c 100644
      if level > log::Level::Info {
          return;
      }
-@@ -170,6 +173,130 @@ pub fn log_line(level: log::Level, target: &str, message: &str) {
+@@ -170,6 +173,131 @@ pub fn log_line(level: log::Level, target: &str, message: &str) {
      }
      early.push_back(line);
  }
@@ -72,7 +96,7 @@ index 2eb28402f..512d0c61c 100644
 +        state.session["phase"] = phase.into();
 +        state.session["context"] = context;
 +        state.session["updated_ms"] = timestamp().into();
-+        let _ = state.sender.send(Event::Session(state.session.clone()));
++        queue_session(&state.sender, &mut state.session);
 +    }
 +}
 +/// Human-readable local error report, including the structured operation data
@@ -87,6 +111,7 @@ index 2eb28402f..512d0c61c 100644
 +    };
 +    let session = &state.session;
 +    let mut report = format!("{}\nPhase: {}", redact(error), session["phase"]);
++    report.push_str(&format!("\nDropped session updates: {}", DROPPED_SESSION_UPDATES.load(Ordering::Relaxed)));
 +    if !session["context"].is_null() {
 +        if let Ok(context) = serde_json::to_string(&session["context"]) {
 +            report.push_str(&format!("\nContext: {context}"));
@@ -182,13 +207,19 @@ index 2eb28402f..512d0c61c 100644
 +        }
 +        state.session["last_error_chain"] = json!(chain);
 +        state.session["error_ms"] = timestamp().into();
-+        let _ = state.sender.send(Event::Session(state.session.clone()));
++        queue_session(&state.sender, &mut state.session);
 +    }
 +}
  fn memory() -> Value {
      let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
      let mut values = serde_json::Map::new();
-@@ -191,6 +318,22 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+@@ -191,0 +318,0 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+@@ -207,10 +340,27 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+         state.session["updated_ms"] = timestamp().into();
+         state.session["dropped_log_lines"] = DROPPED_LOGS.load(Ordering::Relaxed).into();
++        state.session["dropped_session_updates"] = DROPPED_SESSION_UPDATES.load(Ordering::Relaxed).into();
+         state.session["context"] = context();
+         let _ = state.sender.try_send(Event::Session(state.session.clone()));
          Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
      };
      if let Some(state) = guard.as_mut() {
@@ -216,7 +247,7 @@ index 2eb28402f..512d0c61c 100644
              redact(&error.chars().take(4096).collect::<String>()).into();
          state.session["error_ms"] = timestamp().into();
 -        let _ = state.sender.try_send(Event::Session(state.session.clone()));
-+        let _ = state.sender.send(Event::Session(state.session.clone()));
++        queue_session(&state.sender, &mut state.session);
      }
  }
  pub fn finish() {
@@ -263,7 +294,7 @@ index 2eb28402f..512d0c61c 100644
          drop(zip);
          fs::remove_dir_all(home).unwrap();
      }
-@@ -505,7 +661,17 @@ mod tests {
+@@ -505,7 +661,22 @@ mod tests {
              request_flush();
          }
          record_error("VK_ERROR_DEVICE_LOST");
@@ -278,6 +309,11 @@ index 2eb28402f..512d0c61c 100644
 +            )),
 +            &denied,
 +        );
++        let (full_sender, _full_receiver) = mpsc::sync_channel(0);
++        let dropped_before = DROPPED_SESSION_UPDATES.load(Ordering::Relaxed);
++        let mut full_session = json!({"phase":"queue_full"});
++        queue_session(&full_sender, &mut full_session);
++        assert!(DROPPED_SESSION_UPDATES.load(Ordering::Relaxed) > dropped_before);
          finish();
          let current: Value = serde_json::from_slice(
              &fs::read(home.join("performance/current-session.json")).unwrap(),
