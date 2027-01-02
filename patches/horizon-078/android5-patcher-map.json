@@ -904,7 +904,7 @@
       "file": "android5-packaging.py",
       "status": "active-diagnostic-workflow",
       "depends_on": [],
-      "reason": "Adapts the pinned Android package to API 22/GLES2 and packages the ABI-matched libc++ runtime for ARMv7/x86 legacy builds; fixture tests enforce idempotence and fail-closed metadata checks."
+      "reason": "Adapts the pinned Android package to API 22/GLES2, stages the ABI-matched libc++ runtime, and removes the optional API-26 DocumentsContract.Path/findDocumentPath override so the SAF provider remains loadable on Android 5; fixture tests enforce idempotence and fail-closed metadata/provider checks."
     },
     {
       "file": "android5-minecraft-cache-import.py",
