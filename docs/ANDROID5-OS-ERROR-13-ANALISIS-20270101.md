@@ -93,6 +93,19 @@ Las pruebas del parche cubren el hunk de `android_main.rs` tanto con el event lo
 - Confirmar si había una cuenta seleccionada, si `record_performance` estaba activado y si el perfil tenía mods/overlays activos.
 - En una reproducción futura, logcat desde antes de pulsar Play hasta el fallo, sin limpiar los logs previos.
 
+## 12. Guardado automático de diagnósticos en Downloads (2027-01-02)
+
+Se incorpora un espejo continuo de los registros propios de PavoHorizon hacia la carpeta pública `Download/HorizonAndroid` en Android 5.1/API 22. La app conserva su copia privada como fuente primaria y, una vez disponible el contexto JNI de la actividad, activa el espejo sin bloquear el hilo de UI.
+
+- `diagnostic.log`: registros `INFO`, `WARN` y `ERROR` de la app, incluidos los errores gestionados y las fases/operaciones que añada la instrumentación de Play. Se conserva un máximo aproximado de 4 MiB más un archivo rotado `diagnostic-previous.log`.
+- `current-session.json`: fase, contexto, métricas y último error estructurado de la sesión.
+- `android-error.txt`: se copia cuando existe y el escritor procesa una actualización de sesión.
+- Los registros se escriben también en el almacenamiento privado; un fallo al crear o escribir el espejo no debe detener el juego ni borrar la copia privada. Las líneas ERROR fuerzan `sync_data()` en ambos destinos.
+
+El directorio público se resuelve mediante `Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)`, no con una ruta `/sdcard` codificada. Android 5/API 22 concede el permiso `WRITE_EXTERNAL_STORAGE` declarado en el manifiesto al instalar la app. Esta ruta directa se limita deliberadamente a API 22: en versiones posteriores, el modelo de almacenamiento/permiso es distinto y se conserva el registro privado hasta implementar el espejo mediante MediaStore/SAF.
+
+La prueba local del patcher y su idempotencia pasan. **Pendiente:** validar el orden real de integración del parche en GitHub Actions, compilar el APK API-22 y comprobar en el dispositivo que los archivos aparecen y se actualizan en Downloads. No se ha instalado ni probado todavía una APK con este cambio; tampoco se recopila el logcat global de Android, solo los registros y metadatos propios de PavoHorizon.
+
 ## 8. Documentación externa
 
 - Rust `std::io::ErrorKind::PermissionDenied`: https://doc.rust-lang.org/std/io/enum.ErrorKind.html — la operación carece de privilegios necesarios.

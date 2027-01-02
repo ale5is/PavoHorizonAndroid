@@ -151,6 +151,7 @@
     "gles2-font-context-recovery.py",
     "android5-error-diagnostics.py",
     "android5-runtime-metrics-overlay.py",
+    "android5-download-logs.py",
     "android5-packaging.py",
     "android5-minecraft-cache-import.py"
   ],
@@ -216,6 +217,15 @@
         "android5-error-diagnostics.py"
       ],
       "reason": "Adds an always-visible, low-allocation Android HUD with measured app CPU usage from /proc CPU ticks, process RSS/physical RAM and rolling FPS; logs Game initialization and local world-open entry without recording world names or paths. Depends on contextual diagnostics so its Game heartbeat extends, rather than precedes, the initialized session."
+    },
+    {
+      "file": "android5-download-logs.py",
+      "status": "active-diagnostic-workflow",
+      "depends_on": [
+        "android5-error-diagnostics.py",
+        "android5-runtime-metrics-overlay.py"
+      ],
+      "reason": "Mirrors app INFO/WARN/ERROR logs and current-session/error metadata automatically to Download/HorizonAndroid on Android 5/API 22. Keeps private diagnostics authoritative, performs file I/O on the existing background writer, bounds the public log with one rotated file and leaves newer scoped-storage Android versions on the private path."
     },
     {
       "file": "gles2-entity-overlay-textures.py",
@@ -1419,6 +1429,11 @@
       "file": "check_android5_error_diagnostics.py",
       "runs_after": "android5-error-diagnostics.py",
       "purpose": "Checks exact Play-stage markers, filesystem operation capture, errno 13 reporting, redacted paths, WARN/ERROR coverage, nonblocking session delivery and export of android-error.txt."
+    },
+    {
+      "file": "test_android5_download_logs_patcher.py",
+      "runs_after": "android5-download-logs.py",
+      "purpose": "Tests the Android 5 public Downloads path resolution, existing manifest permission contract, asynchronous log/session mirroring, bounded rotation, critical-error sync, idempotence and fail-closed behavior."
     },
     {
       "file": "test_android5_packaging_patcher.py",
