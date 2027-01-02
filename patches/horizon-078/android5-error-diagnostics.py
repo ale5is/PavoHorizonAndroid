@@ -68,9 +68,9 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
-    # Apply after the generated Launcher/Game lifecycle but before the runtime
-    # metrics overlay. Both modify diagnostics.rs and android_main.rs; applying
-    # the overlay afterward preserves the structured error-report changes.
+    # Apply after the GLES2 probe bootstrap and generated Launcher/Game lifecycle,
+    # but before the runtime metrics overlay. The probe reshapes android_main.rs;
+    # the metrics overlay then layers onto the initialized diagnostics state.
     subprocess.run(
         ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
