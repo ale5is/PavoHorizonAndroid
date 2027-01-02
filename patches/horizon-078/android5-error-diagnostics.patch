@@ -241,7 +241,7 @@ index 2eb28402f..512d0c61c 100644
          if state.session["phase"] == phase && state.heartbeat.elapsed() < Duration::from_secs(5) {
              return;
          }
-@@ -207,7 +359,7 @@ pub fn record_error(error: &str) {
+@@ -217,7 +369,7 @@ pub fn record_error(error: &str) {
          state.session["last_handled_error"] =
              redact(&error.chars().take(4096).collect::<String>()).into();
          state.session["error_ms"] = timestamp().into();
