@@ -56,6 +56,15 @@ fn worker(dir: PathBuf, receiver: mpsc::Receiver<Event>) {
 pub fn log_line() {}
 pub fn record_error(error: &str) {
     if let Some(state) = STATE.lock().unwrap().as_mut() {
+        state.session["last_handled_error"] =
+            redact(&error.chars().take(4096).collect::<String>()).into();
+        state.session["error_ms"] = timestamp().into();
+        queue_session(&state.sender, &mut state.session);
+    }
+}
+fn record_operation_details(phase: &str, operation: &str, chain: Vec<String>) {
+    if let Some(state) = STATE.lock().unwrap().as_mut() {
+        state.session["last_error_chain"] = json!(chain);
         state.session["error_ms"] = timestamp().into();
         queue_session(&state.sender, &mut state.session);
     }
@@ -104,7 +113,12 @@ def verify(root: Path) -> None:
     main = paths[2].read_text(encoding="utf-8")
     assert "Event::Downloads(folder)" in diagnostics
     assert "diagnostic-previous.log" in diagnostics
+    assert "previous-diagnostic.log" in diagnostics
+    assert "previous-session.json" in diagnostics
     assert "sync_data()" in diagnostics
+    assert "{phase}/{operation}: {message}" in diagnostics
+    assert "Downloads diagnostics setup" in diagnostics
+    assert "sender.send(Event::Downloads(dir))" in diagnostics
     assert "current-session.json" in diagnostics
     assert "pub fn downloads_log_directory()" in gallery
     assert "std::result::Result<PathBuf, String>" in gallery

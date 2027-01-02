@@ -65,9 +65,9 @@ def test_android_main_hunk_accepts_generated_event_loop_shapes() -> None:
         target.parent.mkdir(parents=True)
         for index, source in enumerate(variants):
             prefix = "\n".join(f"// fixture padding {line}" for line in range(1, 275)) + "\n"
-            target.write_text(prefix + source, encoding="utf-8")
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
-                handle.write(section + "\n")
+            target.write_bytes((prefix + source).encode("utf-8"))
+            with tempfile.NamedTemporaryFile("wb", suffix=".patch", delete=False) as handle:
+                handle.write((section + "\n").encode("utf-8"))
                 patch_file = Path(handle.name)
             try:
                 subprocess.run(
@@ -120,48 +120,45 @@ def test_patch_hunks_are_ordered_and_non_overlapping() -> None:
         previous = (old_start, old_count, new_start, new_count)
 
 
-def test_three_way_merge_uses_the_generated_worktree_as_ours() -> None:
-    # Overlay scripts write the temporary checkout without updating its index.
-    # A three-way apply must reject that stale index, then merge cleanly once
-    # the generated source is staged as the current side.
-    with tempfile.TemporaryDirectory(prefix="pavo-three-way-index-") as temporary:
+def test_direct_patch_round_trips_generated_worktree(source_root: Path) -> None:
+    # The diagnostic patch is authored against the source after the preceding
+    # Android/GLES2 overlays. It must apply directly and must not depend on Git
+    # objects from the local port snapshot being present in the pinned clone.
+    with tempfile.TemporaryDirectory(prefix="pavo-direct-diagnostics-") as temporary:
         root = Path(temporary)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "config", "user.email", "pavo@example.invalid"], cwd=root, check=True)
-        subprocess.run(["git", "config", "user.name", "Pavo test"], cwd=root, check=True)
-        lines = [f"line {index}" for index in range(100)]
-        target = root / "sample.rs"
-        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        subprocess.run(["git", "add", "sample.rs"], cwd=root, check=True)
-        base = subprocess.check_output(["git", "hash-object", "sample.rs"], cwd=root, text=True).strip()
-        subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
-        lines[90] = "generated overlay change"
-        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        patched = [f"line {index}" for index in range(100)]
-        patched[49] = "patched diagnostics change"
-        temporary_target = root / "patched.rs"
-        temporary_target.write_text("\n".join(patched) + "\n", encoding="utf-8")
-        result = subprocess.check_output(["git", "hash-object", "patched.rs"], cwd=root, text=True).strip()
-        patch = root / "change.patch"
-        patch.write_text(
-            f"diff --git a/sample.rs b/sample.rs\nindex {base}..{result} 100644\n"
-            "--- a/sample.rs\n+++ b/sample.rs\n"
-            "@@ -47,7 +47,7 @@\n"
-            " line 46\n line 47\n line 48\n-line 49\n"
-            "+patched diagnostics change\n line 50\n line 51\n line 52\n",
-            encoding="utf-8",
-        )
-        stale = subprocess.run(
-            ["git", "apply", "--3way", "--check", str(patch)],
-            cwd=root, capture_output=True, text=True,
-        )
-        if stale.returncode == 0 or "does not match index" not in stale.stderr:
-            raise AssertionError("three-way preflight must expose the stale generated-source index")
-        subprocess.run(["git", "add", "sample.rs"], cwd=root, check=True)
-        subprocess.run(["git", "apply", "--3way", str(patch)], cwd=root, check=True)
-        merged = target.read_text(encoding="utf-8")
-        if "patched diagnostics change" not in merged or "generated overlay change" not in merged:
-            raise AssertionError("three-way merge lost either the diagnostics patch or generated overlay")
+        expected: dict[str, bytes] = {}
+        for relative in MODULE.MARKERS:
+            source = source_root / relative
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = source.read_bytes().replace(b"\r\n", b"\n")
+            target.write_bytes(data)
+            expected[relative] = data
+        patch = root.parent / f"{root.name}.patch"
+        patch.write_bytes(PATCH.read_bytes().replace(b"\r\n", b"\n"))
+        try:
+            subprocess.run(
+                ["git", "apply", "--reverse", "--check", "--whitespace=error", str(patch)],
+                cwd=root, check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                ["git", "apply", "--reverse", "--whitespace=error", str(patch)],
+                cwd=root, check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                ["git", "apply", "--check", "--whitespace=error", str(patch)],
+                cwd=root, check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                ["git", "apply", "--whitespace=error", str(patch)],
+                cwd=root, check=True, capture_output=True, text=True,
+            )
+            for relative, data in expected.items():
+                actual = (root / relative).read_bytes().replace(b"\r\n", b"\n")
+                if actual != data:
+                    raise AssertionError(f"direct diagnostics patch round-trip changed {relative}")
+        finally:
+            patch.unlink(missing_ok=True)
 
 
 def test_diagnostics_patch_matches_pinned_upstream_mutex_anchor() -> None:
@@ -197,7 +194,7 @@ def main() -> None:
     assert before == after, "second patcher run changed source bytes"
     test_android_main_hunk_accepts_generated_event_loop_shapes()
     test_patch_hunks_are_ordered_and_non_overlapping()
-    test_three_way_merge_uses_the_generated_worktree_as_ours()
+    test_direct_patch_round_trips_generated_worktree(root)
     test_session_queue_is_nonblocking()
     print("Android 5 error-diagnostics patcher idempotence and event-loop integration: PASS")
 

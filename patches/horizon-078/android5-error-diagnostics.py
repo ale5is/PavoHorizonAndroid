@@ -68,25 +68,18 @@ def apply(root: Path) -> bool:
         raise SystemExit("Android 5 error-diagnostics patch is only partially present; refusing to layer another copy")
     if not PATCH.is_file():
         raise SystemExit(f"Missing diagnostics patch: {PATCH}")
-    # Every preceding overlay edits this temporary checkout through scripts that
-    # write files directly, leaving Git's index at the pinned upstream revision.
-    # git apply --3way requires the index to represent the current side of the
-    # merge. Synchronize only files touched by this patch before asking Git to
-    # merge the pinned patch base with the generated Android 5 source.
+    # This patch is authored against the generated source *after* the preceding
+    # Android/GLES2 overlays. Its index blob IDs are not objects in the clean
+    # pinned Horizon clone for files those overlays have already rewritten.
+    # Apply directly to that exact generated worktree; do not ask Git for a
+    # three-way merge against unavailable pre-overlay blobs.
     subprocess.run(
-        ["git", "add", "--", *MARKERS.keys()],
-        cwd=root,
-        check=True,
-    )
-    # Keep the preflight and apply identical: no direct-apply fallback and no
-    # partial success if any file cannot be merged.
-    subprocess.run(
-        ["git", "apply", "--3way", "--check", "--whitespace=error", str(PATCH)],
+        ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )
     subprocess.run(
-        ["git", "apply", "--3way", "--whitespace=error", str(PATCH)],
+        ["git", "apply", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )

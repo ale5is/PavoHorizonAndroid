@@ -3593,7 +3593,7 @@ allocation. No silent omission or fake fallback.
 ### 39.3 Unit C — metadata-complete terrain and LOD residency
 
 **Owners:** upstream `game.rs` pending uploads and
-`horizon-client-render/src/gfx/streaming.rs`, `mesher.rs`,
+`horizon-client-render/src/streaming.rs`, `mesher.rs`,
 `chunk.rs`, `gfx/resident.rs`; patched Android adapters
 `gles2-native-stream-adapter.py`, `gles2-native-lod-queue.py`;
 native `horizon_terrain_adapter.{h,cpp}` and
@@ -6843,9 +6843,9 @@ evidence must be reported independently:
   shader and native compile checks validate that sample and the device's
   GLES2 capabilities only.
 - The generated Horizon source produced by `patches/horizon-078` contains a
-  partial Runtime/Frame v1 path. `game/gles2_game_backend.rs` implements
+  partial Runtime/Frame v1 path. `patches/horizon-078/game/gles2_game_backend.rs` implements
   `GameRendererBackend::render_game_frame`,
-  `game/gles2_game_runtime_adapter.rs` adapts the Game frame call to Runtime,
+  `patches/horizon-078/game/gles2_game_runtime_adapter.rs` adapts the Game frame call to Runtime,
   and `gles2-native-build.py` validates and consumes the supported Frame data
   before issuing GLES2 draws. This source path is materially beyond the
   synthetic NativeActivity demo, but it is not yet installed in a live Game.

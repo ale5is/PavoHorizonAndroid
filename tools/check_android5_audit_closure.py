@@ -733,9 +733,19 @@ def check_document_path_references(generated_paths: dict[str, dict], pinned_sour
     checked: set[tuple[str, str]] = set()
     for document_path in documents:
         content = document_path.read_text(encoding="utf-8")
+        # Triple-backtick fence labels (for example `powershell`) are Markdown
+        # syntax, not literal file paths. Remove fence marker lines before
+        # scanning inline-code path references.
+        content = re.sub(r"(?m)^\s*```[A-Za-z0-9_-]*\s*$", "", content)
         for raw in re.findall(r"`([^`]+)`", content):
             token = raw.strip().replace("\\", "/")
             if not token.lower().endswith(suffixes) or "/" not in token:
+                continue
+            # Bare `name.h/.cpp` pairs in architecture tables describe a
+            # logical header/source unit, not a repository-relative path.
+            if re.fullmatch(r"[^/]+\.(?:h|cpp)/\.(?:cpp|h)", token):
+                continue
+            if "::" in token:
                 continue
             if any(part in token for part in ("...", "*", "{", "}", "<", ">", "$", "://")):
                 continue
@@ -760,7 +770,11 @@ def check_document_path_references(generated_paths: dict[str, dict], pinned_sour
                     normalized = "crates/" + normalized
                 if normalized.startswith("horizon-client/"):
                     normalized = "crates/" + normalized
-                if normalized in generated_paths:
+                generated_root = next((
+                    path for path in generated_paths
+                    if normalized == path or normalized.startswith(path.rstrip("/") + "/")
+                ), None)
+                if generated_root is not None:
                     if (upstream / normalized).exists():
                         fail(f"generated path unexpectedly exists in pinned upstream source: {normalized}")
                     continue
@@ -800,6 +814,28 @@ def check_patcher_map() -> tuple[int, int]:
     svc_path = ROOT / data["separate_feature_workflow"]
     workflow = workflow_path.read_text(encoding="utf-8")
     svc_workflow = svc_path.read_text(encoding="utf-8")
+    # Ordering checks must inspect executable `run:` blocks only. A validator
+    # name may also appear earlier in the workflow's `paths` trigger filters;
+    # that is not an invocation and must not be mistaken for execution order.
+    workflow_run_lines: list[str] = []
+    in_run = False
+    run_indent = 0
+    for line in workflow.splitlines():
+        if not in_run:
+            match = re.match(r"^(\s*)run:\s*(.*)$", line)
+            if not match:
+                continue
+            run_indent = len(match.group(1))
+            value = match.group(2).strip()
+            if value and value not in {"|", ">", "|-", ">-"}:
+                workflow_run_lines.append(value)
+            in_run = True
+            continue
+        if line.strip() and len(line) - len(line.lstrip()) <= run_indent:
+            in_run = False
+            continue
+        workflow_run_lines.append(line)
+    workflow_runs = "\n".join(workflow_run_lines)
     for watched_path in (
         "tools/android5_vendor.py", "upstream/horizon-078/**", "UPSTREAM.md",
         ".gitmodules", ".github/workflows/svc-client-check.yml",
@@ -864,9 +900,9 @@ def check_patcher_map() -> tuple[int, int]:
             fail(f"validation tool {filename} has an unresolved patcher prerequisite: {dependency}")
         patcher_call = f"python3 patches/horizon-078/{dependency}"
         validator_call = f"python3 tools/{filename}"
-        if patcher_call not in workflow or validator_call not in workflow:
+        if patcher_call not in workflow_runs or validator_call not in workflow_runs:
             fail(f"validation tool {filename} is not invoked with its prerequisite in the diagnostic workflow")
-        if workflow.find(validator_call) < workflow.find(patcher_call):
+        if workflow_runs.find(validator_call) < workflow_runs.find(patcher_call):
             fail(f"validation tool {filename} runs before its patcher prerequisite {dependency}")
 
     # Check dependency cycles for the complete patcher graph.

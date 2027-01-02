@@ -47,7 +47,7 @@ diff --git a/crates/horizon-client/src/android/diagnostics.rs b/crates/horizon-c
 index 2eb28402f..512d0c61c 100644
 --- a/crates/horizon-client/src/android/diagnostics.rs
 +++ b/crates/horizon-client/src/android/diagnostics.rs
-@@ -19,16 +19,23 @@
+@@ -19,17 +19,24 @@
  const LOG_LIMIT: u64 = 512 * 1024;
  const FILE_LIMIT: u64 = 256 * 1024;
  const BUNDLE_LIMIT: usize = 4 * 1024 * 1024;
@@ -71,6 +71,7 @@ index 2eb28402f..512d0c61c 100644
 +        DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed);
 +    }
 +}
+ pub fn timestamp() -> u64 {
 @@ -141,6 +148,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
  }
  /// Called by the logger; never waits for disk, the state lock or a full queue.
@@ -213,12 +214,7 @@ index 2eb28402f..512d0c61c 100644
  fn memory() -> Value {
      let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
      let mut values = serde_json::Map::new();
-@@ -207,10 +342,27 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
-         state.session["updated_ms"] = timestamp().into();
-         state.session["dropped_log_lines"] = DROPPED_LOGS.load(Ordering::Relaxed).into();
-+        state.session["dropped_session_updates"] = DROPPED_SESSION_UPDATES.load(Ordering::Relaxed).into();
-         state.session["context"] = context();
-         let _ = state.sender.try_send(Event::Session(state.session.clone()));
+@@ -191,6 +326,22 @@
          Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
      };
      if let Some(state) = guard.as_mut() {
@@ -241,7 +237,15 @@ index 2eb28402f..512d0c61c 100644
          if state.session["phase"] == phase && state.heartbeat.elapsed() < Duration::from_secs(5) {
              return;
          }
-@@ -217,7 +369,7 @@ pub fn record_error(error: &str) {
+@@ -198,6 +349,7 @@
+         state.session["phase"] = phase.into();
+         state.session["updated_ms"] = timestamp().into();
+         state.session["dropped_log_lines"] = DROPPED_LOGS.load(Ordering::Relaxed).into();
++        state.session["dropped_session_updates"] = DROPPED_SESSION_UPDATES.load(Ordering::Relaxed).into();
+         state.session["context"] = context();
+         let _ = state.sender.try_send(Event::Session(state.session.clone()));
+     }
+@@ -207,6 +359,6 @@ pub fn record_error(error: &str) {
          state.session["last_handled_error"] =
              redact(&error.chars().take(4096).collect::<String>()).into();
          state.session["error_ms"] = timestamp().into();
@@ -249,7 +253,6 @@ index 2eb28402f..512d0c61c 100644
 +        queue_session(&state.sender, &mut state.session);
      }
  }
- pub fn finish() {
 @@ -309,7 +461,8 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
      let stage = path.with_extension("partial");
      let result = (|| -> Result<(), Box<dyn std::error::Error>> {

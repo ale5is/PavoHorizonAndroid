@@ -95,16 +95,17 @@ Las pruebas del parche cubren el hunk de `android_main.rs` tanto con el event lo
 
 ## 12. Guardado automático de diagnósticos en Downloads (2027-01-02)
 
-Se incorpora un espejo continuo de los registros propios de PavoHorizon hacia la carpeta pública `Download/HorizonAndroid` en Android 5.1/API 22. La app conserva su copia privada como fuente primaria y, una vez disponible el contexto JNI de la actividad, activa el espejo sin bloquear el hilo de UI.
+Se incorpora un espejo continuo de los registros propios de PavoHorizon hacia la carpeta pública `Download/HorizonAndroid` en Android 5.1/API 22. La app conserva su copia privada como fuente primaria y, una vez disponible el contexto JNI de la actividad, activa el espejo desde un hilo de preparación separado; el envío del evento al escritor no bloquea el hilo de UI ni se pierde por una colisión momentánea de `try_lock`.
 
 - `diagnostic.log`: registros `INFO`, `WARN` y `ERROR` de la app, incluidos los errores gestionados y las fases/operaciones que añada la instrumentación de Play. Se conserva un máximo aproximado de 4 MiB más un archivo rotado `diagnostic-previous.log`.
 - `current-session.json`: fase, contexto, métricas y último error estructurado de la sesión.
 - `android-error.txt`: se copia cuando existe y el escritor procesa una actualización de sesión.
+- `previous-diagnostic.log` y `previous-session.json`: copia de los archivos privados de la sesión anterior cuando se activa el espejo.
 - Los registros se escriben también en el almacenamiento privado; un fallo al crear o escribir el espejo no debe detener el juego ni borrar la copia privada. Las líneas ERROR fuerzan `sync_data()` en ambos destinos.
 
 El directorio público se resuelve mediante `Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)`, no con una ruta `/sdcard` codificada. Android 5/API 22 concede el permiso `WRITE_EXTERNAL_STORAGE` declarado en el manifiesto al instalar la app. Esta ruta directa se limita deliberadamente a API 22: en versiones posteriores, el modelo de almacenamiento/permiso es distinto y se conserva el registro privado hasta implementar el espejo mediante MediaStore/SAF.
 
-La prueba local del patcher y su idempotencia pasan. **Pendiente:** validar el orden real de integración del parche en GitHub Actions, compilar el APK API-22 y comprobar en el dispositivo que los archivos aparecen y se actualizan en Downloads. No se ha instalado ni probado todavía una APK con este cambio; tampoco se recopila el logcat global de Android, solo los registros y metadatos propios de PavoHorizon.
+La prueba del patcher, su idempotencia y la integración real en el árbol generado pasan: se reprodujeron en un clon limpio fijado al commit upstream las 63 invocaciones de patchers previas al diagnóstico, luego el parche de diagnóstico, el overlay FPS/CPU/RAM y el espejo Downloads. También pasan los round-trips de aplicación directa, el checker de diagnóstico y el test de Descargas. El audit de source-map cierra con PASS. **Pendiente:** ejecutar el workflow de GitHub sobre el commit publicado, compilar el APK API-22 y comprobar en el dispositivo que los archivos aparecen y se actualizan en Downloads. No se ha instalado ni probado todavía una APK con este cambio; tampoco se recopila el logcat global de Android, solo los registros y metadatos propios de PavoHorizon.
 
 ## 8. Documentación externa
 
@@ -184,13 +185,8 @@ Repositorio inspeccionado en `43483e528fb4d217844d69f5b02180e7a6ee5f26`. La impl
 
 ### 11.4. Observación nueva comunicada por el usuario
 
-El usuario informa que tampoco pudo enviar/entregar el registro y volvió a ver el mismo texto de error 13. No se ha confirmado aún si:
-- A) Play sigue mostrando EACCES y el ZIP no llega a generarse;
-- B) el ZIP se genera, pero abrir Reports/SAF o compartirlo falla;
-- C) la propia exportación del ZIP devuelve EACCES.
+El usuario confirmó que observa el error 13 en ambos caminos: al pulsar Play Minecraft y al exportar/enviar el registro. Esto confirma dos síntomas, no que compartan una causa raíz. El ZIP/SAF sigue siendo un camino distinto del preflight de Play; por eso se incorpora un espejo automático a Downloads para no depender de exportar o compartir el ZIP para recuperar los registros.
 
-Son rutas distintas y requieren arreglos distintos. No se declara que el error de Play y el fallo al enviar el registro tengan una causa común.
-
-**Próxima evidencia discriminante:** confirmar si el error aparece al pulsar Play o al pulsar Export/Send/Open Reports, y conservar el texto Java completo si aparece una excepción. Si el usuario no puede enviar el ZIP, el siguiente build de diagnóstico debe presentar en pantalla la fase/operación/ruta/error directamente y ofrecer copia de texto, sin depender de crear o compartir otro archivo.
+**Próxima evidencia discriminante:** recuperar `diagnostic.log`, `current-session.json` y los informes previos directamente desde Downloads. Para Play, usar `phase + operation + path + raw_os_error`; para exportación/SAF, conservar además la excepción Java y la operación del provider si vuelve a fallar.
 
 **Estado:** casos similares investigados y contrastados con el código fijado; causa raíz del EACCES de Play y del fallo de entrega del registro siguen abiertas; no se cambió el runtime ni se hizo build/dispositivo en esta investigación.

@@ -150,11 +150,28 @@ pub fn downloads_log_directory() -> std::result::Result<PathBuf, String> {
                         let result = (|| -> io::Result<(File, u64)> {
                             fs::create_dir_all(&folder)?;
                             let path = folder.join("diagnostic.log");
+                            let private_log = dir.join("diagnostic.log");
+                            let existing_size = fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
+                            let incoming_size = fs::metadata(&private_log)?.len();
+                            if existing_size + incoming_size + 128 > 4 * 1024 * 1024 && path.is_file() {
+                                let previous = folder.join("diagnostic-previous.log");
+                                let _ = fs::remove_file(&previous);
+                                fs::rename(&path, previous)?;
+                            }
                             let mut output = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-                            let mut input = File::open(dir.join("diagnostic.log"))?;
+                            let mut input = File::open(&private_log)?;
                             io::copy(&mut input, &mut output)?;
                             writeln!(output, "{} [INFO] diagnostics: automatic Downloads mirror active", timestamp())?;
                             let size = output.metadata()?.len();
+                            for (name, destination) in [
+                                ("previous-diagnostic.log", "previous-diagnostic.log"),
+                                ("previous-session.json", "previous-session.json"),
+                            ] {
+                                let previous = dir.join(name);
+                                if previous.is_file() {
+                                    let _ = fs::copy(previous, folder.join(destination));
+                                }
+                            }
                             Ok((output, size))
                         })();
                         match result {
@@ -194,14 +211,22 @@ pub fn downloads_log_directory() -> std::result::Result<PathBuf, String> {
         "/// Called by the logger; never waits for disk, the state lock or a full queue.\n",
         """/// Enable the public Downloads mirror without blocking the Android/UI thread.
 pub fn set_downloads_dir(dir: PathBuf) {
-    let guard = match STATE.try_lock() {
-        Ok(guard) => guard,
-        Err(std::sync::TryLockError::WouldBlock) => return,
-        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-    };
-    if let Some(state) = guard.as_ref()
-        && state.sender.try_send(Event::Downloads(dir)).is_err()
-    {
+    let result = std::thread::Builder::new()
+        .name("Downloads diagnostics setup".into())
+        .spawn(move || {
+            let sender = {
+                let guard = STATE.lock().unwrap_or_else(|error| error.into_inner());
+                guard.as_ref().map(|state| state.sender.clone())
+            };
+            let Some(sender) = sender else {
+                DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed);
+                return;
+            };
+            if sender.send(Event::Downloads(dir)).is_err() {
+                DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+    if result.is_err() {
         DROPPED_SESSION_UPDATES.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -212,14 +237,32 @@ pub fn set_downloads_dir(dir: PathBuf) {
     )
     source["diagnostics"] = once(
         source["diagnostics"],
-        """        state.session["error_ms"] = timestamp().into();
+        """        state.session["last_handled_error"] =
+            redact(&error.chars().take(4096).collect::<String>()).into();
+        state.session["error_ms"] = timestamp().into();
         queue_session(&state.sender, &mut state.session);
 """,
-        """        state.session["error_ms"] = timestamp().into();
+        """        state.session["last_handled_error"] =
+            redact(&error.chars().take(4096).collect::<String>()).into();
+        state.session["error_ms"] = timestamp().into();
         let _ = state.sender.try_send(Event::Log(format!("{} [ERROR] handled: {}", timestamp(), redact(error))));
         queue_session(&state.sender, &mut state.session);
 """,
         "include handled errors in the automatic log stream",
+    )
+    source["diagnostics"] = once(
+        source["diagnostics"],
+        """        state.session["last_error_chain"] = json!(chain);
+        state.session["error_ms"] = timestamp().into();
+        queue_session(&state.sender, &mut state.session);
+""",
+        """        let message = chain.first().cloned().unwrap_or_else(|| "operation failed".into());
+        state.session["last_error_chain"] = json!(chain);
+        state.session["error_ms"] = timestamp().into();
+        let _ = state.sender.try_send(Event::Log(format!("{} [ERROR] {phase}/{operation}: {message}", timestamp())));
+        queue_session(&state.sender, &mut state.session);
+""",
+        "include structured filesystem operation errors in the automatic log stream",
     )
     source["android_main"] = once(
         source["android_main"],
@@ -238,7 +281,12 @@ pub fn set_downloads_dir(dir: PathBuf) {
             "Event::Downloads(folder)",
             "pub fn set_downloads_dir(dir: PathBuf)",
             "diagnostic-previous.log",
+            "previous-diagnostic.log",
+            "previous-session.json",
             "automatic Downloads mirror active",
+            "{phase}/{operation}: {message}",
+            "Downloads diagnostics setup",
+            "sender.send(Event::Downloads(dir))",
         ),
         "gallery": ("pub fn downloads_log_directory()", "android/os/Environment", 'join("HorizonAndroid")'),
         "android_main": ("diagnostics::set_downloads_dir(directory)",),
