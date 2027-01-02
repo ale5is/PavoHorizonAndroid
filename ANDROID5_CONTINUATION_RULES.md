@@ -43,3 +43,7 @@ Este archivo contiene las reglas específicas de esta rama. **Además, todo trab
 ## Validación obligatoria del importador de recursos Minecraft
 
 Los cambios en el importador/exportador del caché Minecraft 26.3, SAF o empaquetado de recursos deben validarse con un APK ARMv7/API 22 real. Una ejecución estática que omita los pasos de APK no cierra esa validación. Para disparar el empaquetado en GitHub Actions, usar el marcador `[android5-apk-validation]` en el mensaje del commit; mantener x86 desactivado salvo que se solicite por separado. Verificar que el artefacto corresponda al SHA exacto del commit y probarlo en el AVD Android 5 de Minecraft antes de reemplazar la compilación vigente.
+
+## Solicitud explícita de compilación — 2027-01-02
+
+El usuario autorizó compilar mediante GitHub Actions el APK público ARMv7 para Android 5.1/API 22, GLES2, sobre el HEAD que contiene el guardado automático de diagnósticos en Descargas. Mantener x86 desactivado. La compilación no autoriza instalar ni probar en la TV/dispositivo físico.
