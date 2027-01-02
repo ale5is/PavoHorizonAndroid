@@ -1379,6 +1379,10 @@
       "file": "check_android5_error_diagnostics.py",
       "runs_after": "android5-error-diagnostics.py",
       "purpose": "Checks exact Play-stage markers, filesystem operation capture, errno 13 reporting, redacted paths, WARN/ERROR coverage, nonblocking session delivery and export of android-error.txt."
+    },
+    {
+      "file": "test_android5_packaging_patcher.py",
+      "purpose": "Tests API-22/GLES2 packaging adaptation, removal of the optional API-26 DocumentsContract.Path override, idempotence and fail-closed behavior; runs without building an APK."
     }
   ]
 }
