@@ -54,7 +54,7 @@ index 2eb28402f..512d0c61c 100644
  static DROPPED_LOGS: AtomicU64 = AtomicU64::new(0);
 +static DROPPED_SESSION_UPDATES: AtomicU64 = AtomicU64::new(0);
  static STATE: Mutex<Option<State>> = Mutex::new(None);
- static EARLY: Mutex<VecDeque<String>> = VecDeque::new();
+ static EARLY: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
  struct State {
      sender: mpsc::SyncSender<Event>,
      session: Value,
