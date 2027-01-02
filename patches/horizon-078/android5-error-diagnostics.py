@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Install contextual Android 5 Play/filesystem diagnostics before the runtime metrics overlay.
 
-The checked-in patch is based on the generated Launcher/Game lifecycle. The metrics
-overlay runs afterward and layers its heartbeat/device/FPS additions onto these changes;
-both patchers touch diagnostics.rs and android_main.rs, so their order is intentional."""
+The checked-in patch follows the generated GLES2 probe and Launcher/Game lifecycle.
+It keeps session writes nonblocking and the metrics overlay runs afterward, layering
+its heartbeat/device/FPS additions onto the initialized diagnostics state."""
+
 from __future__ import annotations
 
 import argparse
@@ -15,6 +16,9 @@ MARKERS = {
     "crates/horizon-client/src/android/diagnostics.rs": (
         "pub fn record_operation_error(",
         "pub fn error_report(",
+        "fn queue_session(",
+        "sender.try_send(Event::Session(session.clone()))",
+        "DROPPED_SESSION_UPDATES",
         '"android-error.txt"',
     ),
     "crates/horizon-client/src/android/launcher.rs": (
