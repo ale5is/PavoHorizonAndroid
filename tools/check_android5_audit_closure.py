@@ -838,6 +838,17 @@ def check_patcher_map() -> tuple[int, int]:
         if status in {"deferred-required", "deferred-optional"} and (filename in actual_order or f"patches/horizon-078/{filename}" in svc_workflow):
             fail(f"deferred patcher {filename} is already invoked; update its workflow status")
 
+    order_position = {filename: index for index, filename in enumerate(actual_order)}
+    for item in patchers:
+        filename = item["file"]
+        if item.get("status") != "active-diagnostic-workflow":
+            continue
+        for dependency in item.get("depends_on", []):
+            if dependency in order_position and order_position[dependency] >= order_position[filename]:
+                fail(
+                    f"patcher workflow order is not topological: {filename} runs before dependency {dependency}"
+                )
+
     validation_tools = data.get("validation_tools", [])
     validation_files = [item.get("file") for item in validation_tools]
     if len(validation_files) != len(set(validation_files)):
