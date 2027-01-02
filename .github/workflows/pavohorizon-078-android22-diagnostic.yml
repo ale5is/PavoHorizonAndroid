@@ -840,9 +840,9 @@ jobs:
           cargo test -p horizon-client-render --lib gles2_hud::tests::font_recovery_invalidations_coalesce_and_can_retry
           cargo test -p horizon-client-render --lib font::tests::a_rebuilt_atlas_gets_its_glyphs_again
 
-      # Install contextual diagnostics before the metrics overlay. Both patchers touch
-      # diagnostics.rs and android_main.rs; the overlay is designed to layer on this state.
-      - name: Capture exact Android 5 Play and filesystem failure context
+      # Apply after GLES2 probe bootstrap and Launcher/Game lifecycle generation;
+      # the metrics overlay must layer on the initialized, nonblocking diagnostics state.
+      - name: Apply and test nonblocking Android 5 Play diagnostics
         run: |
           python3 patches/horizon-078/android5-error-diagnostics.py "$RUNNER_TEMP/horizon-078"
           python3 tools/test_android5_error_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
