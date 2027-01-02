@@ -76,7 +76,7 @@ No cambiar permisos ni mover datos como primera medida. Corregir primero el diag
 6. El exportador ahora incluye `android-error.txt` desde el directorio privado raíz, manteniendo la lista permitida; se añadió una prueba de contenido.
 7. El inicio de un nuevo intento `play_requested` limpia metadatos de error anteriores para evitar atribuir al nuevo intento una operación fallida de la sesión previa.
 8. Las actualizaciones críticas de fase y error no bloquean el hilo de Android: se envían con `try_send`; las pérdidas se reflejan en `dropped_session_updates` y en el informe local.
-8. Se añadió `android5-error-diagnostics.patch` y su instalador idempotente para reconstruir estos cambios sobre el checkout upstream limpio que usa GitHub Actions; el workflow ejecuta el instalador, su prueba de idempotencia, el checker estático y rustfmt de análisis antes del gate GLES2. No se usa el marcador de APK ni se activa la compilación de APK.
+9. Se añadió `android5-error-diagnostics.patch` y su instalador idempotente para reconstruir estos cambios sobre el checkout upstream limpio que usa GitHub Actions; el workflow ejecuta el instalador, su prueba de idempotencia, el checker estático y rustfmt de análisis antes del gate GLES2. No se usa el marcador de APK ni se activa la compilación de APK.
 
 No se añadieron backtraces completos ni metadatos de propietario/mode del filesystem: no son necesarios para obtener el primer dato discriminante y podrían exponer rutas/detalles adicionales. Las rutas almacenadas en el ZIP se redactan.
 
