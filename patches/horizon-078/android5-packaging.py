@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Adapt upstream Android packaging metadata and compiler API floor to Android 5/GLES2."""
+"""Adapt Android packaging and remove API-26-only SAF provider linkage for Android 5/GLES2."""
 from pathlib import Path
 import os
 import sys
