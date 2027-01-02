@@ -137,7 +137,7 @@ def test_three_way_merge_uses_the_generated_worktree_as_ours() -> None:
         subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
         lines[90] = "generated overlay change"
         target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
-        patched = list(lines)
+        patched = [f"line {index}" for index in range(100)]
         patched[49] = "patched diagnostics change"
         temporary_target = root / "patched.rs"
         temporary_target.write_text("\\n".join(patched) + "\\n", encoding="utf-8")
