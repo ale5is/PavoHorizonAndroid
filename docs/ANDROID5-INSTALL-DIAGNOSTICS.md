@@ -29,3 +29,7 @@ Both files are included in the existing APK artifact. They make later builds com
 The new patcher runs after the existing Android error-diagnostics and Downloads-mirror patchers, against the exact pinned Horizon 0.7.8 checkout. Its isolated test copies the two pinned upstream installer files, applies the patch, checks required event anchors, and verifies idempotence. The workflow then runs rustfmt on both modified Rust files before the ARMv7 APK build gate.
 
 This is diagnostic instrumentation, not a claim that Android error 13 is already fixed. The next APK is intended to identify the precise operation if the error recurs.
+
+## Shared library logger
+
+The installer is part of the `horizon-client` library, not the Android NativeActivity binary. Its filesystem instrumentation therefore uses a small cross-platform library diagnostics module instead of reaching into the binary's private Android module. The library logger records the redacted final path components, operation, nested error chain, `ErrorKind` and `raw_os_error` through the global logger. On Android, that global logger is mirrored into the persistent diagnostic log; host tests compile and exercise the same module.

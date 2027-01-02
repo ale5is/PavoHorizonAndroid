@@ -985,7 +985,7 @@
         "android5-error-diagnostics.py",
         "android5-download-logs.py"
       ],
-      "reason": "Adds per-file cache/download instrumentation to the exact pinned Minecraft 26.3 installer after the shared diagnostic API and Downloads mirror exist. Records cache hits/misses, retry/HTTP/write/flush/sync/SHA-1/rename timings and preserves the original I/O error, errno and path; worker and file indices prevent concurrent failures from collapsing into an untraceable string."
+      "reason": "Adds per-file cache/download instrumentation to the exact pinned Minecraft 26.3 installer after the shared diagnostic API and Downloads mirror exist. Records cache hits/misses, retry/HTTP/write/flush/sync/SHA-1/rename timings and preserves the original I/O error, errno and path; worker and file indices prevent concurrent failures from collapsing into an untraceable string. Adds a cross-platform horizon-client library diagnostics module because the installer is compiled in the library and cannot call the Android NativeActivity binary's private diagnostics module; it logs the operation, redacted path, ErrorKind, errno and cause chain through the global logger on Android and host."
     }
   ],
   "module_sources": [

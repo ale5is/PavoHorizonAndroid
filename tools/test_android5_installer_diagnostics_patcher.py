@@ -20,6 +20,8 @@ def main() -> None:
     relatives = [
         "crates/horizon-client/src/official_install.rs",
         "crates/horizon-client/src/official_install_cache.rs",
+        "crates/horizon-client/src/lib.rs",
+        "crates/horizon-client/src/diagnostics.rs",
     ]
     with tempfile.TemporaryDirectory(prefix="pavo-installer-diagnostics-") as temp:
         root = Path(temp)
@@ -28,7 +30,10 @@ def main() -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source_root / relative, target)
 
-        install_path, cache_path = (root / item for item in relatives)
+        install_path = root / relatives[0]
+        cache_path = root / relatives[1]
+        lib_path = root / relatives[2]
+        diagnostics_path = root / relatives[3]
         before_install = install_path.read_bytes()
         before_cache = cache_path.read_bytes()
         already_patched = b"ANDROID5_INSTALL_EVENT event=file_check_begin" in before_install
@@ -52,17 +57,39 @@ def main() -> None:
             "install_plan",
             "sync_partial_file",
             "rename_verified_partial",
+            "event=client_jar_open_failed",
+            "event=client_entry_mkdir_failed",
+            "event=client_entry_create_failed",
+            "event=client_entry_read_failed",
+            "event=client_entry_write_failed",
+            "event=asset_extracted",
+            "event=engine_data_extract_failed",
+            "fn diagnostic_fs",
+            "activate_prepared_install",
+            "write_prepared_asset_index",
+            "filesystem_operation_failed",
+            "create_download_cache_root",
+            "migrate_legacy_download_cache",
         ]
         missing = [marker for marker in required if marker not in install]
         if missing:
             raise AssertionError(f"installer patch missing markers: {missing}")
+        library = lib_path.read_text(encoding="utf-8")
+        diagnostics = diagnostics_path.read_text(encoding="utf-8")
+        library_missing = [marker for marker in ("pub mod diagnostics;",) if marker not in library]
+        diagnostics_missing = [marker for marker in ("pub fn record_operation_error(", "pub fn redact(", "raw_os_error") if marker not in diagnostics]
+        if library_missing or diagnostics_missing:
+            raise AssertionError(f"library diagnostics API missing: lib={library_missing}, module={diagnostics_missing}")
         if "event=cache_input_open_failed" not in cache or "open_installation_input" not in cache:
             raise AssertionError("cache input failures do not preserve operation and path")
         patched_install = install_path.read_bytes()
         patched_cache = cache_path.read_bytes()
+        patched_lib = lib_path.read_bytes()
+        patched_diagnostics = diagnostics_path.read_bytes()
         if MODULE.apply(root):
             raise AssertionError("second patch application changed the source")
-        if install_path.read_bytes() != patched_install or cache_path.read_bytes() != patched_cache:
+        if (install_path.read_bytes() != patched_install or cache_path.read_bytes() != patched_cache
+                or lib_path.read_bytes() != patched_lib or diagnostics_path.read_bytes() != patched_diagnostics):
             raise AssertionError("second patch application was not byte-identical")
         if patched_install == before_install and not already_patched:
             raise AssertionError("fresh patch application did not modify installer source")

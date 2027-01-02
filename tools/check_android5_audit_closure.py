@@ -213,6 +213,8 @@ REQUIRED_FILES = [
     "tools/test_android5_installer_diagnostics_patcher.py",
     "tools/android5_build_profile.py",
     "docs/ANDROID5-INSTALL-DIAGNOSTICS.md",
+    "patches/horizon-078/android5-game-arguments-diagnostics.py",
+    "tools/test_android5_game_arguments_diagnostics_patcher.py",
     "patches/horizon-078/ANDROID5-GLES2-BACKEND-CONTRACT.md",
     "patches/horizon-078/ANDROID5-EGL-LIFECYCLE-CONTRACT.md",
     "patches/horizon-078/ANDROID5-GAME-FRAME-MIGRATION.md",

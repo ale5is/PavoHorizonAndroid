@@ -883,6 +883,7 @@ jobs:
           python3 tools/test_android5_installer_diagnostics_patcher.py "$RUNNER_TEMP/horizon-078"
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/official_install.rs" >/dev/null
           rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/official_install_cache.rs" >/dev/null
+          rustfmt --emit stdout --edition 2024 --config skip_children=true "$RUNNER_TEMP/horizon-078/crates/horizon-client/src/diagnostics.rs" >/dev/null
 
       - name: Check live GLES2 integration readiness (non-blocking for compile)
         id: live_renderer_gate
@@ -931,6 +932,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: 2
         run: |
+          cargo test -p horizon-client --lib diagnostics::tests
           cargo test -p horizon-client --lib touch_ui::tests::release_keys_drains_latched_modifiers_and_held_keys_once
           cargo test -p horizon-client --bin horizon-client game::stream_upload::tests
 
