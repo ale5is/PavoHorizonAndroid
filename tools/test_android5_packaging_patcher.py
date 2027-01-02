@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TDD and idempotence tests for Android 5 API-22/GLES2 packaging adaptation."""
+"""TDD and idempotence tests for API-22/GLES2 packaging and SAF provider compatibility."""
 import importlib.util
 from pathlib import Path
 import tempfile
