@@ -72,12 +72,12 @@ def apply(root: Path) -> bool:
     # but before the runtime metrics overlay. The probe reshapes android_main.rs;
     # the metrics overlay then layers onto the initialized diagnostics state.
     subprocess.run(
-        ["git", "apply", "--check", "--whitespace=error", str(PATCH)],
+        ["git", "apply", "--3way", "--check", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )
     subprocess.run(
-        ["git", "apply", "--whitespace=error", str(PATCH)],
+        ["git", "apply", "--3way", "--whitespace=error", str(PATCH)],
         cwd=root,
         check=True,
     )
