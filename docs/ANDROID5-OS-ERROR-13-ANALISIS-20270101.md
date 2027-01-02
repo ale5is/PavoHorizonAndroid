@@ -141,3 +141,43 @@ Repositorio inspeccionado en `43483e528fb4d217844d69f5b02180e7a6ee5f26`. La impl
 5. Decidir el arreglo de permisos únicamente con la pareja `operation + path` y el `raw_os_error=13` de la operación que realmente falla. Si aparece otra causa (por ejemplo `ENOSPC`, `ENOENT` o error SAF/Java), tratarla por separado.
 
 **Estado al cerrar este addendum:** compilación base histórica confirmada; causa raíz del EACCES aún abierta; parche de diagnóstico aún no integrado; ninguna nueva compilación ni prueba en TV/emulador realizada durante esta revisión.
+
+
+## 11. Investigación de casos similares y segundo síntoma: exportación/entrega del registro — 2027-01-02
+
+### 11.1. Casos públicos comparables
+
+1. **SELinux Android bloquea `link(2)` aunque el archivo esté dentro del directorio privado de la app.** En la discusión de mise #14782, un usuario Android real observó `Permission denied (os error 13)` al publicar un archivo temporal mediante `std::fs::hard_link()`. El análisis de la discusión identifica una denegación SELinux sobre `link()` en el directorio de datos de la aplicación y propone crear/publicar el archivo sin hard link. La discusión informa que el cambio fue aceptado por el mantenedor. Fuente: https://github.com/jdx/mise/discussions/14782 (20-oct-2026). Es un caso muy relevante por compartir Rust, Android, almacenamiento privado y errno 13; no prueba que nuestro flujo Play use esa syscall.
+2. **La política de hard links cambia entre versiones Android.** Un caso de Android 5.0.2 frente a Android M documentó que `link()` funcionaba en 5.0.2 y pasaba a devolver EACCES en M, acompañado por AVC `denied { link }`. Fuente: https://stackoverflow.com/questions/32365690/is-android-m-not-allowing-hard-links/32424087. Esto impide extrapolar el comportamiento de un Android moderno a API 22 sin comprobar el kernel/SELinux real del Philips.
+3. **Rust `std::fs` puede fallar en almacenamiento USB/removible aunque la app tenga permisos de almacenamiento.** El caso del foro Rust reporta `create_dir` con errno 13 en algunos OEM, mientras el almacenamiento interno sí funciona; la respuesta apunta a las APIs de acceso mediado/SAF para almacenamiento fuera del sandbox. Fuente: https://users.rust-lang.org/t/permission-denied-on-android-kind-permissiondenied-message-permission-denied/99828. Es comparable solo si la ruta afectada está en USB/SD/shared storage; nuestro home de Play está bajo `getFilesDir()`, por lo que no es la hipótesis principal.
+4. **EACCES puede ser de red y no de archivos.** En `messense/if-addrs#21`, Android registró AVC `denied { bind }` sobre `netlink_route_socket`, que provocaba `PermissionDenied` desde Rust al consultar interfaces. Fuente: https://github.com/messense/if-addrs/issues/21. No parece el primer candidato del preflight de Play, pero demuestra que errno 13 aislado no identifica un problema de filesystem.
+5. **Compartir un archivo por SAF/FileProvider es un permiso URI distinto del permiso POSIX.** Android exige entregar un `content://` URI y conceder acceso temporal de lectura en el Intent; usar una ruta `file://` o no transferir la concesión puede producir `SecurityException: Permission Denial` en la app receptora. Fuentes oficiales: https://developer.android.com/training/secure-file-sharing/share-file y https://developer.android.com/reference/androidx/core/content/FileProvider. Ese fallo Java/URI no debe etiquetarse automáticamente como el mismo EACCES Rust.
+
+### 11.2. Contraste con el código fijado de Horizon 0.7.8
+
+- El recorrido Android de Play inspeccionado contiene creación de directorios, escritura de temporales, `rename`, `set_current_dir`, lectura de argumentos y preparación de wardrobe. En los archivos Android específicos del recorrido no aparece una llamada a `hard_link()`.
+- Hay una excepción relevante fuera de Play: `crates/horizon-client/src/android/document_store.rs::rename_new()` contiene una rama `cfg(target_os = "android")` que evita expresamente `fs::hard_link` por la política SELinux y usa `renameat2(RENAME_NOREPLACE)`; la rama hard-link está limitada a plataformas no Android. Esto muestra que Horizon ya reconoce esa incompatibilidad en operaciones del proveedor documental, pero no atribuye el fallo de Play.
+- `crates/horizon-client-render/src/packs.rs` usa hard link solo en la rama `cfg(not(unix))`; Android es Unix y usa la ruta de symlink. `crates/horizon-world/src/region.rs` sí publica regiones con hard link, pero esa operación corresponde al guardado de mundo, no al preflight anterior a entrar al juego. No tocarla sin evidencia de que el error aparece al guardar.
+- El exportador de diagnósticos escribe el ZIP en `home/performance/`: `create_dir_all`, `File::create` del temporal, lectura de logs/metadata, escritura ZIP y `rename` final. No usa hard links. Actualmente devuelve un texto de error plano; si falla al exportar, no identifica cuál de esas operaciones devolvió EACCES.
+- El `HorizonDocumentsProvider` abre archivos usando `getContext().getFilesDir()` y el descriptor nativo. La navegación SAF es un segundo camino separado del exportador. En la versión fuente fijada todavía existe una declaración de `findDocumentPath()` que referencia `DocumentsContract.Path` (API 26); el patcher Android 5 la elimina para API 22. No asumir que este método explica el errno 13 sin el stack Java exacto.
+
+### 11.3. Consecuencias para el diagnóstico
+
+- **Permiso de almacenamiento general:** baja prioridad para Play en API 22. Android 5.1 es API 22; el modelo de permisos peligrosos en tiempo de ejecución comienza en API 23. Además, el home está en el almacenamiento privado de la app. Fuentes: https://developer.android.com/guide/topics/permissions/requesting y https://developer.android.com/training/data-storage/app-specific.
+- **Hard link/SELinux:** patrón real y documentado en Android, pero no se encontró una llamada hard-link dentro del preflight Android de Play. Mantenerlo como hipótesis condicionada a la ruta real o a una operación posterior de mundo/mods, no como arreglo especulativo.
+- **Exportación del ZIP:** si el errno 13 ocurre al pulsar Export/Send, el objetivo inmediato cambia: registrar por separado la operación de creación de ZIP, lectura de cada archivo, publicación final y apertura SAF. El error del exportador no debe reemplazar ni sobrescribir el último error de Play.
+- **Entrega SAF:** si el ZIP se crea pero falla al abrir/copiar/compartirlo, registrar el URI, autoridad, operación del provider y excepción Java; no intentar solucionar esto concediendo `WRITE_EXTERNAL_STORAGE` a ciegas.
+- **Red:** investigar solo si el stack apunta a sockets/netlink; no agregar permisos de red ni cambiar el descubrimiento LAN por el mero texto EACCES.
+
+### 11.4. Observación nueva comunicada por el usuario
+
+El usuario informa que tampoco pudo enviar/entregar el registro y volvió a ver el mismo texto de error 13. No se ha confirmado aún si:
+- A) Play sigue mostrando EACCES y el ZIP no llega a generarse;
+- B) el ZIP se genera, pero abrir Reports/SAF o compartirlo falla;
+- C) la propia exportación del ZIP devuelve EACCES.
+
+Son rutas distintas y requieren arreglos distintos. No se declara que el error de Play y el fallo al enviar el registro tengan una causa común.
+
+**Próxima evidencia discriminante:** confirmar si el error aparece al pulsar Play o al pulsar Export/Send/Open Reports, y conservar el texto Java completo si aparece una excepción. Si el usuario no puede enviar el ZIP, el siguiente build de diagnóstico debe presentar en pantalla la fase/operación/ruta/error directamente y ofrecer copia de texto, sin depender de crear o compartir otro archivo.
+
+**Estado:** casos similares investigados y contrastados con el código fijado; causa raíz del EACCES de Play y del fallo de entrega del registro siguen abiertas; no se cambió el runtime ni se hizo build/dispositivo en esta investigación.
