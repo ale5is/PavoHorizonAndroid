@@ -26,12 +26,19 @@ def main() -> None:
             "pub fn record_operation_error(",
             "pub fn record_operation_message(",
             "pub fn error_report(",
+            "fn queue_session(",
+            "sender.try_send(Event::Session(session.clone()))",
+            "DROPPED_SESSION_UPDATES",
+            '"dropped_session_updates"',
+            "queue_session(&state.sender, &mut state.session);",
             "current.downcast_ref::<io::Error>()",
             '"last_error_raw_os_error"',
             '"android-error.txt"',
         ),
         "diagnostics.rs",
     )
+    if "state.sender.send(Event::Session" in diagnostics:
+        raise SystemExit("diagnostics.rs: blocking session sends are forbidden on the Android event thread")
     require(
         diagnostics,
         ("if level > log::Level::Info",),
