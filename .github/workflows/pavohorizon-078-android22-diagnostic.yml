@@ -994,8 +994,8 @@ jobs:
       # The marker is intentionally required on push: ordinary source/docs updates
       # stay static-only; explicit ARMv7 or x86 markers opt into a native library build.
       # Neither artifact is an APK or proof of device gameplay.
+      # Static packaging/provider compatibility only; this step does not build an APK or touch a device.
       - name: Adapt and test upstream Android 5 API-22 GLES2 packaging
-        if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[android5-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_armv7_apk) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[x86-apk-validation]')) || (github.event_name == 'workflow_dispatch' && inputs.run_validation && inputs.build_x86_apk)
         run: |
           python3 tools/test_android5_packaging_patcher.py
           python3 patches/horizon-078/android5-packaging.py "$RUNNER_TEMP/horizon-078"
