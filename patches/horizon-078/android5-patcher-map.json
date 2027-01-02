@@ -919,9 +919,40 @@
       "status": "active-diagnostic-workflow",
       "depends_on": [
         "launcher-gles2-runtime-handoff.py",
-        "gles2-probe-bootstrap.py"
+        "gles2-probe-bootstrap.py",
+        "renderer-loading-gles2.py",
+        "renderer-loading-android-gles2-only.py",
+        "renderer-game-object.py",
+        "renderer-game-screen-size.py",
+        "game-stream-upload-drain.py",
+        "gles2-title-panorama.py",
+        "renderer-gles2-game-backend.py",
+        "renderer-game-trait-object.py",
+        "renderer-frustum-api.py",
+        "renderer-game-native-shadow.py",
+        "renderer-game-display-changed.py",
+        "renderer-game-native-slot.py",
+        "renderer-game-active-frame.py",
+        "renderer-game-active-stream.py",
+        "renderer-game-active-entities.py",
+        "renderer-game-active-surface.py",
+        "renderer-game-active-inventory-ui.py",
+        "renderer-game-active-world-icon.py",
+        "renderer-game-desktop-wgpu-fallback.py",
+        "renderer-loading-game-handoff.py",
+        "renderer-game-resolution-scale.py",
+        "renderer-game-menu-blur-capability.py",
+        "renderer-game-detailed-gpu-timing.py",
+        "launcher-gles2-ui.py",
+        "android-api22-input.py",
+        "android-opensl-audio.py",
+        "android5-sprite-policy.py",
+        "android5-streaming-mailbox-budget.py",
+        "renderer-display-backend.py",
+        "renderer-game-android-split.py",
+        "gles2-font-context-recovery.py"
       ],
-      "reason": "Runs after the GLES2 probe bootstrap and generated Launcher/Game lifecycle, before the runtime metrics overlay; captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report. Critical session updates use a nonblocking bounded queue and count drops; the later metrics overlay layers its device/FPS heartbeat onto the initialized diagnostics state."
+      "reason": "Runs after every active patcher that mutates shared android_main.rs, launcher.rs, game_launch.rs or game.rs state (including the GLES2 probe bootstrap and generated Launcher/Game lifecycle), before the runtime metrics overlay; captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report. Critical session updates use a nonblocking bounded queue and count drops; the later metrics overlay layers its device/FPS heartbeat onto the initialized diagnostics state."
     }
   ],
   "module_sources": [
