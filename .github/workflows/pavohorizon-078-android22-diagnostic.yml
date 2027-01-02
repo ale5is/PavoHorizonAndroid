@@ -594,9 +594,11 @@ jobs:
           python3 "$GITHUB_WORKSPACE/tools/check_android5_field58_border.py" "$RUNNER_TEMP/horizon-078"
           # Match the host-audit runner setup: its Microsoft apt source can return
           # 403, and this GLES2 border check needs only Ubuntu archive packages.
-          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -iname '*microsoft*' -delete
-          sudo apt-get update
-          sudo apt-get install -y libgles2-mesa-dev glslang-tools
+          if ! pkg-config --exists glesv2 || ! command -v glslangValidator >/dev/null 2>&1; then
+            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -iname '*microsoft*' -delete
+            sudo timeout 240s apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+            sudo timeout 240s apt-get install -y --no-install-recommends libgles2-mesa-dev glslang-tools
+          fi
           cargo test -p horizon-android --lib weather_vertex_tests
           cargo test -p horizon-android --lib beacon_overlay_wrap_is_validated_before_clear_and_preserved_in_glint_uv
           python3 "$GITHUB_WORKSPACE/tools/check_gles2_border_shaders.py" \
