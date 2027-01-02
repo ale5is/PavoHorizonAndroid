@@ -9,10 +9,28 @@ SPEC = importlib.util.spec_from_file_location("android5_packaging", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
+API26_PROVIDER_METHOD = """    @Override public DocumentsContract.Path findDocumentPath(String parent, String child)
+            throws FileNotFoundException {
+        try {
+            JSONArray ids = new JSONArray(call("path", child, parent == null ? "" : parent));
+            java.util.ArrayList<String> path = new java.util.ArrayList<>();
+            for (int i = 0; i < ids.length(); i++) path.add(ids.getString(i));
+            return new DocumentsContract.Path(parent == null ? "horizon" : null, path);
+        } catch (JSONException error) { throw new FileNotFoundException("Invalid document path"); }
+    }
+"""
+
 
 def fixture(root: Path) -> None:
     (root / "packaging/android").mkdir(parents=True)
     (root / "tools").mkdir()
+    provider_dir = root / "packaging/android/java/dev/horizon/android"
+    provider_dir.mkdir(parents=True)
+    (provider_dir / "HorizonDocumentsProvider.java").write_text(
+        "package dev.horizon.android;\npublic final class HorizonDocumentsProvider extends DocumentsProvider {\n"
+        + API26_PROVIDER_METHOD + "}\n",
+        encoding="utf-8",
+    )
     (root / "packaging/android/build.gradle").write_text(
         "minSdk providers.gradleProperty('minSdk').getOrElse('28').toInteger()\n", encoding="utf-8")
     (root / "packaging/android/AndroidManifest.xml").write_text(
@@ -66,9 +84,14 @@ def run() -> None:
         assert "generated_engine_file(p.relative_to(resources).as_posix())" in builder, "public APK must bundle generated engine tables only"
         assert "original resources download from Mojang" in builder, "public APK must retain the official-resource download policy"
         assert "(assets / 'bedrock-controls.zip').unlink(missing_ok=True)" in builder, "public APK must exclude non-public Bedrock controls"
+        provider = root / "packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java"
+        provider_text = provider.read_text(encoding="utf-8")
+        assert "findDocumentPath(" not in provider_text, "API-26-only DocumentsProvider override remains"
+        assert "DocumentsContract.Path" not in provider_text, "API-26-only DocumentsContract.Path remains in the API-22 provider"
         snapshot = {name: (root / name).read_bytes() for name in expected}
+        snapshot["packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java"] = provider.read_bytes()
         MODULE.apply(root)
-        assert snapshot == {name: (root / name).read_bytes() for name in expected}, "patch is not idempotent"
+        assert snapshot == {name: (root / name).read_bytes() for name in snapshot}, "patch is not idempotent"
 
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -131,6 +154,22 @@ def run() -> None:
             pass
         else:
             raise AssertionError("public APK resource-policy guard must fail closed when --public is missing")
+
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        fixture(root)
+        provider = root / "packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java"
+        provider.write_text(
+            provider.read_text(encoding="utf-8").replace("DocumentsContract.Path", "java.lang.Object"),
+            encoding="utf-8",
+        )
+        try:
+            MODULE.apply(root)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("unknown API-26 DocumentsProvider method shape must fail closed")
 
 
 if __name__ == "__main__":
