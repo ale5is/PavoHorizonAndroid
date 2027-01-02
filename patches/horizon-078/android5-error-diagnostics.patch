@@ -213,7 +213,6 @@ index 2eb28402f..512d0c61c 100644
  fn memory() -> Value {
      let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
      let mut values = serde_json::Map::new();
-@@ -191,0 +326,0 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
 @@ -207,10 +342,27 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
          state.session["updated_ms"] = timestamp().into();
          state.session["dropped_log_lines"] = DROPPED_LOGS.load(Ordering::Relaxed).into();
