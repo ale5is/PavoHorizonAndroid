@@ -212,9 +212,10 @@
       "depends_on": [
         "gles2-font-context-recovery.py",
         "renderer-game-android-split.py",
-        "launcher-gles2-runtime-handoff.py"
+        "launcher-gles2-runtime-handoff.py",
+        "android5-error-diagnostics.py"
       ],
-      "reason": "Adds an always-visible, low-allocation Android HUD with measured app CPU usage from /proc CPU ticks, process RSS/physical RAM and rolling FPS; logs Game initialization and local world-open entry without recording world names or paths."
+      "reason": "Adds an always-visible, low-allocation Android HUD with measured app CPU usage from /proc CPU ticks, process RSS/physical RAM and rolling FPS; logs Game initialization and local world-open entry without recording world names or paths. Depends on contextual diagnostics so its Game heartbeat extends, rather than precedes, the initialized session."
     },
     {
       "file": "gles2-entity-overlay-textures.py",
@@ -908,14 +909,19 @@
     {
       "file": "android5-minecraft-cache-import.py",
       "status": "active-diagnostic-workflow",
-      "depends_on": ["android5-packaging.py"],
+      "depends_on": [
+        "android5-packaging.py"
+      ],
       "reason": "Adds a SAF-based Android 5 importer for a separately transferred Minecraft 26.3 cache ZIP. It accepts only pinned version.json/asset-index/client/object entries, verifies every SHA-1 and size against the pinned manifest, rejects symlinks/extra paths/incomplete archives, activates the app-private cache transactionally, and lets the installer prepare fully offline without publishing Mojang resources."
     },
     {
       "file": "android5-error-diagnostics.py",
       "status": "active-diagnostic-workflow",
-      "depends_on": ["launcher-gles2-runtime-handoff.py"],
-      "reason": "Runs after Launcher/Game lifecycle generation and before the runtime metrics overlay; captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report. The later metrics overlay layers its device/FPS heartbeat onto the initialized diagnostics state."
+      "depends_on": [
+        "launcher-gles2-runtime-handoff.py",
+        "gles2-probe-bootstrap.py"
+      ],
+      "reason": "Runs after the GLES2 probe bootstrap and generated Launcher/Game lifecycle, before the runtime metrics overlay; captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report. Critical session updates use a nonblocking bounded queue and count drops; the later metrics overlay layers its device/FPS heartbeat onto the initialized diagnostics state."
     }
   ],
   "module_sources": [
