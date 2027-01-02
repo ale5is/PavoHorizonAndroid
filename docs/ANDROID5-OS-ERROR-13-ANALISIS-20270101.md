@@ -103,3 +103,38 @@ Las pruebas del parche cubren el hunk de `android_main.rs` tanto con el event lo
 ## 9. Estado y siguiente acción
 
 Repositorio inspeccionado en `43483e528fb4d217844d69f5b02180e7a6ee5f26`. La implementación se conserva como parche idempotente y se aplica al checkout upstream generado por GitHub Actions; el árbol vendorizado fijado permanece intacto para que la comprobación de identidad upstream siga siendo válida. No se compiló APK, no se instaló nada y no se tocó la TV ni el emulador. La causa raíz permanece abierta hasta que el workflow valide el parche y podamos recuperar el ZIP o reproducir una vez el fallo con esta instrumentación.
+
+
+## 10. Addendum forense — 2027-01-02
+
+### 10.1. Última base de compilación confirmada
+
+- GitHub Actions run **#2189**, ID `53142514177`, terminó con **success** sobre el commit `540871b22f33c42814bb0abf9b6a46bac7cb14cf`.
+- El job Android 5 API-22 source integration and optional ARMv7/x86 library builds terminó correctamente. Su log confirma `BUILD_ARMV7_APK=true`, `minSdk=22`, GLES 2.0 y ABI ARMv7; se publicó el artefacto `pavohorizon-android5-api22-gles2-540871b22f33c42814bb0abf9b6a46bac7cb14cf` (32.665.968 bytes).
+- Digest del ZIP de Actions: `sha256:3b5e2cac7828637053f2cf1cf9a097fae630883c6e89b85dbbc53753cbfad7dc`. El artefacto seguía disponible al inspeccionar el repositorio el 2027-01-02.
+- Esta evidencia confirma una compilación APK ARMv7/API-22/GLES2 satisfactoria en esa revisión. No demuestra que el error EACCES se hubiera resuelto ni que el APK entrara a un mundo.
+
+### 10.2. Estado actual y separación de fallos
+
+- HEAD de `port/android-5-low-end`: `1712fcf22a02fa867f8bc336b87602daa6bcecee`.
+- Workflow #2230, ID `53246871477`, sobre ese HEAD, terminó **failure**. El job host de auditoría terminó **success**; el job Android falló en el paso `Apply and test nonblocking Android 5 Play diagnostics`, antes del overlay de métricas y antes de cualquier compilación ARMv7/Gradle/APK.
+- El log de ese paso informa que los hunks de `catalog.rs`, `game_launch.rs` y `android_resources.rs` se aplicaron directamente; el hunk de `diagnostics.rs` falla en la línea 19. Git también informa `repository lacks the necessary blob to perform 3-way merge` para otros archivos y el proceso termina en `git apply --3way --check`.
+- El índice del parche para `diagnostics.rs` declara como base `2eb28402f`. La API Git del commit upstream fijado confirma que el blob completo de `crates/horizon-client/src/android/diagnostics.rs` es `2eb28402fc823bf4fa79ca171eeaca033310aa25`: la base declarada por ese hunk coincide con el blob upstream fijado.
+- Esto delimita un fallo de integración del parche. No demuestra que la compilación que funcionó en #2189 haya dejado de funcionar, y tampoco aporta evidencia nueva sobre el errno 13 de la TV. Aún no está demostrado por qué el contenido de trabajo de `diagnostics.rs` no acepta el hunk directo ni qué objeto concreto falta en cada uno de los otros hunks; no atribuirlo sin reproducir la secuencia exacta.
+
+### 10.3. Qué hace y qué no hace el parche de diagnóstico
+
+- El parche no concede permisos, no cambia el sandbox y no intenta corregir EACCES por ensayo y error.
+- Su objetivo es asociar el error propagado con fase, nombre de operación, ruta redactada, `ErrorKind`, `raw_os_error()` y cadena de causas; también exporta `android-error.txt` desde el directorio privado raíz.
+- La captura solo será concluyente para operaciones que estén instrumentadas y cuyo error se propague por esos límites. Un mensaje plano `Permission denied (os error 13)` sin esos campos no permite identificar la operación.
+- La instrumentación debe conservar las colas no bloqueantes del hilo Android. No sustituir `try_send` por envíos bloqueantes.
+
+### 10.4. Plan de corrección acotado
+
+1. Reproducir en CI, sobre el checkout Horizon 0.7.8 exacto, el estado de los siete archivos del parche inmediatamente antes del paso de diagnóstico. Registrar hashes de blobs y diferencias respecto al upstream; no tocar renderer, recursos ni el pipeline de APK.
+2. Corregir el instalador para que integre los cambios de diagnóstico de forma determinista y falle cerrado si un archivo no coincide con el estado esperado. No usar `--reject`, éxito parcial ni `continue-on-error`.
+3. Ejecutar las pruebas del parche sobre esa secuencia real de overlays, no solo sobre un repositorio artificial de un archivo. Después comprobar rustfmt y compilación con la misma configuración ARMv7/API-22 que #2189.
+4. Solo cuando la instrumentación esté integrada y el APK esté validado, obtener un informe nuevo de una reproducción controlada autorizada. Conservar primero los datos de diagnóstico existentes; no limpiar datos de la app, mundos ni emuladores.
+5. Decidir el arreglo de permisos únicamente con la pareja `operation + path` y el `raw_os_error=13` de la operación que realmente falla. Si aparece otra causa (por ejemplo `ENOSPC`, `ENOENT` o error SAF/Java), tratarla por separado.
+
+**Estado al cerrar este addendum:** compilación base histórica confirmada; causa raíz del EACCES aún abierta; parche de diagnóstico aún no integrado; ninguna nueva compilación ni prueba en TV/emulador realizada durante esta revisión.
