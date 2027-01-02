@@ -950,9 +950,18 @@
         "android5-streaming-mailbox-budget.py",
         "renderer-display-backend.py",
         "renderer-game-android-split.py",
-        "gles2-font-context-recovery.py"
+        "gles2-font-context-recovery.py",
+        "gles2-native-build.py",
+        "renderer-hud-boundary.py",
+        "renderer-gles2-event-thread.py",
+        "renderer-terrain-api.py",
+        "renderer-lod-api.py",
+        "renderer-metrics-api.py",
+        "renderer-capabilities-api.py",
+        "renderer-game-dispatch.py",
+        "renderer-game-lifecycle.py"
       ],
-      "reason": "Runs after every active patcher that mutates shared android_main.rs, launcher.rs, game_launch.rs or game.rs state (including the GLES2 probe bootstrap and generated Launcher/Game lifecycle), before the runtime metrics overlay; captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and a portable android-error.txt report. Critical session updates use a nonblocking bounded queue and count drops; the later metrics overlay layers its device/FPS heartbeat onto the initialized diagnostics state."
+      "reason": "Runs after every active patcher that mutates shared android_main.rs, launcher.rs, game_launch.rs or game.rs state, including the native build/probe bootstrap, renderer contract/backend/Game lifecycle, Android input/audio/sprite/streaming, and Launcher handoff stages; runs before the runtime metrics overlay. Captures each Android Play filesystem phase, exact operation/path, nested I/O error kind and errno, redacted source chain, and portable android-error.txt. Critical session updates use a nonblocking bounded queue and count drops."
     }
   ],
   "module_sources": [
