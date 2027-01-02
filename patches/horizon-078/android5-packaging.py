@@ -37,13 +37,31 @@ def apply(root: Path) -> None:
     gradle = root / "packaging/android/build.gradle"
     manifest = root / "packaging/android/AndroidManifest.xml"
     builder = root / "tools/android_build.py"
-    for path in (gradle, manifest, builder):
+    provider = root / "packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java"
+    for path in (gradle, manifest, builder, provider):
         if not path.is_file():
             raise SystemExit(f"Missing upstream Android packaging file: {path}")
 
     g = gradle.read_text(encoding="utf-8")
     m = manifest.read_text(encoding="utf-8")
     b = builder.read_text(encoding="utf-8")
+    p = provider.read_text(encoding="utf-8")
+
+    # DocumentsContract.Path/findDocumentPath was added in API 26 and is
+    # optional for this provider's Android 5 SAF browsing contract.
+    api26_path_method = """    @Override public DocumentsContract.Path findDocumentPath(String parent, String child)
+            throws FileNotFoundException {
+        try {
+            JSONArray ids = new JSONArray(call("path", child, parent == null ? "" : parent));
+            java.util.ArrayList<String> path = new java.util.ArrayList<>();
+            for (int i = 0; i < ids.length(); i++) path.add(ids.getString(i));
+            return new DocumentsContract.Path(parent == null ? "horizon" : null, path);
+        } catch (JSONException error) { throw new FileNotFoundException("Invalid document path"); }
+    }
+"""
+    p2 = replace_exact(p, api26_path_method, "", "API-26-only DocumentsContract.Path override")
+    if "DocumentsContract.Path" in p2 or "findDocumentPath(" in p2:
+        raise SystemExit("Android 5 SAF provider still references API-26-only DocumentsContract.Path")
 
     public_flag = "parser.add_argument('--public', action='store_true', help='Distribution APK: generated tables only; original resources download from Mojang')"
     public_generated_filter = """    if public:
@@ -120,7 +138,12 @@ def apply(root: Path) -> None:
 
     if "0x00030000" in m2 or min_sdk_pristine in b2 or min_sdk_android5_patch in b2:
         raise SystemExit("Android 5 packaging patch did not close all API/GLES3 declarations")
-    for path, before, after in ((gradle, g, g2), (manifest, m, m2), (builder, b, b2)):
+    for path, before, after in (
+        (gradle, g, g2),
+        (manifest, m, m2),
+        (builder, b, b2),
+        (provider, p, p2),
+    ):
         if before != after:
             write_atomic(path, after)
 
@@ -129,7 +152,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: android5-packaging.py <horizon-source-root>")
     apply(Path(sys.argv[1]).resolve())
-    print("Android 5 packaging: minSdk 22, ARMv7/x86 NDK API 22, required GLES 2.0, PavoHorizon label.")
+    print("Android 5 packaging: minSdk 22, GLES 2.0, PavoHorizon label, API-22-safe SAF provider, ABI-matched libc++ runtime.")
 
 
 if __name__ == "__main__":
